@@ -126,7 +126,13 @@ pub fn scan(dir: &Path) -> Found {
                     f.dlss_rr = true;
                     keep_newest(&mut f.dlss_rr_version, file_version(&path));
                 }
-                "amd_fidelityfx_denoiser_dx12.dll" => keep_newest(&mut f.fsr_rr, file_version(&path)),
+                // Ray Regeneration came with denoiser 1.1; 1.0 is the older SDK's non-ML denoiser
+                "amd_fidelityfx_denoiser_dx12.dll" => {
+                    let v = file_version(&path);
+                    if v.as_deref().map_or(true, |v| newer(v, "1.0.99")) {
+                        keep_newest(&mut f.fsr_rr, v);
+                    }
+                }
                 "libxess.dll" => keep_newest(&mut f.xess, file_version(&path)),
                 "libxess_fg.dll" => {
                     f.xess_fg = true;
@@ -164,7 +170,7 @@ struct Cached {
 }
 
 fn cache_path(ctx: &Ctx) -> PathBuf {
-    ctx.home.join(".cache/proton-manager/upscalers-3.json")
+    ctx.home.join(".cache/proton-manager/upscalers-4.json")
 }
 
 fn mtime(p: &Path) -> i64 {

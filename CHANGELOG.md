@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.1] - 2026-12-14 — ML FG and FSR RR fixes
+
+### Games
+- The **ML FG** switch only shows for games whose Frame Generation column has FSR frame
+  generation (or with OptiScaler on). It no longer appears for games with only DLSS frame
+  generation or an FSR 3.1 upscaler, where there's nothing for it to replace.
+- **FSR RR** only counts AMD's Ray Regeneration (denoiser 1.1 and newer). The older FidelityFX
+  SDK denoiser some games ship (such as Black Myth: Wukong) is no longer listed.
+- An FSR 3.0 frame generation tag no longer shows a ↑ it doesn't get.
+
 ## [1.3.0] - 2026-12-14 — Game icons, frame generation, ray reconstruction and upgrade previews
 
 ### Games

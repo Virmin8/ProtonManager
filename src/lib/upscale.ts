@@ -78,7 +78,7 @@ export function upgradePlan(f: Found | undefined, build: Build | undefined, env:
         const ml = mlfg && !f.fsr_fg ? " and ML frame generation" : "";
         set("fsr", `${fsr4}${dll ? `, FidelityFX DLL ${dll}` : ""}${ml}`, ml ? `${via} + PROTON_MLFG_UPGRADE` : via);
       }
-      if (!opti && (f.fsr_fg_version || f.fsr?.upgradable)) {
+      if (!opti && f.fsr_fg_version) {
         if (mlfg) set("fsr_fg", "ML frame generation", "PROTON_MLFG_UPGRADE");
         else if (newer(parts.ffx_fg, f.fsr_fg_version)) set("fsr_fg", `FidelityFX ${newer(parts.ffx_fg, f.fsr_fg_version)}`, via);
       }
@@ -211,8 +211,7 @@ export function fgChips(f: Found | undefined, plan: Plan = {}): Chip[] {
 export function mlfgBlocker(f: Found | undefined, optiscaler: boolean): string | null {
   if (optiscaler) return null;
   if (!f) return "Its upscalers haven't been read yet";
-  if (f.fsr_fg_version) return null; // its own FSR frame generation DLL
-  if (f.fsr?.upgradable) return null; // FSR 3.1+ carries frame generation in the same DLL
+  if (f.fsr_fg_version) return null; // its own FSR 3.1+ frame generation DLL
   if (f.fsr_fg_legacy) return "It only has FSR 3.0 frame interpolation, too old to replace. Turn on OptiScaler to use ML frame generation here.";
-  return "No FSR 3.1 frame generation found. Turn on OptiScaler to use ML frame generation here.";
+  return "No FSR frame generation found in its folder. Turn on OptiScaler to use ML frame generation here.";
 }

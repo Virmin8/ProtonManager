@@ -1,6 +1,6 @@
 [package]
 name = "proton-manager"
-version = "1.3.0"
+version = "1.3.1"
 description = "Manage Proton builds, per-game Proton and launch settings, and prefix updates for Steam and Heroic"
 authors = ["Virmin8"]
 license = "AGPL-3.0-only"
