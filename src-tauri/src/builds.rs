@@ -247,21 +247,84 @@ pub fn write_user_settings(dir: &Path, vars: &BTreeMap<String, String>) -> Resul
     write_atomic(&path, s.as_bytes())
 }
 
-/// Put back the user_settings.py of every build that has defaults in the settings (after updates).
+const OURS: &str = "# Written by Proton Manager";
+
+/// Was the build's user_settings.py written by Proton Manager (or is there none)?
+fn ours(dir: &Path) -> bool {
+    read_lossy(&dir.join("user_settings.py")).map(|t| t.starts_with(OURS)).unwrap_or(true)
+}
+
+/// Does the build understand this option? (`any`: everything passes it on.)
+pub fn understands(dir: &Path, key: &str, any: bool) -> bool {
+    any || options(dir).iter().any(|o| o.key == key)
+}
+
+/// The global options this build gets.
+pub fn globals_for(dir: &Path, settings: &Settings) -> BTreeMap<String, String> {
+    if settings.global_options.is_empty() {
+        return BTreeMap::new();
+    }
+    let opts = options(dir);
+    settings
+        .global_options
+        .iter()
+        .filter(|(k, g)| g.any || opts.iter().any(|o| &o.key == *k))
+        .map(|(k, g)| (k.clone(), g.value.clone()))
+        .collect()
+}
+
+/// What the build's user_settings.py should hold: the global options it understands, then its own
+/// defaults (which win).
+pub fn effective(b: &Build, settings: &Settings) -> BTreeMap<String, String> {
+    let mut m = globals_for(&b.dir, settings);
+    if let Some(own) = settings.build_defaults.get(&b.name) {
+        m.extend(own.clone());
+    }
+    m
+}
+
+/// Bring one build's user_settings.py in line with the settings. A hand-made file is first taken
+/// over as the build's own defaults (and saved), so nothing in it is lost.
+pub fn write_effective(ctx: &Ctx, b: &Build, settings: &mut Settings) -> Result<bool> {
+    if b.location == "system" {
+        return Ok(false); // not ours to write (owned by a package)
+    }
+    if !ours(&b.dir) && !settings.build_defaults.contains_key(&b.name) {
+        if let Some(vars) = user_settings(&b.dir).filter(|v| !v.is_empty()) {
+            settings.build_defaults.insert(b.name.clone(), vars);
+            settings.save(ctx)?;
+        }
+    }
+    let want = effective(b, settings);
+    let path = b.dir.join("user_settings.py");
+    if want.is_empty() {
+        if path.exists() && ours(&b.dir) {
+            fs::remove_file(&path)?;
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    if user_settings(&b.dir).as_ref() == Some(&want) && ours(&b.dir) {
+        return Ok(false);
+    }
+    write_user_settings(&b.dir, &want)?;
+    Ok(true)
+}
+
+/// Put back every build's user_settings.py (after updates, installs and option changes).
 pub fn reapply_defaults(ctx: &Ctx, settings: &Settings) -> Vec<String> {
+    let mut s = settings.clone();
     let mut log = Vec::new();
     for b in list(ctx) {
-        if let Some(vars) = settings.build_defaults.get(&b.name) {
-            if user_settings(&b.dir).as_ref() != Some(vars) {
-                match write_user_settings(&b.dir, vars) {
-                    Ok(()) => log.push(format!("wrote your defaults into {}", b.name)),
-                    Err(e) => log.push(format!("could not write defaults into {}: {e}", b.name)),
-                }
-            }
+        match write_effective(ctx, &b, &mut s) {
+            Ok(true) => log.push(format!("wrote your options into {} ({})", b.name, b.location)),
+            Ok(false) => {}
+            Err(e) => log.push(format!("could not write options into {}: {e}", b.name)),
         }
     }
     log
 }
+
 
 // --- Proton-Wineland patch for SCSKiller ------------------------------------------------------
 // Proton-Wineland reads Steam's folder as os.environ.get(..., ""), a form SCSKiller doesn't read, so it refuses to

@@ -52,6 +52,16 @@ impl Ctx {
     }
 }
 
+/// One Proton option turned on for every game.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GlobalOption {
+    pub value: String,
+    /// Read by the game or graphics stack rather than the Proton script (DXVK_, VKD3D_, RADV_…),
+    /// so every build passes it on.
+    #[serde(default)]
+    pub any: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -66,6 +76,9 @@ pub struct Settings {
     /// Your defaults per Proton build (folder name -> variables), written to its user_settings.py
     /// and put back after every update.
     pub build_defaults: BTreeMap<String, BTreeMap<String, String>>,
+    /// Proton options on for every game: written into each build that understands them (with
+    /// that build's own defaults), so games added later get them too.
+    pub global_options: BTreeMap<String, GlobalOption>,
     /// Named sets of launch settings to apply to games in one go.
     pub presets: BTreeMap<String, crate::games::LaunchChange>,
     /// Default variant per Proton family (source id -> variant id, e.g. "cachyos" -> "x86_64_v3"):
@@ -84,6 +97,7 @@ impl Default for Settings {
             patch_wineland: true,
             settle: 45,
             build_defaults: BTreeMap::new(),
+            global_options: BTreeMap::new(),
             presets: BTreeMap::new(),
             variants: BTreeMap::new(),
             other: BTreeMap::new(),

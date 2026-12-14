@@ -330,3 +330,60 @@ fn moves_to_the_package() {
     assert!(services::adopt_package(&m.ctx).is_empty());
     assert!(!services::never_set_up(&m.ctx));
 }
+
+#[test]
+fn global_options() {
+    let m = mock();
+    let bl = builds::list(&m.ctx);
+    let wl = bl.iter().find(|b| b.name == "Proton-Wineland Latest" && b.location == "steam").unwrap();
+    let other = bl.iter().find(|b| b.name != wl.name && b.location != "system").unwrap();
+    // only Wineland's scripts read this one
+    fs::write(wl.dir.join("extra.py"), "x = os.environ.get(\"PROTON_TEST_OPT\")\n").unwrap();
+    assert!(builds::understands(&wl.dir, "PROTON_TEST_OPT", false));
+    assert!(!builds::understands(&other.dir, "PROTON_TEST_OPT", false));
+
+    let mut s = Settings::load(&m.ctx);
+    s.global_options.insert("PROTON_TEST_OPT".into(), proton_manager_lib::ctx::GlobalOption { value: "1".into(), any: false });
+    s.global_options.insert("DXVK_TEST_ANY".into(), proton_manager_lib::ctx::GlobalOption { value: "2".into(), any: true });
+    // a hand-made file on the other build is kept, as that build's own defaults
+    fs::write(other.dir.join("user_settings.py"), "user_settings = {\n    \"MY_OWN\": \"x\",\n}\n").unwrap();
+    s.save(&m.ctx).unwrap();
+    builds::reapply_defaults(&m.ctx, &s);
+
+    let wl_vars = builds::user_settings(&wl.dir).unwrap();
+    assert_eq!(wl_vars.get("PROTON_TEST_OPT").map(String::as_str), Some("1"));
+    assert_eq!(wl_vars.get("DXVK_TEST_ANY").map(String::as_str), Some("2"));
+    let other_vars = builds::user_settings(&other.dir).unwrap();
+    assert!(!other_vars.contains_key("PROTON_TEST_OPT"), "a build that doesn't read it doesn't get it");
+    assert_eq!(other_vars.get("DXVK_TEST_ANY").map(String::as_str), Some("2"));
+    assert_eq!(other_vars.get("MY_OWN").map(String::as_str), Some("x"), "hand-made value kept");
+    assert!(Settings::load(&m.ctx).build_defaults.contains_key(&other.name), "and saved, so updates keep it");
+
+    // a build's own default wins over the global value
+    let mut s = Settings::load(&m.ctx);
+    s.build_defaults.insert(wl.name.clone(), [("DXVK_TEST_ANY".to_string(), "9".to_string())].into());
+    builds::reapply_defaults(&m.ctx, &s);
+    assert_eq!(builds::user_settings(&wl.dir).unwrap().get("DXVK_TEST_ANY").map(String::as_str), Some("9"));
+
+    // turned off everywhere: files only Proton Manager wrote go away
+    s.global_options.clear();
+    s.build_defaults.clear();
+    builds::reapply_defaults(&m.ctx, &s);
+    assert!(!wl.dir.join("user_settings.py").exists());
+    assert!(!other.dir.join("user_settings.py").exists());
+}
+
+#[test]
+fn heroic_default_proton() {
+    let m = mock();
+    let cfg = m.ctx.heroic.join("config.json");
+    fs::write(&cfg, r#"{"defaultSettings": {"wineVersion": {"bin": "/usr/bin/wine", "name": "Wine", "type": "wine"}, "showMangohud": true}, "version": "v0"}"#).unwrap();
+    assert_eq!(heroic::default_tool(&m.ctx), None);
+    let (name, dir) = heroic::tools(&m.ctx).into_iter().next().unwrap();
+    heroic::set_default_tool(&m.ctx, &(name.clone(), dir.clone())).unwrap();
+    assert_eq!(heroic::default_tool(&m.ctx), Some(dir));
+    let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+    assert_eq!(v["defaultSettings"]["wineVersion"]["name"], name);
+    assert_eq!(v["defaultSettings"]["showMangohud"], true, "the rest is kept");
+    assert_eq!(v["version"], "v0");
+}

@@ -33,6 +33,9 @@ update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
 - 📖 **Proton options**: every option your installed builds actually read (found in their
   scripts), what it does, and which builds support it. **Recommended for your PC** suggests
   ones to try, based on your GPU, your session and your games.
+- 🌐 **Options for all games**: switch a Proton option on once and every game whose Proton
+  reads it gets it, including games you install later. A game's own value still wins.
+- 🆕 **Default Proton for new games**, for Steam and for Heroic.
 - 🔄 **Restarts Steam and Heroic for you**: they must be closed while their game settings
   change, so Proton Manager closes the launcher, saves the change and starts it again.
 - 🧪 **Prefix updates**: after a Proton update, each game's prefix is updated (`wineboot -u`)

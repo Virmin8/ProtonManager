@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, KNOWN_VARS, type Game } from "./api";
+  import { api, KNOWN_VARS, ownDefaults, type Game } from "./api";
   import { app } from "./state.svelte";
 
   let { dir }: { dir: string } = $props();
@@ -8,7 +8,7 @@
   /** Builds sharing this folder name (Steam's and Heroic's copies) share your defaults. */
   const twins = $derived(b ? app.builds.filter((x) => x.name === b.name) : []);
   const onBuild = $derived(app.games.filter((g) => twins.some((x) => x.dir === g.proton_dir)));
-  const stored = $derived<Record<string, string>>(b?.saved ?? b?.user ?? {});
+  const stored = $derived<Record<string, string>>(b ? ownDefaults(b) : {});
 
   let draft = $state<[string, string][]>([]);
   let loadedFor = "";
@@ -19,7 +19,7 @@
     }
   });
   const dirty = $derived(JSON.stringify(draft) !== JSON.stringify(Object.entries(stored)));
-  const fromFileOnly = $derived(!b?.saved && b?.user && Object.keys(b.user).length > 0);
+  const fromFileOnly = $derived(!b?.saved && Object.keys(stored).length > 0);
 
   let showDebug = $state(false);
   let newKey = $state("");
@@ -114,6 +114,9 @@
           </div>
           {#if fromFileOnly}
             <div class="note">Its user_settings.py already has these. Press Save to keep them after updates too.</div>
+          {/if}
+          {#if b && Object.keys(b.global).length}
+            <div class="note">Also on for all games, from <button class="link" onclick={() => (app.view = { name: "guide", build: b.name })}>Proton options</button>: <span class="mono">{Object.entries(b.global).map(([k, v]) => `${k}=${v}`).join(", ")}</span>. A value set here wins for this build.</div>
           {/if}
           <div class="scroll-x">
             <table class="t">

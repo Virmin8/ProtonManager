@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { type Build } from "./api";
+  import { api, ownDefaults, type Build } from "./api";
   import { VARS } from "./vars";
   import { app } from "./state.svelte";
 
@@ -7,6 +7,44 @@
   const settingCount = (b: Build) => b.options.filter((o) => o.toggle || !o.assigned || VARS[o.key]).length;
 
   let showSystem = $state(false);
+
+  // Default Proton for games a launcher hasn't been told about yet.
+  const steamChoices = $derived(app.builds.filter((b) => b.steam_name));
+  const steamDefault = $derived(app.builds.find((b) => b.steam_default)?.dir ?? "");
+  const hasHeroic = $derived(app.launchers.some((l) => l.id === "heroic"));
+  /** What Heroic can pick: its own copy of a build, else Steam's. */
+  const heroicChoices = $derived(
+    app.builds.filter((b) => b.location === "heroic" || (b.location === "steam" && !app.builds.some((x) => x.location === "heroic" && x.name === b.name))),
+  );
+  const heroicDefault = $derived(app.ov?.heroic_default ?? "");
+  const heroicCurrentMissing = $derived(!!heroicDefault && !heroicChoices.some((b) => b.dir === heroicDefault));
+
+  async function setDefault(which: "steam" | "heroic", e: Event & { currentTarget: HTMLSelectElement }) {
+    const el = e.currentTarget;
+    const dir = el.value;
+    const before = which === "steam" ? steamDefault : heroicDefault;
+    const b = app.builds.find((x) => x.dir === dir);
+    if (!b || dir === before) return;
+    const who = which === "steam" ? "Steam" : "Heroic";
+    if (!(await app.readyToWrite([which === "steam" ? { src: "steam", id: "0" } : { src: "heroic", id: "" }]))) {
+      el.value = before;
+      return;
+    }
+    app.busy = true;
+    try {
+      if (which === "steam") await api.setSteamDefault(dir);
+      else await api.setHeroicDefault(dir);
+      app.note(`New ${who} games now use ${b.display_name}`, "ok");
+      app.flash(`New ${who} games use ${b.display_name}`);
+    } catch (err) {
+      app.fail(err);
+      el.value = before;
+    } finally {
+      app.busy = false;
+    }
+    await app.reopenLaunchers();
+    await app.refresh();
+  }
 </script>
 
 <div class="page">
@@ -15,11 +53,36 @@
     <span class="grow"></span>
     <button class="btn primary" onclick={() => (app.view = { name: "install" })}>+ Install Proton…</button>
   </header>
+    <section class="card pad newgames" aria-labelledby="ng-h">
+      <div>
+        <h2 id="ng-h" class="h2">New games use</h2>
+        <div class="small muted">The Proton a launcher gives games you install from now on. Changing it restarts that launcher.</div>
+      </div>
+      <label class="pick">
+        <span class="lname">Steam</span>
+        <select class="field" value={steamDefault} disabled={app.busy} onchange={(e) => setDefault("steam", e)} title="Also used by Steam games that have no Proton of their own">
+          {#if !steamDefault}<option value="">Steam’s own choice</option>{/if}
+          {#each steamChoices as b (b.dir)}<option value={b.dir}>{b.display_name}{b.location === "system" ? " (system)" : ""}</option>{/each}
+        </select>
+      </label>
+      {#if hasHeroic}
+        <label class="pick">
+          <span class="lname">Heroic</span>
+          <select class="field" value={heroicDefault} disabled={app.busy} onchange={(e) => setDefault("heroic", e)}>
+            {#if !heroicDefault}<option value="">Wine, or not set</option>{/if}
+            {#if heroicCurrentMissing}<option value={heroicDefault}>{heroicDefault.split("/").pop()} (Steam’s)</option>{/if}
+            {#each heroicChoices as b (b.dir)}<option value={b.dir}>{b.name}</option>{/each}
+          </select>
+        </label>
+      {/if}
+    </section>
+
     <div class="builds">
       {#each app.groups as g (g.name)}
         {@const first = g.copies[0]}
         {@const builtin = first.builtin.filter((d) => !d.debug).length}
-        {@const yours = Object.keys(first.saved ?? first.user ?? {}).length}
+        {@const yours = Object.keys(ownDefaults(first)).length}
+        {@const allGames = Object.keys(first.global).length}
         {@const upd = app.updates.find((u) => g.copies.some((c) => c.dir === u.dir))}
         {@const used = g.copies.reduce((n, c) => n + c.used_by, 0)}
         <div class="card pad build">
@@ -49,7 +112,7 @@
             <button class="link" title="Every option this build understands, and what it does" onclick={() => (app.view = { name: "guide", build: g.name })}>{settingCount(first)} options</button>
             <span class="muted small">·</span>
             <button class="link" onclick={() => (app.view = { name: "build", dir: first.dir })}>
-              {builtin} defaults · {yours ? `${yours} of yours` : "none of yours"}
+              {builtin} defaults · {yours ? `${yours} of yours` : "none of yours"}{allGames ? ` · ${allGames} for all games` : ""}
             </button>
           </div>
           <div class="row foot">
@@ -75,6 +138,10 @@
 </div>
 
 <style>
+  .newgames { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 24px; margin-bottom: 16px; }
+  .newgames .h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+  .pick { display: flex; align-items: center; gap: 8px; }
+  .pick .field { width: 250px; }
   .page { max-width: 1480px; margin: 0 auto; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 18px; }
   .phead { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
   .title { font-family: var(--display); font-size: 22px; font-weight: 600; }

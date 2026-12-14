@@ -78,13 +78,18 @@
   }
 
   /** Launch settings as short chips: the first two, then "+N". MangoHud and GameMode have their own toggles. */
+  const buildByDir = $derived(new Map(app.builds.map((b) => [b.dir, b])));
+
   function chips(g: Game) {
+    // Options on for all games that this game gets from its build (its own value wins).
+    const global = Object.entries(buildByDir.get(g.proton_dir)?.global ?? {}).filter(([k]) => !g.env.some(([gk]) => gk === k));
     const all = [
-      ...g.env.filter(([k]) => k !== "MANGOHUD").map(([k, v]) => ({ text: v !== "1" ? `${k}=${v}` : k, wrap: false })),
-      ...(g.gamescope ? [{ text: "gamescope", wrap: true }] : []),
-      ...(g.extra ? [{ text: g.extra, wrap: false }] : []),
+      ...g.env.filter(([k]) => k !== "MANGOHUD").map(([k, v]) => ({ text: v !== "1" ? `${k}=${v}` : k, wrap: false, all: false })),
+      ...(g.gamescope ? [{ text: "gamescope", wrap: true, all: false }] : []),
+      ...(g.extra ? [{ text: g.extra, wrap: false, all: false }] : []),
+      ...global.map(([k, v]) => ({ text: v !== "1" ? `${k}=${v}` : k, wrap: false, all: true })),
     ];
-    return { shown: all.slice(0, 2), more: all.length - 2, title: all.map((c) => c.text).join("\n") };
+    return { shown: all.slice(0, 2), more: all.length - 2, title: all.map((c) => c.text + (c.all ? " (on for all games)" : "")).join("\n") };
   }
 
   const selSteam = $derived(app.selectedGames.some((g) => g.src === "steam"));
@@ -281,7 +286,7 @@
                       {/if}
                       <td>
                         <div class="tags" title={c.title}>
-                          {#each c.shown as t, i (i)}<span class="tag" class:wrap={t.wrap}>{t.text}</span>{/each}
+                          {#each c.shown as t, i (i)}<span class="tag" class:wrap={t.wrap} class:all={t.all}>{t.text}</span>{/each}
                           {#if c.more > 0}<span class="small muted">+{c.more}</span>{/if}
                           {#if !c.shown.length}<span class="small muted">—</span>{/if}
                         </div>

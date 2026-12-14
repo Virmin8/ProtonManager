@@ -16,7 +16,7 @@ use ctx::{Ctx, Settings};
 use games::{Game, LaunchChange, Target};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter};
 
@@ -32,6 +32,8 @@ pub struct BuildInfo {
     pub user: Option<BTreeMap<String, String>>,
     /// Your saved defaults for it (put back after updates).
     pub saved: Option<BTreeMap<String, String>>,
+    /// Options on for every game that this build gets (key -> value).
+    pub global: BTreeMap<String, String>,
     /// Where it came from and whether it's auto-updated.
     pub installed: installer::Installed,
     /// Steam runs games without their own setting on it.
@@ -54,6 +56,8 @@ pub struct Overview {
     pub mangohud_global: bool,
     /// GPU maker, Wayland and ntsync, for recommending Proton options.
     pub system: system::System,
+    /// The Proton folder Heroic gives games it hasn't set up yet.
+    pub heroic_default: Option<String>,
 }
 
 static SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -74,6 +78,7 @@ pub fn overview(ctx: &Ctx) -> Overview {
                 options: builds::options(&b.dir),
                 user: builds::user_settings(&b.dir),
                 saved: settings.build_defaults.get(&b.name).cloned(),
+                global: if b.location == "system" { BTreeMap::new() } else { builds::globals_for(&b.dir, &settings) },
                 installed: installer::identify(&b.dir),
                 steam_default: b.steam_name.is_some() && b.steam_name == default_tool,
                 build: b,
@@ -92,6 +97,7 @@ pub fn overview(ctx: &Ctx) -> Overview {
         installing: INSTALLING.load(Ordering::SeqCst),
         mangohud_global: !games::global_mangohud_files(ctx).is_empty(),
         system: system::detect(),
+        heroic_default: heroic::default_tool(ctx).map(|d| d.to_string_lossy().into_owned()),
     }
 }
 
@@ -171,13 +177,50 @@ async fn start_heroic() -> CmdResult<()> {
 async fn set_build_defaults(name: String, dir: String, vars: BTreeMap<String, String>) -> CmdResult<()> {
     let ctx = Ctx::from_env();
     let mut s = Settings::load(&ctx);
-    builds::write_user_settings(&PathBuf::from(&dir), &vars).map_err(err)?;
     if vars.is_empty() {
         s.build_defaults.remove(&name);
     } else {
         s.build_defaults.insert(name, vars);
     }
-    s.save(&ctx).map_err(err)
+    s.save(&ctx).map_err(err)?;
+    let b = builds::list(&ctx).into_iter().find(|b| b.dir == Path::new(&dir)).ok_or_else(|| "That build is gone".to_string())?;
+    builds::write_effective(&ctx, &b, &mut s).map_err(err)?;
+    Ok(())
+}
+
+/// Turn a Proton option on (value) or off (None) for every game, through each build that
+/// understands it. Returns how many builds now have it.
+#[tauri::command]
+async fn set_global_option(key: String, value: Option<String>, any: bool) -> CmdResult<usize> {
+    let ctx = Ctx::from_env();
+    let mut s = Settings::load(&ctx);
+    if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(format!("{key:?} isn't a valid variable name"));
+    }
+    match &value {
+        Some(v) => s.global_options.insert(key.clone(), ctx::GlobalOption { value: v.clone(), any }),
+        None => s.global_options.remove(&key),
+    };
+    s.save(&ctx).map_err(err)?;
+    let mut errors = Vec::new();
+    let mut n = 0;
+    for b in builds::list(&ctx) {
+        if let Err(e) = builds::write_effective(&ctx, &b, &mut s) {
+            errors.push(format!("{}: {e}", b.name));
+        }
+        if b.location != "system" && value.is_some() && builds::understands(&b.dir, &key, any) {
+            n += 1;
+        }
+    }
+    if errors.is_empty() { Ok(n) } else { Err(errors.join("; ")) }
+}
+
+/// Make a build Heroic's default for games it hasn't set up yet.
+#[tauri::command]
+async fn set_heroic_default(build_dir: String) -> CmdResult<()> {
+    let ctx = Ctx::from_env();
+    let tool = heroic::tool_for_dir(&ctx, Path::new(&build_dir)).map_err(err)?;
+    heroic::set_default_tool(&ctx, &tool).map_err(err)
 }
 
 #[derive(Deserialize)]
@@ -457,6 +500,8 @@ pub fn run_gui() {
             start_heroic,
             disable_global_mangohud,
             set_build_defaults,
+            set_global_option,
+            set_heroic_default,
             save_settings,
             save_preset,
             set_default_variant,

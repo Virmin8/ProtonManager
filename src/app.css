@@ -77,6 +77,7 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent);
 
 .tag { font-family: var(--mono); font-size: 11px; padding: 2px 6px; border-radius: 5px; background: var(--line-soft); color: var(--ink); white-space: nowrap; }
 .tag.wrap { font-family: inherit; background: #e0e7ff; color: var(--accent-ink); }
+.tag.all { background: transparent; border: 1px dashed var(--line); color: var(--muted); }
 
 .t { width: 100%; border-collapse: separate; border-spacing: 0; overflow: clip; }
 .t th, .t td { border-bottom: 1px solid var(--line-soft); padding: 0 14px; height: 46px; text-align: left; font-weight: 400; }

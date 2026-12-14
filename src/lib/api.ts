@@ -42,6 +42,8 @@ export interface Build {
   options: BuildOption[];
   user: Record<string, string> | null;
   saved: Record<string, string> | null;
+  /** Options on for every game that this build gets. */
+  global: Record<string, string>;
   installed: Installed;
   steam_default: boolean;
 }
@@ -54,6 +56,7 @@ export interface Settings {
   patch_wineland: boolean;
   settle: number;
   build_defaults: Record<string, Record<string, string>>;
+  global_options: Record<string, { value: string; any: boolean }>;
   presets: Record<string, LaunchChange>;
   /** Default variant per Proton family */
   variants: Record<string, string>;
@@ -80,6 +83,7 @@ export interface Overview {
   /** MangoHud is on for every game (~/.config/environment.d, Goverlay's Global Enable). */
   mangohud_global: boolean;
   system: SystemInfo;
+  heroic_default: string | null;
 }
 
 export interface LaunchChange {
@@ -113,11 +117,13 @@ export const api = {
   appUpdate: (force = false) => invoke<AppUpdate>("app_update", { force }),
   restartApp: () => invoke<void>("restart_app"),
   setBuildDefaults: (name: string, dir: string, vars: Record<string, string>) => invoke<void>("set_build_defaults", { name, dir, vars }),
-  saveSettings: (patch: Partial<Omit<Settings, "build_defaults" | "presets">>) => invoke<Settings>("save_settings", { patch }),
+  saveSettings: (patch: Partial<Omit<Settings, "build_defaults" | "presets" | "global_options">>) => invoke<Settings>("save_settings", { patch }),
   syncNow: (only: Target[] | null) => invoke<void>("sync_now", { only }),
   onSyncEvent: (f: (e: SyncEvent) => void): Promise<UnlistenFn> => listen<SyncEvent>("sync-event", (e) => f(e.payload)),
   onSyncDone: (f: (r: SyncResult | null) => void): Promise<UnlistenFn> => listen<SyncResult | null>("sync-done", (e) => f(e.payload)),
   setSteamDefault: (buildDir: string) => invoke<void>("set_steam_default", { buildDir }),
+  setHeroicDefault: (buildDir: string) => invoke<void>("set_heroic_default", { buildDir }),
+  setGlobalOption: (key: string, value: string | null, any: boolean) => invoke<number>("set_global_option", { key, value, any }),
   savePreset: (name: string, change: LaunchChange) => invoke<void>("save_preset", { name, change }),
   deletePreset: (name: string) => invoke<void>("delete_preset", { name }),
   catalog: () => invoke<CatalogSource[]>("catalog"),
@@ -227,4 +233,10 @@ export interface SystemInfo {
   gpus: ("amd" | "nvidia" | "intel")[];
   wayland: boolean;
   ntsync: boolean;
+}
+
+/** The build's own defaults: saved ones, or a hand-made user_settings.py (without the options on for all games). */
+export function ownDefaults(b: Build): Record<string, string> {
+  if (b.saved) return b.saved;
+  return Object.fromEntries(Object.entries(b.user ?? {}).filter(([k]) => !(k in b.global)));
 }

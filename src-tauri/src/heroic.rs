@@ -286,3 +286,34 @@ pub fn start() -> Result<()> {
     let flatpak = crate::ctx::which("flatpak").ok_or_else(|| anyhow::anyhow!("couldn't find Heroic to start it"))?;
     crate::ctx::spawn_detached(&flatpak, &["run", "com.heroicgameslauncher.hgl"]).map_err(|e| anyhow::anyhow!("starting Heroic: {e}"))
 }
+
+fn global_config(ctx: &Ctx) -> PathBuf {
+    ctx.heroic.join("config.json")
+}
+
+/// The Proton folder Heroic gives games it hasn't set up yet (None when it uses Wine, or has none).
+pub fn default_tool(ctx: &Ctx) -> Option<PathBuf> {
+    let cfg = load(&global_config(ctx))?;
+    let wv = &cfg["defaultSettings"]["wineVersion"];
+    if wv["type"].as_str() != Some("proton") {
+        return None;
+    }
+    Path::new(wv["bin"].as_str()?).parent().map(Path::to_path_buf)
+}
+
+/// Make a Proton build Heroic's default for games it hasn't set up yet. Keeps one backup.
+pub fn set_default_tool(ctx: &Ctx, (name, dir): &(String, PathBuf)) -> Result<()> {
+    if ctx.check_running && running() {
+        bail!("Heroic is running. Close it first so it doesn't overwrite the change.");
+    }
+    let f = global_config(ctx);
+    let Some(Value::Object(mut d)) = load(&f) else { bail!("couldn't read {}", f.display()) };
+    let defaults = d.entry("defaultSettings").or_insert_with(|| json!({}));
+    let Value::Object(defaults) = defaults else { bail!("{} has no defaultSettings", f.display()) };
+    defaults.insert(
+        "wineVersion".into(),
+        json!({"bin": dir.join("proton").to_string_lossy(), "name": name, "type": "proton"}),
+    );
+    backup_once(&f)?;
+    write_atomic(&f, serde_json::to_string_pretty(&Value::Object(d))?.as_bytes())
+}

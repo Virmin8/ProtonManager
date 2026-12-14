@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.1.0] - 2026-12-14 — Sidebar layout, launcher restarts, recommendations
+## [1.1.0] - 2026-12-14 — Sidebar layout, options for all games, launcher restarts
 
 ### Layout
 - A sidebar with four sections: Games, Proton builds, Proton options and Settings. Counts and
@@ -8,6 +8,18 @@
   sit at the bottom of the sidebar.
 - Activity opens as a drawer from the side instead of taking a page.
 - The launch settings guide is now called **Proton options**.
+
+### Options for all games
+- Every option in Proton options has an **All games** switch. On, it goes into each Proton build
+  that reads it (user_settings.py, put back after every update and install), so every game on
+  those builds gets it, including games you add later. A game's own value still wins, and Steam
+  doesn't need closing.
+- The Games list shows these as dashed tags; a build's defaults page lists them too.
+- A hand-made user_settings.py is kept: its values become that build's own defaults.
+
+### Default Proton for new games
+- "New games use" on the Proton builds page sets Steam's default Proton and Heroic's default for
+  games it hasn't set up yet.
 
 ### Restart instead of close
 - When a change needs Steam or Heroic closed, Proton Manager now restarts it: it closes the
