@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { api, mib, type CatalogSource, type ReleaseInfo } from "./api";
   import { app } from "./state.svelte";
+  import Changelog from "./Changelog.svelte";
 
   let { source = undefined }: { source?: string } = $props();
 
@@ -13,6 +14,8 @@
   let variant = $state("x86_64");
   let showPre = $state(false);
   let checking = $state(false);
+  /** The release whose notes are open. */
+  let notes = $state<ReleaseInfo | null>(null);
 
   const src = $derived(catalog.find((s) => s.id === current));
   /** Your default variant for this family (installs use it; Latest builds switch to it). */
@@ -40,7 +43,9 @@
   onMount(async () => {
     try {
       catalog = await api.catalog();
-      pick(source ?? catalog[0]?.id ?? "");
+      await pick(source ?? catalog[0]?.id ?? "");
+      // testing: PM_START=install:<source>:notes opens the newest release's notes
+      if ((await api.startView())?.endsWith(":notes")) notes = newest ?? null;
     } catch (e) {
       app.fail(e);
     }
@@ -199,6 +204,7 @@
             </span>
           </div>
           {#if newest}
+            <button class="btn" onclick={() => (notes = newest!)} title={`What's new in ${newest.tag}`}>Changelog</button>
             {#if latestCurrent}
               <span class="pill ok"><span class="dot"></span>Up to date</span>
             {:else}
@@ -221,7 +227,7 @@
                   <th scope="col">Release</th>
                   <th scope="col" style="width:130px">Published</th>
                   <th scope="col" style="width:90px">Size</th>
-                  <th scope="col" style="width:170px"><span class="sr">Actions</span></th>
+                  <th scope="col" style="width:270px"><span class="sr">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -237,6 +243,8 @@
                     <td class="muted">{date(r.published)}</td>
                     <td class="muted">{size ? mib(size) : "—"}</td>
                     <td>
+                      <span class="acts">
+                      <button class="btn sm ghost" onclick={() => (notes = r)} title={`What's new in ${r.tag}`}>Changelog</button>
                       {#if pinnedTags.has(r.tag)}
                         <span class="pill ok"><span class="dot"></span>Installed</span>
                       {:else if busyTag.has(r.tag)}
@@ -244,6 +252,7 @@
                       {:else}
                         <button class="btn sm" disabled={!size} title={size ? `Install as its own folder (${r.tag})` : "No download for this variant"} onclick={() => install(r, false)}>Install this version</button>
                       {/if}
+                      </span>
                     </td>
                   </tr>
                 {:else}
@@ -258,7 +267,10 @@
   </div>
 </div>
 
+<Changelog release={notes} title={src?.title ?? ""} onclose={() => (notes = null)} />
+
 <style>
+  .acts { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; }
   .page { max-width: 1440px; margin: 0 auto; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 20px; }
   .title { font-family: var(--display); font-size: 20px; font-weight: 600; }
   .split { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }

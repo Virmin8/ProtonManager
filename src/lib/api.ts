@@ -163,6 +163,8 @@ export interface ReleaseInfo {
   bad: boolean;
   published: string;
   url: string;
+  /** Release notes, GitHub markdown */
+  notes: string;
   /** variant id → download size in bytes */
   variants: Record<string, number>;
 }

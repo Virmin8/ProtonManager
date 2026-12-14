@@ -391,6 +391,8 @@ struct ReleaseInfo {
     bad: bool,
     published: String,
     url: String,
+    /// Its release notes (GitHub markdown).
+    notes: String,
     /// variant id -> download size in bytes
     variants: BTreeMap<String, u64>,
 }
@@ -409,6 +411,7 @@ async fn releases(source: String, force: bool) -> CmdResult<Vec<ReleaseInfo>> {
             bad: r.bad(),
             published: r.published_at.clone().unwrap_or_default(),
             url: r.html_url.clone(),
+            notes: r.body.clone().unwrap_or_default(),
             variants: src.variants.iter().filter_map(|v| r.archive(src, v.id).map(|a| (v.id.to_string(), a.size))).collect(),
         })
         .collect())

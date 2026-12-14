@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.2] - 2026-12-14 — Release changelogs
+
+### Install Proton
+- A **Changelog** button next to the latest release, and on every release in the list, shows
+  that release's notes in the app: headings, lists, code and GitHub's Important / Note /
+  Warning callouts, without leaving Proton Manager.
+
 ## [1.3.1] - 2026-12-14 — ML FG and FSR RR fixes
 
 ### Games

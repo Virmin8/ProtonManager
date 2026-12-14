@@ -20,7 +20,7 @@ update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
 ## ✨ Features
 
 - 📦 **Install, update and uninstall Proton builds**: GE-Proton, Proton-CachyOS (pick your CPU
-  variant), Proton-Wineland, DW-Proton, Proton-EM, Proton-RTSP and Proton-Sarek.
+  variant), Proton-Wineland, DW-Proton, Proton-EM, Proton-RTSP and Proton-Sarek, with each release's changelog readable in the app.
 - 🔁 **"Latest" builds that keep themselves current**: an hourly background check updates them
   in place, so games set to them never need switching. Releases their makers mark as broken
   ("bugged, do not use") are skipped, and a build already on one is rolled back.
@@ -50,7 +50,7 @@ update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
 
 | | |
 | --- | --- |
-| **Proton builds**: one card per build, a row per launcher ![Proton builds](docs/screenshots/builds.png) | **Install Proton**: releases, broken ones flagged ![Install](docs/screenshots/install.png) |
+| **Proton builds**: one card per build, a row per launcher ![Proton builds](docs/screenshots/builds.png) | **Install Proton**: releases with their changelogs, broken ones flagged ![Install](docs/screenshots/install.png) |
 | **Launch settings**: one grid for many games ![Launch settings](docs/screenshots/launch.png) | **Proton options**: what every option does, and which suit your PC ![Proton options](docs/screenshots/guide.png) |
 | **Settings**: prefix updates and background services ![Settings](docs/screenshots/settings.png) |
 
