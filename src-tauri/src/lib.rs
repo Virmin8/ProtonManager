@@ -9,6 +9,7 @@ pub mod selfupdate;
 pub mod services;
 pub mod steam;
 pub mod sync;
+pub mod system;
 pub mod vdf;
 
 use ctx::{Ctx, Settings};
@@ -51,6 +52,8 @@ pub struct Overview {
     pub installing: bool,
     /// MangoHud is turned on for every game in ~/.config/environment.d (Goverlay's Global Enable).
     pub mangohud_global: bool,
+    /// GPU maker, Wayland and ntsync, for recommending Proton options.
+    pub system: system::System,
 }
 
 static SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -88,6 +91,7 @@ pub fn overview(ctx: &Ctx) -> Overview {
         sync_running: SYNC_RUNNING.load(Ordering::SeqCst),
         installing: INSTALLING.load(Ordering::SeqCst),
         mangohud_global: !games::global_mangohud_files(ctx).is_empty(),
+        system: system::detect(),
     }
 }
 
@@ -149,6 +153,18 @@ async fn close_steam() -> bool {
 #[tauri::command]
 async fn close_heroic() -> bool {
     heroic::close(20)
+}
+
+/// Start Steam again after a change that needed it closed.
+#[tauri::command]
+async fn start_steam() -> CmdResult<()> {
+    steam::start().map_err(err)
+}
+
+/// Start Heroic again after a change that needed it closed.
+#[tauri::command]
+async fn start_heroic() -> CmdResult<()> {
+    heroic::start().map_err(err)
 }
 
 #[tauri::command]
@@ -437,6 +453,8 @@ pub fn run_gui() {
             apply_launch,
             close_steam,
             close_heroic,
+            start_steam,
+            start_heroic,
             disable_global_mangohud,
             set_build_defaults,
             save_settings,
@@ -484,9 +502,11 @@ fn prepare_gui() {
         eprintln!("proton-manager: {line}");
     }
     if services::packaged(&ctx) {
-        // An old copy (~/.local/bin, just removed above) was started: run the package's instead.
-        let me = std::env::current_exe().ok().and_then(|p| std::fs::canonicalize(p).ok());
-        if me.is_some() && me != std::fs::canonicalize(&ctx.package_bin).ok() {
+        // The old ~/.local/bin copy (just removed above) was started: run the package's instead.
+        // Only that copy: a development build elsewhere keeps running itself.
+        let me = std::env::current_exe().unwrap_or_default();
+        let me = me.to_string_lossy();
+        if me.trim_end_matches(" (deleted)") == services::bin_path(&ctx).to_string_lossy() {
             use std::os::unix::process::CommandExt;
             let e = std::process::Command::new(&ctx.package_bin).args(std::env::args_os().skip(1)).exec();
             eprintln!("proton-manager: couldn't start {}: {e}", ctx.package_bin.display());

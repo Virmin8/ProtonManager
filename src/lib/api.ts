@@ -79,6 +79,7 @@ export interface Overview {
   installing: boolean;
   /** MangoHud is on for every game (~/.config/environment.d, Goverlay's Global Enable). */
   mangohud_global: boolean;
+  system: SystemInfo;
 }
 
 export interface LaunchChange {
@@ -106,6 +107,8 @@ export const api = {
   applyLaunch: (targets: Target[], change: LaunchChange) => invoke<number>("apply_launch", { targets, change }),
   closeSteam: () => invoke<boolean>("close_steam"),
   closeHeroic: () => invoke<boolean>("close_heroic"),
+  startSteam: () => invoke<void>("start_steam"),
+  startHeroic: () => invoke<void>("start_heroic"),
   disableGlobalMangohud: () => invoke<number>("disable_global_mangohud"),
   appUpdate: (force = false) => invoke<AppUpdate>("app_update", { force }),
   restartApp: () => invoke<void>("restart_app"),
@@ -217,4 +220,11 @@ export function newer(a: string, b: string): boolean {
   const [x, y] = [p(a), p(b)];
   for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
   return false;
+}
+
+/** What this PC has, for recommending Proton options. */
+export interface SystemInfo {
+  gpus: ("amd" | "nvidia" | "intel")[];
+  wayland: boolean;
+  ntsync: boolean;
 }

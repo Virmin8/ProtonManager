@@ -1,0 +1,96 @@
+<script lang="ts">
+  import { type Build } from "./api";
+  import { VARS } from "./vars";
+  import { app } from "./state.svelte";
+
+  /** Launch settings the build reads (not counting ones it only sets for itself). */
+  const settingCount = (b: Build) => b.options.filter((o) => o.toggle || !o.assigned || VARS[o.key]).length;
+
+  let showSystem = $state(false);
+</script>
+
+<div class="page">
+  <header class="phead">
+    <div><h1 class="title">Proton builds</h1><div class="small muted">Each launcher gets its own copy · Lutris and Faugus use Steam's</div></div>
+    <span class="grow"></span>
+    <button class="btn primary" onclick={() => (app.view = { name: "install" })}>+ Install Proton…</button>
+  </header>
+    <div class="builds">
+      {#each app.groups as g (g.name)}
+        {@const first = g.copies[0]}
+        {@const builtin = first.builtin.filter((d) => !d.debug).length}
+        {@const yours = Object.keys(first.saved ?? first.user ?? {}).length}
+        {@const upd = app.updates.find((u) => g.copies.some((c) => c.dir === u.dir))}
+        {@const used = g.copies.reduce((n, c) => n + c.used_by, 0)}
+        <div class="card pad build">
+          <strong class="bname">{g.label}</strong>
+          <div class="row" style="gap:6px">
+            {#if g.copies.some((c) => c.installed.latest)}<span class="pill info" title="Kept on the newest good release automatically">Auto-updates</span>{/if}
+            {#if upd}<button class="pill warn as-btn" title={upd.rollback ? `${upd.current} is marked broken by its maker` : `Install ${upd.newest}`} onclick={() => (app.view = { name: "install", source: upd.source })}>{upd.rollback ? `Roll back: ${upd.newest}` : upd.variant_change ? "Switch to default variant" : `Update: ${upd.newest}`}</button>{/if}
+            {#if g.copies.some((c) => c.steam_default)}<span class="pill dim" title="Steam games without their own Proton setting use this">Steam default</span>{/if}
+          </div>
+          <ul class="copies" aria-label={`${g.label}: installed for`}>
+            {#each app.launchers as l (l.id)}
+              {@const c = app.copyFor(g, l.id)}
+              <li class:missing={!c}>
+                <div class="lcol">
+                  <span class="lname">{l.apps.join(" · ")}</span>
+                  {#if c}<span class="small muted" title={c.dir}><span class="mono">{c.version || "?"}</span>{#if c.installed.variant_label}{" · "}<span class:unk={!c.installed.variant}>{c.installed.variant_label}</span>{/if} · {c.used_by} game{c.used_by === 1 ? "" : "s"}</span>{:else}<span class="small muted">not installed</span>{/if}
+                </div>
+                {#if c}
+                  <button class="btn sm ghost xbtn" aria-label={`Uninstall ${g.label} for ${l.apps.join(", ")}`} title={`Uninstall for ${l.apps.join(", ")}`} disabled={app.busy} onclick={() => (app.removing = [c])}>×</button>
+                {:else}
+                  <button class="btn sm soft" disabled={app.busy} onclick={() => app.addCopy(g, l.id)}>+ Add</button>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+          <div class="links">
+            <button class="link" title="Every option this build understands, and what it does" onclick={() => (app.view = { name: "guide", build: g.name })}>{settingCount(first)} options</button>
+            <span class="muted small">·</span>
+            <button class="link" onclick={() => (app.view = { name: "build", dir: first.dir })}>
+              {builtin} defaults · {yours ? `${yours} of yours` : "none of yours"}
+            </button>
+          </div>
+          <div class="row foot">
+            <span class="small muted">Used by {used} game{used === 1 ? "" : "s"}</span>
+            <span class="grow"></span>
+            <button class="btn sm ghost warnbtn" disabled={app.busy} onclick={() => (app.removing = g.copies)}>Uninstall{g.copies.length > 1 ? " all" : ""}</button>
+          </div>
+        </div>
+      {/each}
+    </div>
+    {#if app.systemBuilds.length}
+      <button class="link small" onclick={() => (showSystem = !showSystem)}>
+        {showSystem ? "Hide" : "Show"} {app.systemBuilds.length} system-wide build{app.systemBuilds.length === 1 ? "" : "s"} (from packages, Steam · Lutris · Faugus)
+      </button>
+      {#if showSystem}
+        <div class="row">
+          {#each app.systemBuilds as b (b.dir)}
+            <button class="btn sm" onclick={() => (app.view = { name: "build", dir: b.dir })}>{b.display_name} <span class="muted mono">{b.version}</span></button>
+          {/each}
+        </div>
+      {/if}
+    {/if}
+</div>
+
+<style>
+  .page { max-width: 1480px; margin: 0 auto; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 18px; }
+  .phead { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+  .title { font-family: var(--display); font-size: 22px; font-weight: 600; }
+  .builds { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+  .build { display: flex; flex-direction: column; gap: 8px; }
+  .bname { font-size: 15px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+  .copies { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .copies li { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 4px 0 10px; border-radius: 8px; background: #f6f7f9; }
+  .copies li.missing { background: transparent; border: 1px dashed var(--field); }
+  .lcol { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; padding: 5px 0; }
+  .unk { color: var(--warn); }
+  .lname { font-weight: 500; font-size: 13px; }
+  .xbtn { width: 26px; height: 26px; padding: 0; justify-content: center; color: var(--bad); }
+  .foot { margin-top: auto; padding-top: 4px; gap: 6px; }
+  .as-btn { border: 0; cursor: pointer; }
+  .link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-align: left; font-size: 12px; font-weight: 500; }
+  .link:hover { text-decoration: underline; }
+  .links { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+</style>

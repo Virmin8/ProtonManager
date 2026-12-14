@@ -79,10 +79,12 @@
       }
       app.flash(`Removed ${label}${forWhom}`);
       close();
+      await app.reopenLaunchers();
       await app.refresh();
       if (users.length) await app.sync(users.map((g) => ({ src: g.src, id: g.id })));
     } catch (e) {
       app.fail(e);
+      await app.reopenLaunchers();
       await app.refresh();
     } finally {
       app.busy = false;

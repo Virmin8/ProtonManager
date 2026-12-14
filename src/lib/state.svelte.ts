@@ -7,7 +7,7 @@ export interface Group {
   copies: Build[];
 }
 
-export type View = { name: "overview" } | { name: "launch" } | { name: "build"; dir: string } | { name: "settings" } | { name: "guide"; build?: string } | { name: "install"; source?: string };
+export type View = { name: "games" } | { name: "builds" } | { name: "launch" } | { name: "build"; dir: string } | { name: "settings" } | { name: "guide"; build?: string } | { name: "install"; source?: string };
 
 export type Wrap = "mangohud" | "gamemode";
 export const WRAP_NAMES: Record<Wrap, string> = { mangohud: "MangoHud", gamemode: "GameMode" };
@@ -25,7 +25,8 @@ class AppState {
   /** A setting to add in Launch settings when it opens (from the guide). */
   stageVar = $state<{ key: string; value: string } | null>(null);
   loading = $state(true);
-  view = $state<View>({ name: "overview" });
+  view = $state<View>({ name: "games" });
+  activityOpen = $state(false);
   selected = $state<Set<string>>(new Set());
   syncing = $state(false);
   /** Testing (PM_START=open): show every group of the games list opened. */
@@ -33,8 +34,13 @@ class AppState {
   /** While syncing: how many prefixes it set out to update, and the game being updated now. */
   syncTotal = $state(0);
   syncCurrent = $state("");
-  /** Per-game live sync state ("updating" | "updated" | "failed"), by key(). */
   live = $state<Record<string, string>>({});
+  /** Prefix updates finished in this run, and how many it has (the list may have been slightly out of date when it started). */
+  syncDone = $derived(Object.values(this.live).filter((s) => s === "updated" || s === "failed").length);
+  syncOf = $derived(Math.max(this.syncTotal, Object.keys(this.live).length));
+  /** What the "Working…" badge says. */
+  busyText = $state("");
+  /** Per-game live sync state ("updating" | "updated" | "failed"), by key(). */
   log = $state<{ at: Date; text: string; tone: "ok" | "bad" | "info" }[]>([]);
   toast = $state<{ text: string; tone: "ok" | "bad" } | null>(null);
   ask = $state<Ask | null>(null);
@@ -192,7 +198,7 @@ class AppState {
     await this.refresh();
   }
 
-  /** Write every waiting toggle (closing Steam or Heroic first, after asking). */
+  /** Write every waiting toggle (restarting Steam or Heroic around it, after asking). */
   async applyWraps() {
     const items = Object.values(this.pendingWraps);
     if (!items.length || !(await this.readyToWrite(items.map((p) => p.target)))) return;
@@ -216,6 +222,7 @@ class AppState {
     } finally {
       this.busy = false;
     }
+    await this.reopenLaunchers();
     await this.refresh();
   }
 
@@ -223,46 +230,72 @@ class AppState {
     this.pendingWraps = {};
   }
 
+  /** Launchers closed for a change, to start again once it's written. */
+  private toReopen = new Set<"steam" | "heroic">();
+
+  /**
+   * Steam and Heroic write their own copy of their settings back, so they must be closed while
+   * games' settings change. If one is running, ask, close it, and remember to start it again:
+   * call reopenLaunchers() once the change is written (or failed).
+   */
   async readyToWrite(targets: Target[]): Promise<boolean> {
     await this.refresh();
     const ov = this.ov;
     if (!ov) return false;
-    if (targets.some((t) => t.src === "heroic") && ov.heroic_running) {
-      const ok = await this.confirm(
-        "Quit Heroic?",
-        "Heroic has to be fully closed while its game settings are changed, or it writes its own copy back. Closing its window isn't enough: it keeps running in the tray.",
-        "Quit Heroic and apply",
-      );
-      if (!ok) return false;
-      this.busy = true;
-      try {
+    const heroic = targets.some((t) => t.src === "heroic") && ov.heroic_running;
+    const steam = targets.some((t) => t.src === "steam") && ov.steam_running;
+    if (!heroic && !steam) return true;
+    const who = [steam && "Steam", heroic && "Heroic"].filter(Boolean).join(" and ");
+    const ok = await this.confirm(
+      `Restart ${who}?`,
+      `${who} ${steam && heroic ? "have" : "has"} to be closed while ${steam && heroic ? "their" : "its"} settings change, or ${steam && heroic ? "they write their" : "it writes its"} own copy back. Proton Manager closes ${steam && heroic ? "them" : "it"}, saves the change, then starts ${steam && heroic ? "them" : "it"} again.` +
+        (heroic ? " Closing Heroic's window isn't enough on its own: it keeps running in the tray." : ""),
+      `Restart ${who} and apply`,
+    );
+    if (!ok) return false;
+    this.busy = true;
+    try {
+      if (heroic) {
+        this.busyText = "Closing Heroic…";
         if (!(await api.closeHeroic())) {
           this.flash("Heroic didn't quit within 20 seconds. Quit it from its tray icon and try again.", "bad");
           return false;
         }
-      } finally {
-        this.busy = false;
+        this.toReopen.add("heroic");
       }
-    }
-    if (targets.some((t) => t.src === "steam") && ov.steam_running) {
-      const ok = await this.confirm(
-        "Close Steam?",
-        "Steam has to be closed while its settings are changed, or it writes its own copy back when it exits.",
-        "Close Steam and apply",
-      );
-      if (!ok) return false;
-      this.busy = true;
-      try {
+      if (steam) {
+        this.busyText = "Closing Steam…";
         if (!(await api.closeSteam())) {
           this.flash("Steam didn't close within 40 seconds. Close it and try again.", "bad");
+          await this.reopenLaunchers();
           return false;
         }
-      } finally {
-        this.busy = false;
+        this.toReopen.add("steam");
+      }
+      return true;
+    } finally {
+      this.busy = false;
+      this.busyText = "";
+    }
+  }
+
+  /** Start again whatever readyToWrite closed. */
+  async reopenLaunchers() {
+    const which = [...this.toReopen];
+    this.toReopen.clear();
+    for (const l of which) {
+      const name = l === "steam" ? "Steam" : "Heroic";
+      try {
+        await (l === "steam" ? api.startSteam() : api.startHeroic());
+        this.note(`Started ${name} again`, "ok");
+      } catch (e) {
+        this.note(`Couldn't start ${name} again: ${e}`, "bad");
+        this.flash(`Couldn't start ${name} again. Start it yourself.`, "bad");
       }
     }
-    return true;
+    if (which.length) setTimeout(() => this.refresh(), 4000);
   }
+
 
   async sync(only: Target[] | null) {
     if (this.syncing) return;

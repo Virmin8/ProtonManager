@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.1.0] - 2026-12-14 — Sidebar layout, launcher restarts, recommendations
+
+### Layout
+- A sidebar with four sections: Games, Proton builds, Proton options and Settings. Counts and
+  badges show what needs attention; prefix updates, sync status, launcher status and Refresh
+  sit at the bottom of the sidebar.
+- Activity opens as a drawer from the side instead of taking a page.
+- The launch settings guide is now called **Proton options**.
+
+### Restart instead of close
+- When a change needs Steam or Heroic closed, Proton Manager now restarts it: it closes the
+  launcher, writes the change, then starts it again (in the tray, if Steam was started silently).
+
+### Recommended for your PC
+- Proton options has a "Recommended for your PC" view. It looks at your GPU maker, your session
+  (Wayland or X11) and your games, and suggests options to try per game, with the reason for each.
+
 ## [1.0.0] - 2026-12-14 — First release
 
 ### Proton builds

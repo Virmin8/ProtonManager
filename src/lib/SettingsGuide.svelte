@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import type { Build } from "./api";
   import { app } from "./state.svelte";
-  import { ANY_BUILD, CATEGORIES, VARS, guessCat, type Category } from "./vars";
+  import { ANY_BUILD, CATEGORIES, VARS, guessCat, recommended, type Category } from "./vars";
 
   let { build }: { build?: string } = $props();
 
@@ -30,6 +30,8 @@
     return m;
   });
 
+  const recs = $derived(recommended(app.ov?.system, app.games.some((g) => g.src === "heroic")));
+
   const rows = $derived.by<Row[]>(() => {
     const keys = new Set<string>(ANY_BUILD);
     for (const c of cols) for (const o of c.copy.options) if (counts(c.copy, o.key)) keys.add(o.key);
@@ -41,7 +43,8 @@
   });
 
   let q = $state("");
-  let show = $state<"all" | "used">(localStorage.getItem("pm.guideShow") === "used" ? "used" : "all");
+  const savedShow = localStorage.getItem("pm.guideShow");
+  let show = $state<"all" | "used" | "rec">(savedShow === "used" || savedShow === "rec" ? savedShow : "all");
   $effect(() => localStorage.setItem("pm.guideShow", show));
   // The page is re-created when the build changes (keyed), so the starting value is enough.
   let only = $state(untrack(() => build) ?? "");
@@ -55,10 +58,17 @@
     return rows.filter(
       (r) =>
         (!s || r.key.toLowerCase().includes(s) || (r.d ?? "").toLowerCase().includes(s)) &&
-        (show === "all" || r.games > 0) &&
+        (show === "all" || (show === "used" ? r.games > 0 : recs.has(r.key) && cols.some((c) => supports(c, r)))) &&
         (!cat || r.cat === cat) &&
         (!onlyCol || supports(onlyCol, r)),
     );
+  });
+  const recCount = $derived(rows.filter((r) => recs.has(r.key) && cols.some((c) => supports(c, r))).length);
+  const pcText = $derived.by(() => {
+    const sys = app.ov?.system;
+    if (!sys) return "";
+    const gpu = sys.gpus.map((g) => ({ amd: "AMD", nvidia: "NVIDIA", intel: "Intel" })[g]).join(" + ") || "unknown";
+    return `${gpu} graphics · ${sys.wayland ? "Wayland" : "X11"} session · ntsync ${sys.ntsync ? "available" : "not available"}`;
   });
   const byCat = $derived(CATEGORIES.map((c) => ({ cat: c, rows: shown.filter((r) => r.cat === c) })).filter((x) => x.rows.length));
 
@@ -70,17 +80,25 @@
 
 <div class="page">
   <div class="row">
-    <button class="btn" onclick={() => (app.view = { name: "overview" })}>← Overview</button>
     <div>
-      <h1 class="title">Launch settings guide</h1>
-      <div class="small muted">Every setting your Proton builds read, found in their own scripts, and what it does. Set them per game in Launch settings, or for a whole build in its defaults.</div>
+      <h1 class="title">Proton options</h1>
+      <div class="small muted">Every option your Proton builds understand, found in their own scripts, and what it does. Set them per game with Launch settings on the Games page, or for a whole build in its defaults.</div>
     </div>
   </div>
 
-  <section class="card" aria-label="Launch settings">
+  {#if show === "rec"}
+    <div class="card pad small recnote">
+      <strong>Your PC:</strong> {pcText}.
+      These are worth trying per game, not turning on everywhere: select the games on the Games page, then press <em>Use</em>. Only options at least one of your builds understands are listed.
+      {#if app.ov?.system.ntsync}NTSYNC is already used by Proton 10 and newer on its own; nothing to set.{/if}
+    </div>
+  {/if}
+
+  <section class="card" aria-label="Proton options">
     <div class="card-head bar">
       <div class="seg" role="group" aria-label="Show">
         <button class:on={show === "all"} aria-pressed={show === "all"} onclick={() => (show = "all")}>All <span>{rows.length}</span></button>
+        <button class:on={show === "rec"} aria-pressed={show === "rec"} onclick={() => (show = "rec")}>Recommended for your PC <span>{recCount}</span></button>
         <button class:on={show === "used"} aria-pressed={show === "used"} onclick={() => (show = "used")}>Used by your games <span>{rows.filter((r) => r.games).length}</span></button>
       </div>
       <select class="field" bind:value={only} aria-label="Build">
@@ -127,6 +145,7 @@
                 <td class="d">
                   {#if r.d}{r.d}{:else}<span class="muted">No description yet. The build's scripts read it.</span>{/if}
                   {#if r.any}<span class="small muted"> Works with any build.</span>{/if}
+                  {#if recs.has(r.key)}<div class="why"><span class="pill ok">For your PC</span> {recs.get(r.key)}</div>{/if}
                 </td>
                 {#each cols as c (c.name)}
                   {@const bi = builtinOf(c.copy, r.key)}
@@ -137,7 +156,7 @@
                   </td>
                 {/each}
                 <td class="c">{#if r.games}<span class="pill info">{r.games}</span>{:else}<span class="no">—</span>{/if}</td>
-                <td><button class="btn sm" disabled={!app.selected.size} title={app.selected.size ? `Add it to the ${app.selected.size} selected game${app.selected.size === 1 ? "" : "s"}` : "Select games on the Overview first"} onclick={() => useOnSelected(r)}>Use</button></td>
+                <td><button class="btn sm" disabled={!app.selected.size} title={app.selected.size ? `Add it to the ${app.selected.size} selected game${app.selected.size === 1 ? "" : "s"}` : "Select games on the Games page first"} onclick={() => useOnSelected(r)}>Use</button></td>
               </tr>
             {/each}
           </tbody>
@@ -154,6 +173,9 @@
 </div>
 
 <style>
+  .why { margin-top: 4px; font-size: 12.5px; color: inherit; }
+  .why .pill { margin-right: 4px; }
+  .recnote { margin-bottom: 12px; line-height: 1.5; }
   .page { max-width: 1440px; margin: 0 auto; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 20px; }
   .title { font-family: var(--display); font-size: 20px; font-weight: 600; }
   .card { overflow: hidden; }

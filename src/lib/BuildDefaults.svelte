@@ -84,15 +84,16 @@
     } catch (e) {
       app.fail(e);
     }
+    await app.reopenLaunchers();
   }
 </script>
 
 {#if !b}
-  <div class="page"><div class="card pad muted">That Proton build isn't installed any more. <button class="btn sm" onclick={() => (app.view = { name: "overview" })}>Back</button></div></div>
+  <div class="page"><div class="card pad muted">That Proton build isn't installed any more. <button class="btn sm" onclick={() => (app.view = { name: "builds" })}>Back</button></div></div>
 {:else}
   <div class="page">
     <div class="row">
-      <button class="btn" onclick={() => (app.view = { name: "overview" })}>← Overview</button>
+      <button class="btn" onclick={() => (app.view = { name: "builds" })}>← Proton builds</button>
       <div>
         <h1 class="title">{b.display_name}</h1>
         <div class="small muted"><span class="mono">{b.version || "unknown version"}</span> · used by {onBuild.length} game{onBuild.length === 1 ? "" : "s"}{#if twins.length > 1}{" "}across its {twins.length} copies{/if} · {b.dir}</div>

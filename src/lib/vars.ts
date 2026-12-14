@@ -1,3 +1,4 @@
+import type { SystemInfo } from "./api";
 // What launch settings (environment variables) do. Which build understands which one comes from
 // scanning the build's own scripts (BuildInfo.options); this file only explains them.
 
@@ -205,4 +206,31 @@ export function guessCat(k: string): Category {
   if (/HUD|OVERLAY/.test(k)) return "Overlays & HUD";
   if (/D3D|DXVK|VKD3D|WINED3D|VK/.test(k)) return "Graphics";
   return "Compatibility";
+}
+
+/**
+ * Options worth trying on this PC, with why. Only per-game suggestions: none of them is turned on
+ * for you, and every one is easy to take off again.
+ */
+export function recommended(sys: SystemInfo | undefined, hasHeroicGames: boolean): Map<string, string> {
+  const m = new Map<string, string>();
+  if (!sys) return m;
+  const amd = sys.gpus.includes("amd");
+  const nvidia = sys.gpus.includes("nvidia");
+  const intel = sys.gpus.includes("intel");
+  m.set("PROTON_UPSCALER_UPGRADE", "Keeps every game's FSR, DLSS or XeSS on the newest version your GPU can run, with nothing to choose per game.");
+  if (amd) {
+    m.set("PROTON_FSR4_UPGRADE", "You have an AMD GPU: on an RX 9000 card, FSR 4 looks far sharper than the FSR 3.1 games ship with, at about the same speed. Use it on games that have FSR 3.1.");
+    m.set("PROTON_USE_OPTISCALER", "For games that only offer DLSS: OptiScaler lets your AMD card use FSR 4 there instead.");
+  }
+  if (intel && !amd) m.set("PROTON_USE_OPTISCALER", "For games that only offer DLSS: OptiScaler lets your Intel card use XeSS there instead.");
+  if (nvidia) {
+    m.set("PROTON_DLSS_UPGRADE", "You have an NVIDIA GPU: newer DLSS versions look clearly better than the one most games ship with.");
+    m.set("DXVK_NVAPI_VKREFLEX", "You have an NVIDIA GPU: Reflex lowers input lag in games that support it, mostly shooters.");
+  }
+  if (sys.wayland)
+    m.set("PROTON_ENABLE_WAYLAND", "You're on Wayland: a native Wayland window can feel smoother and is needed for HDR. Try it per game; take it off if Steam Input or the Steam overlay stop working.");
+  if (hasHeroicGames)
+    m.set("PROTON_LOCAL_SHADER_CACHE", "You have Heroic games: without it their shader caches aren't kept, so they stutter again after updates.");
+  return m;
 }

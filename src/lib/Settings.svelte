@@ -70,7 +70,6 @@
 
 <div class="page">
   <div class="row">
-    <button class="btn" onclick={() => (app.view = { name: "overview" })}>← Games</button>
     <h1 class="title">Settings</h1>
   </div>
 
@@ -202,5 +201,4 @@
   .lbl { font-weight: 500; }
   .warnt { color: var(--warn); }
   .out { margin: 0 20px 16px; padding: 10px; background: #f6f7f9; border-radius: 8px; white-space: pre-wrap; }
-  /* checkboxes drawn as switches */
 </style>

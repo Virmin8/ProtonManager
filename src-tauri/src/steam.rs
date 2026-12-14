@@ -141,8 +141,13 @@ fn refuse_if_running(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
+/// Steam was running quietly in the tray (-silent) when it was last closed, so it starts that way again.
+static WAS_SILENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Ask Steam to quit and wait for it; true once it's gone.
 pub fn close(timeout_secs: u64) -> bool {
+    let silent = processes().iter().any(|(pid, comm, a0)| (comm == "steam" || a0 == "steam") && crate::ctx::cmdline(*pid).iter().any(|a| a == "-silent"));
+    WAS_SILENT.store(silent, std::sync::atomic::Ordering::SeqCst);
     let _ = std::process::Command::new("steam")
         .arg("-shutdown")
         .stdout(std::process::Stdio::null())
@@ -251,4 +256,11 @@ pub fn set_launch_options(ctx: &Ctx, new: &BTreeMap<String, String>) -> Result<(
     }
     backup_once(&path)?;
     write_atomic(&path, text.as_bytes())
+}
+
+/// Start Steam again after its settings were changed (in the tray if that's how it was running).
+pub fn start() -> Result<()> {
+    let steam = crate::ctx::which("steam").ok_or_else(|| anyhow::anyhow!("couldn't find the steam command"))?;
+    let args: &[&str] = if WAS_SILENT.load(std::sync::atomic::Ordering::SeqCst) { &["-silent"] } else { &[] };
+    crate::ctx::spawn_detached(&steam, args).map_err(|e| anyhow::anyhow!("starting Steam: {e}"))
 }

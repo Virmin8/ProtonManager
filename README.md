@@ -14,7 +14,7 @@ update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
 <sub>🤖 Built with help from [Claude](https://claude.com/claude-code), Anthropic's AI coding assistant.</sub>
 
 <p align="center">
-  <img src="docs/screenshots/overview.png" alt="Overview: Proton builds per launcher, and the games list" width="850">
+  <img src="docs/screenshots/games.png" alt="The Games section: every Steam and Heroic game, with its Proton, prefix state, MangoHud and GameMode" width="850">
 </p>
 
 ## ✨ Features
@@ -30,8 +30,11 @@ update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
   update their prefixes, or change launch settings in one go.
 - 🧰 **Launch settings**: environment variables, MangoHud and GameMode per game, with
   presets. Steam launch options and Heroic's own settings are both handled.
-- 📖 **Launch settings guide**: every setting your installed builds actually read (found in
-  their scripts), what it does, and which builds support it.
+- 📖 **Proton options**: every option your installed builds actually read (found in their
+  scripts), what it does, and which builds support it. **Recommended for your PC** suggests
+  ones to try, based on your GPU, your session and your games.
+- 🔄 **Restarts Steam and Heroic for you**: they must be closed while their game settings
+  change, so Proton Manager closes the launcher, saves the change and starts it again.
 - 🧪 **Prefix updates**: after a Proton update, each game's prefix is updated (`wineboot -u`)
   in the background, so the first launch doesn't stall and tools that read the prefix keep working.
 - 🔧 **Per-build defaults**: variables every game on a build gets, kept across updates.
@@ -40,8 +43,9 @@ update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
 
 | | |
 | --- | --- |
-| **Install Proton**: releases, broken ones flagged ![Install](docs/screenshots/install.png) | **Launch settings**: one grid for many games ![Launch settings](docs/screenshots/launch.png) |
-| **Settings guide**: what every setting does ![Guide](docs/screenshots/guide.png) | **Settings**: prefix updates and background services ![Settings](docs/screenshots/settings.png) |
+| **Proton builds**: one card per build, a row per launcher ![Proton builds](docs/screenshots/builds.png) | **Install Proton**: releases, broken ones flagged ![Install](docs/screenshots/install.png) |
+| **Launch settings**: one grid for many games ![Launch settings](docs/screenshots/launch.png) | **Proton options**: what every option does, and which suit your PC ![Proton options](docs/screenshots/guide.png) |
+| **Settings**: prefix updates and background services ![Settings](docs/screenshots/settings.png) |
 
 ## 📥 Install (Arch Linux, CachyOS)
 

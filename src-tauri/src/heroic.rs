@@ -276,3 +276,13 @@ pub fn tool_for_dir(ctx: &Ctx, dir: &Path) -> Result<(String, PathBuf)> {
         .find(|(_, d)| d == dir)
         .ok_or_else(|| anyhow!("Heroic can't use {}", dir.display()))
 }
+
+/// Start Heroic again after its game settings were changed.
+pub fn start() -> Result<()> {
+    if let Some(bin) = ["heroic", "heroic-games-launcher"].iter().find_map(|c| crate::ctx::which(c)) {
+        return crate::ctx::spawn_detached(&bin, &[]).map_err(|e| anyhow::anyhow!("starting Heroic: {e}"));
+    }
+    // the Flatpak
+    let flatpak = crate::ctx::which("flatpak").ok_or_else(|| anyhow::anyhow!("couldn't find Heroic to start it"))?;
+    crate::ctx::spawn_detached(&flatpak, &["run", "com.heroicgameslauncher.hgl"]).map_err(|e| anyhow::anyhow!("starting Heroic: {e}"))
+}

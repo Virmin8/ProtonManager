@@ -122,7 +122,7 @@
 
 <div class="page">
   <div class="row">
-    <button class="btn" onclick={() => (app.view = { name: "overview" })}>← Games</button>
+    <button class="btn" onclick={() => (app.view = { name: "builds" })}>← Proton builds</button>
     <h1 class="title">Install Proton</h1>
     <span class="small muted">Each ticked launcher gets its own copy</span>
     <span class="grow"></span>

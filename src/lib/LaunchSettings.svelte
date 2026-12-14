@@ -53,7 +53,7 @@
     return () => clearTimeout(t);
   });
 
-  // Opened from the settings guide with a setting to add.
+  // Opened from Proton options with a setting to add.
   if (app.stageVar) {
     staged = { [app.stageVar.key]: { kind: "set", value: app.stageVar.value } };
     app.stageVar = null;
@@ -108,6 +108,7 @@
     } finally {
       app.busy = false;
     }
+    await app.reopenLaunchers();
   }
 
   const presets = $derived(Object.entries(app.ov?.settings.presets ?? {}));
@@ -153,7 +154,7 @@
 
 <div class="page">
   <div class="row">
-    <button class="btn" onclick={() => (app.view = { name: "overview" })}>← Games</button>
+    <button class="btn" onclick={() => (app.view = { name: "games" })}>← Games</button>
     <h1 class="title">Launch settings · {games.length} game{games.length === 1 ? "" : "s"}</h1>
     <span class="grow"></span>
     <button class="btn primary" disabled={!pending || app.busy} onclick={apply}>
@@ -185,18 +186,18 @@
           <h2 id="env-h">Environment variables</h2>
           <span class="small muted">From Steam launch options and Heroic game settings</span>
           <span class="grow"></span>
-          <button class="btn sm ghost" onclick={() => (app.view = { name: "guide" })}>What can I set? →</button>
+          <button class="btn sm ghost" onclick={() => (app.view = { name: "guide" })}>Browse Proton options →</button>
         </div>
         <div class="scroll-x">
           <table class="t">
             <thead>
               <tr>
-                <th scope="col" style="min-width:230px">Variable</th>
-                <th scope="col" style="min-width:110px">Value</th>
+                <th scope="col" style="min-width:200px">Variable</th>
+                <th scope="col" style="min-width:70px">Value</th>
                 {#each games as g (key(g))}
                   <th scope="col" class="c gcol" title={`${g.name} (${g.src === "steam" ? "Steam" : "Heroic"})`}>{short(g.name)}</th>
                 {/each}
-                <th scope="col" style="min-width:150px"><span class="sr">Actions</span></th>
+                <th scope="col"><span class="sr">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -290,7 +291,7 @@
                 {/if}
               </div>
             {/each}
-            {#if app.ov?.steam_running}<div class="small" style="color:var(--warn)">Steam is running: it will be closed before saving.</div>{/if}
+            {#if app.ov?.steam_running}<div class="small" style="color:var(--warn)">Steam is running: it will be restarted to save.</div>{/if}
           </section>
         {/if}
       </aside>
@@ -299,7 +300,7 @@
 </div>
 
 <style>
-  .vdesc { display: block; font-size: 12px; color: var(--muted); max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+  .vdesc { display: block; font-size: 12px; color: var(--muted); max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
   .vlink { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; }
   .presets { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; }
   .preset { display: inline-flex; align-items: center; }
