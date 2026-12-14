@@ -33,6 +33,8 @@ update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
 - 📖 **Proton options**: every option your installed builds actually read (found in their
   scripts), what it does, and which builds support it. **Recommended for your PC** suggests
   ones to try, based on your GPU, your session and your games.
+- 🔍 **Upscalers per game**: see the DLSS, FSR and XeSS versions each game ships, and switch
+  OptiScaler on per game, with a ★ where it suits your GPU.
 - 🌐 **Options for all games**: switch a Proton option on once and every game whose Proton
   reads it gets it, including games you install later. A game's own value still wins.
 - 🆕 **Default Proton for new games**, for Steam and for Heroic.

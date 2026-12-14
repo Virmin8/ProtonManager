@@ -10,6 +10,7 @@ pub mod services;
 pub mod steam;
 pub mod sync;
 pub mod system;
+pub mod upscalers;
 pub mod vdf;
 
 use ctx::{Ctx, Settings};
@@ -34,6 +35,8 @@ pub struct BuildInfo {
     pub saved: Option<BTreeMap<String, String>>,
     /// Options on for every game that this build gets (key -> value).
     pub global: BTreeMap<String, String>,
+    /// PROTON_USE_OPTISCALER=nightly works: the build fetches OptiScaler's nightly releases.
+    pub optiscaler_nightly: bool,
     /// Where it came from and whether it's auto-updated.
     pub installed: installer::Installed,
     /// Steam runs games without their own setting on it.
@@ -78,6 +81,7 @@ pub fn overview(ctx: &Ctx) -> Overview {
                 options: builds::options(&b.dir),
                 user: builds::user_settings(&b.dir),
                 saved: settings.build_defaults.get(&b.name).cloned(),
+                optiscaler_nightly: b.dir.join("protonfixes/optiscaler_nightly.py").is_file(),
                 global: if b.location == "system" { BTreeMap::new() } else { builds::globals_for(&b.dir, &settings) },
                 installed: installer::identify(&b.dir),
                 steam_default: b.steam_name.is_some() && b.steam_name == default_tool,
@@ -213,6 +217,32 @@ async fn set_global_option(key: String, value: Option<String>, any: bool) -> Cmd
         }
     }
     if errors.is_empty() { Ok(n) } else { Err(errors.join("; ")) }
+}
+
+/// Upscalers each game ships, by game key.
+fn upscalers_of(ctx: &Ctx, games: &[Game], force: bool) -> BTreeMap<String, upscalers::Found> {
+    let list: Vec<(String, std::path::PathBuf, i64)> = games
+        .iter()
+        .map(|g| {
+            // A Steam update rewrites the game's manifest: rescan then.
+            let changed = if g.src == "steam" {
+                let manifest = Path::new(&g.compat).parent().and_then(Path::parent).map(|sa| sa.join(format!("appmanifest_{}.acf", g.id)));
+                manifest.and_then(|m| std::fs::metadata(m).ok()).and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0)
+            } else {
+                0
+            };
+            (games::key(g), std::path::PathBuf::from(&g.dir), changed)
+        })
+        .collect();
+    upscalers::for_games(ctx, &list, force)
+}
+
+/// DLSS, FSR and XeSS each game ships (cached; force: look again).
+#[tauri::command]
+async fn upscalers(force: bool) -> BTreeMap<String, upscalers::Found> {
+    let ctx = Ctx::from_env();
+    let games = games::all(&ctx);
+    upscalers_of(&ctx, &games, force)
 }
 
 /// Make a build Heroic's default for games it hasn't set up yet.
@@ -501,6 +531,7 @@ pub fn run_gui() {
             disable_global_mangohud,
             set_build_defaults,
             set_global_option,
+            upscalers,
             set_heroic_default,
             save_settings,
             save_preset,
@@ -570,6 +601,7 @@ const HELP: &str = "Proton Manager
   proton-manager                 open the app
   proton-manager --list          list games and Proton builds (changes nothing)
   proton-manager --options DIR   list the variables a build's scripts read (changes nothing)
+  proton-manager --upscalers     list the DLSS, FSR and XeSS each game ships (rescans; changes nothing)
   proton-manager --dry-run       show which prefixes a sync would update
   proton-manager --sync [--settle N]
                                  update out-of-date prefixes (what the systemd service runs)
@@ -614,6 +646,22 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
     if let Some(dir) = value("--options") {
         for o in builds::options(Path::new(&dir)) {
             println!("{}{}{}", o.key, if o.toggle { " (switch)" } else { "" }, if o.assigned { " (also set by the build)" } else { "" });
+        }
+        return Some(0);
+    }
+    if has("--upscalers") {
+        let games = games::all(&ctx);
+        let found = upscalers_of(&ctx, &games, true);
+        for g in &games {
+            let f = found.get(&games::key(g));
+            let mut parts = Vec::new();
+            if let Some(f) = f {
+                if let Some(v) = &f.dlss { parts.push(format!("DLSS {v}{}{}", if f.dlss_fg { " +FG" } else { "" }, if f.dlss_rr { " +RR" } else { "" })); }
+                if let Some(x) = &f.fsr { parts.push(format!("{} {}{}{}", x.label, x.version.clone().unwrap_or_default(), if x.upgradable { " (FSR 4 upgradable)" } else { "" }, if f.fsr_fg { " +FG" } else { "" })); }
+                if let Some(v) = &f.xess { parts.push(format!("XeSS {v}{}", if f.xess_fg { " +FG" } else { "" })); }
+                if f.optiscaler_files { parts.push("OptiScaler files".into()); }
+            }
+            println!("{:6} {:36} {}", g.src, g.name, if f.is_none() { "(folder not found)".to_string() } else if parts.is_empty() { "none found".to_string() } else { parts.join(" | ") });
         }
         return Some(0);
     }

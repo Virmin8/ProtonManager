@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.2.0] - 2026-12-14 — Upscalers and OptiScaler per game
+
+### Games
+- An **Upscalers** column: the DLSS, FSR and XeSS each game ships, read from the DLLs in its
+  folder (hover for exact versions, frame generation and ray reconstruction). Scans are cached
+  and redone after a game updates. FSR 1 and 2 built into a game's own executable can't be seen.
+- An **OptiScaler** switch per game (PROTON_USE_OPTISCALER). It turns on the nightly OptiScaler
+  on builds that can fetch it (Wineland), and the latest release elsewhere.
+- A ★ marks games where OptiScaler is recommended for your GPU: on AMD, games without FSR 3.1
+  (only DLSS or XeSS, or an FSR too old for the FSR 4 upgrade); on NVIDIA, games without DLSS;
+  on Intel, games without XeSS.
+- `proton-manager --upscalers` lists the same from the command line.
+
 ## [1.1.0] - 2026-12-14 — Sidebar layout, options for all games, launcher restarts
 
 ### Layout

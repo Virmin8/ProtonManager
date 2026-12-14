@@ -31,6 +31,8 @@ pub struct SteamGame {
     pub appid: String,
     pub name: String,
     pub library: PathBuf,
+    /// The game's own folder (steamapps/common/<installdir>).
+    pub install_dir: PathBuf,
     pub compat: PathBuf,
     /// Internal tool name Steam runs it with ("" when none is known).
     pub tool: String,
@@ -112,6 +114,7 @@ pub fn games(ctx: &Ctx) -> Vec<SteamGame> {
                 appid: appid.to_string(),
                 compat: sa.join("compatdata").join(appid),
                 library: lib.clone(),
+                install_dir: manifest_field(&top, "installdir").map(|d| sa.join("common").join(d)).unwrap_or_default(),
                 tool: own.cloned().unwrap_or_else(|| default.clone()),
                 own_setting: own.is_some(),
                 name,

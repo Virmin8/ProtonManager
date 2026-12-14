@@ -17,6 +17,7 @@
 
   onMount(() => {
     app.refresh().then(async () => {
+      void app.loadUpscalers();
       const start = await api.startView();
       if (!start) return;
       const [view, sel] = start.split(";");
@@ -141,7 +142,7 @@
       <div class="row tools">
         <button class="btn sm ghost" onclick={() => (app.activityOpen = true)}>Activity{app.log.length ? ` · ${app.log.length}` : ""}</button>
         <span class="grow"></span>
-        <button class="btn sm ghost" title="Read games and builds again" onclick={() => app.refresh()} disabled={app.busy}>Refresh</button>
+        <button class="btn sm ghost" title="Read games, builds and their upscalers again" onclick={() => { void app.refresh(); void app.loadUpscalers(); }} disabled={app.busy}>Refresh</button>
       </div>
       {#if appUp}<span class="ver small">v{appUp.current}</span>{/if}
     </div>

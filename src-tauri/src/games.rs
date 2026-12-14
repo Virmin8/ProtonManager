@@ -37,11 +37,22 @@ pub struct Game {
     pub mangohud: bool,
     pub gamemode: bool,
     pub gamescope: bool,
+    /// PROTON_USE_OPTISCALER is on.
+    pub optiscaler: bool,
+    /// The game's own folder ("" when unknown).
+    pub dir: String,
     /// Steam: other wrappers and game arguments from the launch options, shown as is.
     pub extra: String,
     /// Steam: the launch options as Steam stores them.
     pub launch: String,
     pub state: String,
+}
+
+/// The variable that turns OptiScaler on in GE, CachyOS and Wineland.
+pub const OPTISCALER: &str = "PROTON_USE_OPTISCALER";
+
+fn optiscaler_on(env: &[(String, String)]) -> bool {
+    env.iter().any(|(k, v)| k == OPTISCALER && !v.is_empty() && v != "0")
 }
 
 pub fn all(ctx: &Ctx) -> Vec<Game> {
@@ -75,6 +86,8 @@ pub fn all(ctx: &Ctx) -> Vec<Game> {
             mangohud: lo.has_wrapper("mangohud") || lo.env.iter().any(|(k, v)| k == "MANGOHUD" && v != "0" && !v.is_empty()),
             gamemode: lo.has_wrapper("gamemoderun"),
             gamescope: lo.wrappers.iter().any(|w| w.rsplit('/').next() == Some("gamescope")),
+            optiscaler: optiscaler_on(&lo.env),
+            dir: g.install_dir.to_string_lossy().into_owned(),
             env: lo.env,
             extra: extra.join(" "),
             launch: raw,
@@ -93,6 +106,8 @@ pub fn all(ctx: &Ctx) -> Vec<Game> {
             proton_dir: g.proton_dir.to_string_lossy().into_owned(),
             compat: g.prefix.to_string_lossy().into_owned(),
             pfx: pfx.to_string_lossy().into_owned(),
+            optiscaler: optiscaler_on(&g.env),
+            dir: g.install_dir.to_string_lossy().into_owned(),
             env: g.env,
             mangohud: g.mangohud,
             gamemode: g.gamemode,
@@ -314,4 +329,9 @@ pub fn disable_global_mangohud(ctx: &Ctx) -> Result<usize> {
         let _ = run(&["unset-environment", "MANGOHUD"]);
     }
     Ok(files.len())
+}
+
+/// "steam:<appid>" or "heroic:<app>", as the frontend keys games.
+pub fn key(g: &Game) -> String {
+    format!("{}:{}", g.src, g.id)
 }

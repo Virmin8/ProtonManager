@@ -1,4 +1,4 @@
-import { api, key, type Build, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
+import { api, key, type Build, type Found, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
 
 /** One Proton build, with each launcher's own copy of it (same folder name). */
 export interface Group {
@@ -9,9 +9,11 @@ export interface Group {
 
 export type View = { name: "games" } | { name: "builds" } | { name: "launch" } | { name: "build"; dir: string } | { name: "settings" } | { name: "guide"; build?: string } | { name: "install"; source?: string };
 
-export type Wrap = "mangohud" | "gamemode";
-export const WRAP_NAMES: Record<Wrap, string> = { mangohud: "MangoHud", gamemode: "GameMode" };
-export interface PendingWrap { target: Target; name: string; mangohud?: boolean; gamemode?: boolean }
+export type Wrap = "mangohud" | "gamemode" | "optiscaler";
+export const WRAP_NAMES: Record<Wrap, string> = { mangohud: "MangoHud", gamemode: "GameMode", optiscaler: "OptiScaler" };
+const WRAPS: Wrap[] = ["mangohud", "gamemode", "optiscaler"];
+/** optiscaler holds the value to write (or false to take it off). */
+export interface PendingWrap { target: Target; name: string; mangohud?: boolean; gamemode?: boolean; optiscaler?: string | false }
 
 export interface Ask {
   title: string;
@@ -161,20 +163,54 @@ class AppState {
   /** Before writing launcher files: Steam must be closed for Steam games, Heroic for Heroic games. */
   /** MangoHud / GameMode toggles waiting for Steam or Heroic to close, by game key. */
   pendingWraps = $state<Record<string, PendingWrap>>({});
-  pendingWrapCount = $derived(Object.values(this.pendingWraps).reduce((n, p) => n + (p.mangohud !== undefined ? 1 : 0) + (p.gamemode !== undefined ? 1 : 0), 0));
+  pendingWrapCount = $derived(Object.values(this.pendingWraps).reduce((n, p) => n + WRAPS.filter((w) => p[w] !== undefined).length, 0));
+
+  /** DLSS, FSR and XeSS each game ships, by game key (scanned in the background). */
+  upscalers = $state<Record<string, Found>>({});
+  upscalersLoaded = $state(false);
+  async loadUpscalers(force = false) {
+    try {
+      this.upscalers = await api.upscalers(force);
+    } catch (e) {
+      this.note(`Couldn't look for upscalers: ${e}`, "bad");
+    } finally {
+      this.upscalersLoaded = true;
+    }
+  }
+
+  /** The value OptiScaler is turned on with: nightly where the game's Proton can fetch nightlies, else 1. */
+  optiscalerValue(g: Game): string {
+    return this.builds.find((b) => b.dir === g.proton_dir)?.optiscaler_nightly ? "nightly" : "1";
+  }
+  /** The game's Proton reads PROTON_USE_OPTISCALER. */
+  optiscalerWorks(g: Game): boolean {
+    return !!this.builds.find((b) => b.dir === g.proton_dir)?.options.some((o) => o.key === "PROTON_USE_OPTISCALER");
+  }
 
   /** What the toggle shows: the waiting change if there is one, else what the game has now. */
   wrapOn(g: Game, w: Wrap): boolean {
-    return this.pendingWraps[key(g)]?.[w] ?? g[w];
+    const p = this.pendingWraps[key(g)]?.[w];
+    return p === undefined ? g[w] : p !== false;
+  }
+
+  /** The launch change for one toggle. */
+  private wrapChange(g: Game, w: Wrap, on: boolean): LaunchChange {
+    const ch: LaunchChange = { set: [], remove: [], mangohud: null, gamemode: null };
+    if (w === "optiscaler") {
+      if (on) ch.set.push(["PROTON_USE_OPTISCALER", this.optiscalerValue(g)]);
+      else ch.remove.push("PROTON_USE_OPTISCALER");
+    } else ch[w] = on;
+    return ch;
   }
 
   private queueWrap(g: Game, w: Wrap, on: boolean) {
     const k = key(g);
     const p: PendingWrap = { ...(this.pendingWraps[k] ?? { target: { src: g.src, id: g.id }, name: g.name }) };
     if (on === g[w]) delete p[w];
+    else if (w === "optiscaler") p.optiscaler = on ? this.optiscalerValue(g) : false;
     else p[w] = on;
     const n = { ...this.pendingWraps };
-    if (p.mangohud === undefined && p.gamemode === undefined) delete n[k];
+    if (WRAPS.every((x) => p[x] === undefined)) delete n[k];
     else n[k] = p;
     this.pendingWraps = n;
   }
@@ -188,8 +224,8 @@ class AppState {
       return;
     }
     try {
-      await api.applyLaunch([{ src: g.src, id: g.id }], { set: [], remove: [], mangohud: w === "mangohud" ? on : null, gamemode: w === "gamemode" ? on : null });
-      this.note(`${WRAP_NAMES[w]} ${on ? "on" : "off"} for ${g.name}`, "ok");
+      await api.applyLaunch([{ src: g.src, id: g.id }], this.wrapChange(g, w, on));
+      this.note(`${WRAP_NAMES[w]} ${on ? "on" : "off"} for ${g.name}${w === "optiscaler" && on ? ` (PROTON_USE_OPTISCALER=${this.optiscalerValue(g)})` : ""}`, "ok");
     } catch (e) {
       // The launcher started since the last refresh: keep the change for later.
       if (/running/i.test(String(e))) this.queueWrap(g, w, on);
@@ -206,7 +242,9 @@ class AppState {
     const byChange = new Map<string, { ch: LaunchChange; targets: Target[] }>();
     for (const p of items) {
       const ch: LaunchChange = { set: [], remove: [], mangohud: p.mangohud ?? null, gamemode: p.gamemode ?? null };
-      const k = `${ch.mangohud}|${ch.gamemode}`;
+      if (typeof p.optiscaler === "string") ch.set.push(["PROTON_USE_OPTISCALER", p.optiscaler]);
+      else if (p.optiscaler === false) ch.remove.push("PROTON_USE_OPTISCALER");
+      const k = JSON.stringify(ch);
       if (!byChange.has(k)) byChange.set(k, { ch, targets: [] });
       byChange.get(k)!.targets.push(p.target);
     }
@@ -214,7 +252,7 @@ class AppState {
     try {
       for (const { ch, targets } of byChange.values()) await api.applyLaunch(targets, ch);
       const n = this.pendingWrapCount;
-      this.note(`Applied ${n} MangoHud/GameMode change${n === 1 ? "" : "s"}: ${items.map((p) => p.name).join(", ")}`, "ok");
+      this.note(`Applied ${n} MangoHud/GameMode/OptiScaler change${n === 1 ? "" : "s"}: ${items.map((p) => p.name).join(", ")}`, "ok");
       this.flash(`Applied ${n} change${n === 1 ? "" : "s"}`);
       this.pendingWraps = {};
     } catch (e) {

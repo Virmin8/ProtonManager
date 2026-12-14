@@ -16,6 +16,8 @@ pub struct HeroicGame {
     pub app: String,
     pub name: String,
     pub config_file: PathBuf,
+    /// The game's own folder ("" when unknown).
+    pub install_dir: PathBuf,
     pub prefix: PathBuf,
     /// Folder of the Proton build (empty when it isn't a Proton).
     pub proton_dir: PathBuf,
@@ -61,6 +63,56 @@ pub fn installed(ctx: &Ctx) -> HashSet<String> {
         }
     }
     ids
+}
+
+/// Each installed game's folder. A sideloaded game is recorded by its executable's folder, which can
+/// be a subfolder (bin/x64, platform/steam…): climb out of those to the game's own folder.
+pub fn install_dirs(ctx: &Ctx) -> HashMap<String, PathBuf> {
+    let h = &ctx.heroic;
+    let mut out = HashMap::new();
+    if let Some(lib) = load(&h.join("sideload_apps/library.json")) {
+        for g in lib["games"].as_array().into_iter().flatten() {
+            if let (Some(a), Some(f)) = (g["app_name"].as_str(), g["folder_name"].as_str()) {
+                out.insert(a.to_string(), game_root(Path::new(f)));
+            }
+        }
+    }
+    if let Some(Value::Object(m)) = load(&h.join("legendaryConfig/legendary/installed.json")) {
+        for (a, v) in m {
+            if let Some(p) = v["install_path"].as_str() {
+                out.insert(a, PathBuf::from(p));
+            }
+        }
+    }
+    if let Some(g) = load(&h.join("gog_store/installed.json")) {
+        for x in g["installed"].as_array().into_iter().flatten() {
+            if let (Some(a), Some(p)) = (x["appName"].as_str(), x["install_path"].as_str()) {
+                out.insert(a.to_string(), PathBuf::from(p));
+            }
+        }
+    }
+    if let Some(Value::Array(n)) = load(&h.join("nile_config/nile/installed.json")) {
+        for x in n {
+            if let (Some(a), Some(p)) = (x["id"].as_str(), x["path"].as_str()) {
+                out.insert(a.to_string(), PathBuf::from(p));
+            }
+        }
+    }
+    out
+}
+
+/// Climb out of the usual executable subfolders to the game's own folder.
+pub fn game_root(dir: &Path) -> PathBuf {
+    const SUB: &[&str] = &["bin", "x64", "x86_64", "win64", "win_x64", "binaries", "platform", "steam", "epic", "gog", "retail", "game"];
+    let mut d = dir.to_path_buf();
+    for _ in 0..4 {
+        let name = d.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        match d.parent() {
+            Some(p) if SUB.contains(&name.as_str()) && p.parent().is_some() => d = p.to_path_buf(),
+            _ => break,
+        }
+    }
+    d
 }
 
 pub fn titles(ctx: &Ctx) -> HashMap<String, String> {
@@ -135,6 +187,7 @@ fn gamescope_on(cfg: &Value) -> bool {
 pub fn games(ctx: &Ctx) -> Vec<HeroicGame> {
     let inst = installed(ctx);
     let names = titles(ctx);
+    let dirs = install_dirs(ctx);
     let mut out = Vec::new();
     for f in config_files(ctx) {
         let Some(Value::Object(d)) = load(&f) else { continue };
@@ -150,6 +203,7 @@ pub fn games(ctx: &Ctx) -> Vec<HeroicGame> {
                 app: app.clone(),
                 name: names.get(app).cloned().unwrap_or_else(|| app.clone()),
                 config_file: f.clone(),
+                install_dir: dirs.get(app).cloned().unwrap_or_default(),
                 proton_dir: if tool_type == "proton" { Path::new(bin).parent().map(Path::to_path_buf).unwrap_or_default() } else { PathBuf::new() },
                 tool: wv["name"].as_str().unwrap_or("").to_string(),
                 tool_type,

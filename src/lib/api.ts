@@ -12,6 +12,8 @@ export interface Game {
   tool_label: string;
   own_setting: boolean;
   proton_dir: string;
+  optiscaler: boolean;
+  dir: string;
   compat: string;
   pfx: string;
   env: [string, string][];
@@ -44,6 +46,7 @@ export interface Build {
   saved: Record<string, string> | null;
   /** Options on for every game that this build gets. */
   global: Record<string, string>;
+  optiscaler_nightly: boolean;
   installed: Installed;
   steam_default: boolean;
 }
@@ -124,6 +127,7 @@ export const api = {
   setSteamDefault: (buildDir: string) => invoke<void>("set_steam_default", { buildDir }),
   setHeroicDefault: (buildDir: string) => invoke<void>("set_heroic_default", { buildDir }),
   setGlobalOption: (key: string, value: string | null, any: boolean) => invoke<number>("set_global_option", { key, value, any }),
+  upscalers: (force: boolean) => invoke<Record<string, Found>>("upscalers", { force }),
   savePreset: (name: string, change: LaunchChange) => invoke<void>("save_preset", { name, change }),
   deletePreset: (name: string) => invoke<void>("delete_preset", { name }),
   catalog: () => invoke<CatalogSource[]>("catalog"),
@@ -239,4 +243,16 @@ export interface SystemInfo {
 export function ownDefaults(b: Build): Record<string, string> {
   if (b.saved) return b.saved;
   return Object.fromEntries(Object.entries(b.user ?? {}).filter(([k]) => !(k in b.global)));
+}
+
+/** Upscalers a game ships, from the DLLs in its folder. */
+export interface Found {
+  dlss: string | null;
+  dlss_fg: boolean;
+  dlss_rr: boolean;
+  fsr: { label: string; version: string | null; upgradable: boolean } | null;
+  fsr_fg: boolean;
+  xess: string | null;
+  xess_fg: boolean;
+  optiscaler_files: boolean;
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, key, type Game } from "./api";
   import { app, WRAP_NAMES, type Group } from "./state.svelte";
+  import { chips as upChips, optiscalerReason } from "./upscale";
 
   let search = $state("");
   let launcher = $state<"all" | "steam" | "heroic">("all");
@@ -84,7 +85,7 @@
     // Options on for all games that this game gets from its build (its own value wins).
     const global = Object.entries(buildByDir.get(g.proton_dir)?.global ?? {}).filter(([k]) => !g.env.some(([gk]) => gk === k));
     const all = [
-      ...g.env.filter(([k]) => k !== "MANGOHUD").map(([k, v]) => ({ text: v !== "1" ? `${k}=${v}` : k, wrap: false, all: false })),
+      ...g.env.filter(([k]) => k !== "MANGOHUD" && k !== "PROTON_USE_OPTISCALER").map(([k, v]) => ({ text: v !== "1" ? `${k}=${v}` : k, wrap: false, all: false })),
       ...(g.gamescope ? [{ text: "gamescope", wrap: true, all: false }] : []),
       ...(g.extra ? [{ text: g.extra, wrap: false, all: false }] : []),
       ...global.map(([k, v]) => ({ text: v !== "1" ? `${k}=${v}` : k, wrap: false, all: true })),
@@ -208,7 +209,7 @@
           {@const ps = Object.values(app.pendingWraps)}
           {@const who = [ps.some((p) => p.target.src === "steam") ? "Steam" : "", ps.some((p) => p.target.src === "heroic") ? "Heroic" : ""].filter(Boolean).join(" and ")}
           <div class="waitbar" role="status">
-            <span><strong>{app.pendingWrapCount} MangoHud/GameMode change{app.pendingWrapCount === 1 ? "" : "s"}</strong> waiting: {who} {who.includes("and") ? "are" : "is"} running, and has to restart for its settings to change.</span>
+            <span><strong>{app.pendingWrapCount} MangoHud/GameMode/OptiScaler change{app.pendingWrapCount === 1 ? "" : "s"}</strong> waiting: {who} {who.includes("and") ? "are" : "is"} running, and has to restart for its settings to change.</span>
             <span class="grow"></span>
             <button class="btn sm ghost" onclick={() => app.discardWraps()}>Discard</button>
             <button class="btn sm primary" disabled={app.busy} onclick={() => app.applyWraps()}>Restart {who} and apply</button>
@@ -244,12 +245,14 @@
             <thead>
               <tr>
                 <th scope="col" class="ck"><input type="checkbox" aria-label="Select all shown" checked={allShownSelected} onchange={toggleAll} /></th>
-                <th scope="col">Title</th>
-                {#if groupBy !== "proton"}<th scope="col" style="width:20%">Proton</th>{/if}
-                <th scope="col" style="width:22%">Launch settings</th>
+                <th scope="col" style="min-width:190px">Title</th>
+                {#if groupBy !== "proton"}<th scope="col" style="width:14%">Proton</th>{/if}
+                <th scope="col" style="width:11%">Launch settings</th>
                 <th scope="col" class="c" style="width:84px" title="MangoHud overlay (set it up in Goverlay)">MangoHud</th>
                 <th scope="col" class="c" style="width:84px" title="Feral GameMode">GameMode</th>
-                <th scope="col" style="width:120px">Prefix</th>
+                <th scope="col" style="width:180px" title="Upscalers the game ships, found from the DLLs in its folder. FSR 1 and 2 are often built into the game itself and can't be seen.">Upscalers{#if !app.upscalersLoaded}<span class="small muted"> …</span>{/if}</th>
+                <th scope="col" class="c" style="width:88px" title="OptiScaler: use another upscaler through the game's own (★ recommended for your PC)">OptiScaler</th>
+                <th scope="col" style="width:96px">Prefix</th>
               </tr>
             </thead>
             {#each gameGroups as gg (gg.id)}
@@ -259,7 +262,7 @@
                 {#if groupBy !== "none"}
                   <tr class="grp" onclick={(e) => { if (!(e.target as HTMLElement).closest("input")) toggleOpen(gg); }}>
                     <td class="ck"><input type="checkbox" aria-label={`Select all in ${gg.title}`} checked={nsel === gg.games.length} indeterminate={nsel > 0 && nsel < gg.games.length} onchange={(e) => selectGroup(gg, e.currentTarget.checked)} /></td>
-                    <th scope="rowgroup" colspan={groupBy !== "proton" ? 6 : 5}>
+                    <th scope="rowgroup" colspan={groupBy !== "proton" ? 8 : 7}>
                       <span class="row" style="gap:10px">
                         <button class="chev" aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${gg.title}`} onclick={(e) => { e.stopPropagation(); toggleOpen(gg); }}>{open ? "▾" : "▸"}</button>
                         <strong>{gg.title}</strong>
@@ -274,6 +277,10 @@
                   {#each gg.games as g (key(g))}
                     {@const [lbl, tone] = stateLabel(stateOf(g))}
                     {@const c = chips(g)}
+                    {@const up = app.upscalers[key(g)]}
+                    {@const why = optiscalerReason(up, app.ov?.system)}
+                    {@const optiWaiting = app.pendingWraps[key(g)]?.optiscaler !== undefined}
+                    {@const optiOn = app.wrapOn(g, "optiscaler")}
                     <tr class:sel={app.selected.has(key(g))} onclick={(e) => { if (!(e.target as HTMLElement).closest("input")) app.toggle(key(g)); }}>
                       <td class="ck"><input type="checkbox" aria-label={`Select ${g.name}`} checked={app.selected.has(key(g))} onchange={() => app.toggle(key(g))} /></td>
                       <th scope="row" class="name">
@@ -282,7 +289,7 @@
                         {#if groupBy === "proton" && g.src === "steam" && !g.own_setting}<span class="small muted" title="Follows Steam's default Proton">default</span>{/if}</span>
                       </th>
                       {#if groupBy !== "proton"}
-                        <td class="nowrap">{g.tool_label || "—"}{#if g.src === "steam" && !g.own_setting}<span class="small muted"> · default</span>{/if}</td>
+                        <td class="nowrap clip" title={g.tool_label}>{g.tool_label || "—"}{#if g.src === "steam" && !g.own_setting}<span class="small muted"> · default</span>{/if}</td>
                       {/if}
                       <td>
                         <div class="tags" title={c.title}>
@@ -301,13 +308,33 @@
                             onchange={() => app.toggleWrap(g, w)} />
                         </td>
                       {/each}
+                      <td>
+                        <div class="tags uptags">
+                          {#each upChips(up) as u (u.kind)}<span class={`up ${u.kind}`} title={u.title}>{u.text}</span>{/each}
+                          {#if up && !upChips(up).length}<span class="small muted" title="No DLSS, FSR or XeSS files in its folder. FSR 1 or 2 may still be built into the game.">none found</span>{/if}
+                          {#if !up && app.upscalersLoaded}<span class="small muted" title={g.dir ? `Couldn't read ${g.dir}` : "Its folder isn't known"}>—</span>{/if}
+                        </div>
+                      </td>
+                      <td class="c">
+                        <span class="opti">
+                          {#if why}<span class="star" class:on={optiOn} role="img" aria-label="Recommended" title={`Recommended for your PC: ${why}`}>★</span>{/if}
+                          {#if app.optiscalerWorks(g) || g.optiscaler}
+                            <input type="checkbox" class="switch sm" class:waiting={optiWaiting}
+                              aria-label={`OptiScaler for ${g.name}`}
+                              title={optiWaiting ? `Waiting for ${g.src === "steam" ? "Steam" : "Heroic"} to close`
+                                : `OptiScaler ${g.optiscaler ? "on" : "off"}${g.optiscaler ? ` (PROTON_USE_OPTISCALER=${g.env.find(([k]) => k === "PROTON_USE_OPTISCALER")?.[1]})` : `: turns on PROTON_USE_OPTISCALER=${app.optiscalerValue(g)}`}${why ? `\n★ ${why}` : ""}${up?.optiscaler_files ? "\nOptiScaler files are already in the game folder (installed by hand)." : ""}`}
+                              checked={optiOn} disabled={app.busy}
+                              onchange={() => app.toggleWrap(g, "optiscaler")} />
+                          {:else}<span class="small muted" title={`${g.tool_label || "This Proton"} can't install OptiScaler: use GE, CachyOS or Wineland`}>—</span>{/if}
+                        </span>
+                      </td>
                       <td>{#if tone === "ok"}<span class="okst"><span class="dot"></span>{lbl}</span>{:else}<span class={`pill ${tone}`}><span class="dot"></span>{lbl}</span>{/if}</td>
                     </tr>
                   {/each}
                 {/if}
               </tbody>
             {:else}
-              <tbody><tr><td colspan="7" class="muted" style="text-align:center;height:80px">{app.loading ? "Reading your games…" : "No games match."}</td></tr></tbody>
+              <tbody><tr><td colspan="9" class="muted" style="text-align:center;height:80px">{app.loading ? "Reading your games…" : "No games match."}</td></tr></tbody>
             {/each}
           </table>
         </div>
@@ -315,6 +342,14 @@
 </div>
 
 <style>
+  .up { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 5px; white-space: nowrap; }
+  .up.dlss { background: #e3f4d7; color: #3d6b12; }
+  .up.fsr { background: #fde2e1; color: #a1261f; }
+  .up.xess { background: #dde8fb; color: #1f4fa1; }
+  .tags.uptags { gap: 3px; }
+  .clip { overflow: hidden; text-overflow: ellipsis; max-width: 0; }
+  .opti { display: inline-flex; align-items: center; gap: 6px; }
+  .star { color: #d9a400; font-size: 15px; line-height: 1; cursor: help; }
   .page { max-width: 1480px; margin: 0 auto; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 18px; }
   .phead { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
   .title { font-family: var(--display); font-size: 22px; font-weight: 600; }
