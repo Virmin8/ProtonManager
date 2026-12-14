@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.3.0] - 2026-12-14 — Game icons, frame generation, ray reconstruction and upgrade previews
+
+### Games
+- Each game shows its icon (from Steam's and Heroic's own image caches) in front of its title.
+- New columns, in order: Title, Launcher, Proton, Launch settings, Upscalers, **Frame
+  Generation**, **Ray Reconstruction**, MangoHud, GameMode, OptiScaler, ML FG and Prefix. The
+  table scrolls sideways with the checkbox and title kept in view.
+- **Frame Generation** shows the DLSS, FSR and XeSS frame generation each game ships; **Ray
+  Reconstruction** shows DLSS Ray Reconstruction and AMD FSR Ray Regeneration.
+- Hover any upscaler, frame generation or ray reconstruction tag to see the version the game
+  ships. When an updater is on for that game, it also says what it upgrades to and which launch
+  option does it, and the tag gets a ↑. On Wineland that's the all-in-one
+  PROTON_UPSCALER_UPGRADE (with the versions from the build's own catalogs, and what your GPU can
+  use); on GE and CachyOS it's the individual PROTON_DLSS_UPGRADE, PROTON_XESS_UPGRADE,
+  PROTON_FSR4_UPGRADE, PROTON_FFX3_UPGRADE and PROTON_FFX4_UPGRADE switches (and OptiScaler),
+  with versions from their downloaded manifest. Nothing is shown as an upgrade when the game
+  already ships that version.
+- An **ML FG** switch per game (PROTON_MLFG_UPGRADE) when your AMD GPU can run AMD's machine-
+  learning frame generation (RDNA 4, or RDNA 3 emulated). It's offered where the game has FSR
+  3.1 frame generation for it to replace, or OptiScaler is on.
+
 ## [1.2.0] - 2026-12-14 — Upscalers and OptiScaler per game
 
 ### Games

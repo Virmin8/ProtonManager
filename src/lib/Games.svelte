@@ -1,7 +1,8 @@
 <script lang="ts">
   import { api, key, type Game } from "./api";
-  import { app, WRAP_NAMES, type Group } from "./state.svelte";
-  import { chips as upChips, optiscalerReason } from "./upscale";
+  import { convertFileSrc } from "@tauri-apps/api/core";
+  import { app, WRAP_NAMES, type Group, type Wrap } from "./state.svelte";
+  import { chips as upChips, fgChips, mlfgBlocker, optiscalerReason, rrChips, upgradePlan } from "./upscale";
 
   let search = $state("");
   let launcher = $state<"all" | "steam" | "heroic">("all");
@@ -79,6 +80,22 @@
   }
 
   /** Launch settings as short chips: the first two, then "+N". MangoHud and GameMode have their own toggles. */
+  /** Icons that failed to load: show the letter instead. */
+  let broken = $state(new Set<string>());
+  /** Columns after the checkbox. */
+  /** What the updaters on for this game replace its upscalers with: its own options over its build's. */
+  function planOf(g: Game) {
+    const b = app.builds.find((x) => x.dir === g.proton_dir);
+    const env: Record<string, string> = { ...(b?.user ?? {}), ...Object.fromEntries(g.env) };
+    // the OptiScaler and ML FG switches show waiting changes too
+    if (app.wrapOn(g, "optiscaler")) env.PROTON_USE_OPTISCALER ??= app.optiscalerValue(g);
+    else delete env.PROTON_USE_OPTISCALER;
+    if (app.wrapOn(g, "mlfg")) env.PROTON_MLFG_UPGRADE ??= "1";
+    else delete env.PROTON_MLFG_UPGRADE;
+    return upgradePlan(app.upscalers[key(g)], b, env, app.ov?.system);
+  }
+  const ncols = $derived(9 + (groupBy !== "launcher" ? 1 : 0) + (groupBy !== "proton" ? 1 : 0) + (app.mlfgGpu ? 1 : 0));
+
   const buildByDir = $derived(new Map(app.builds.map((b) => [b.dir, b])));
 
   function chips(g: Game) {
@@ -240,19 +257,32 @@
           </div>
         {/if}
 
-        <div class="scroll-x">
+        {#snippet wrapSwitch(g: Game, w: Wrap, hint: string)}
+          {@const waiting = app.pendingWraps[key(g)]?.[w] !== undefined}
+          <input type="checkbox" class="switch sm" class:waiting
+            aria-label={`${WRAP_NAMES[w]} for ${g.name}`}
+            title={waiting ? `Waiting for ${g.src === "steam" ? "Steam" : "Heroic"} to close` : `${WRAP_NAMES[w]} ${g[w] ? "on" : "off"}${hint ? `\n${hint}` : ""}`}
+            checked={app.wrapOn(g, w)} disabled={app.busy}
+            onchange={() => app.toggleWrap(g, w)} />
+        {/snippet}
+
+        <div class="scroll-x gwrap">
           <table class="t gt">
             <thead>
               <tr>
-                <th scope="col" class="ck"><input type="checkbox" aria-label="Select all shown" checked={allShownSelected} onchange={toggleAll} /></th>
-                <th scope="col" style="min-width:190px">Title</th>
-                {#if groupBy !== "proton"}<th scope="col" style="width:14%">Proton</th>{/if}
-                <th scope="col" style="width:11%">Launch settings</th>
+                <th scope="col" class="ck pin0"><input type="checkbox" aria-label="Select all shown" checked={allShownSelected} onchange={toggleAll} /></th>
+                <th scope="col" class="pin1" style="min-width:220px">Title</th>
+                {#if groupBy !== "launcher"}<th scope="col" style="width:76px">Launcher</th>{/if}
+                {#if groupBy !== "proton"}<th scope="col" style="width:150px">Proton</th>{/if}
+                <th scope="col" style="width:130px">Launch settings</th>
+                <th scope="col" style="width:222px" title="Upscalers the game ships, found from the DLLs in its folder. FSR 1 and 2 are often built into the game itself and can't be seen.">Upscalers{#if !app.upscalersLoaded}<span class="small muted"> …</span>{/if}</th>
+                <th scope="col" style="width:236px" title="Frame generation the game ships, found from the DLLs in its folder">Frame Generation</th>
+                <th scope="col" style="width:150px" title="Ray reconstruction (ML denoising for ray tracing) the game ships, found from the DLLs in its folder">Ray Reconstruction</th>
                 <th scope="col" class="c" style="width:84px" title="MangoHud overlay (set it up in Goverlay)">MangoHud</th>
                 <th scope="col" class="c" style="width:84px" title="Feral GameMode">GameMode</th>
-                <th scope="col" style="width:180px" title="Upscalers the game ships, found from the DLLs in its folder. FSR 1 and 2 are often built into the game itself and can't be seen.">Upscalers{#if !app.upscalersLoaded}<span class="small muted"> …</span>{/if}</th>
-                <th scope="col" class="c" style="width:88px" title="OptiScaler: use another upscaler through the game's own (★ recommended for your PC)">OptiScaler</th>
-                <th scope="col" style="width:96px">Prefix</th>
+                <th scope="col" class="c" style="width:92px" title="OptiScaler: use another upscaler through the game's own (★ recommended for your PC)">OptiScaler</th>
+                {#if app.mlfgGpu}<th scope="col" class="c" style="width:76px" title={`AMD's machine-learning frame generation in place of the game's FSR frame generation (PROTON_MLFG_UPGRADE). Your GPU: RDNA ${app.mlfgGpu === 11 ? "3, emulated and slower" : "4"}.`}>ML FG</th>{/if}
+                <th scope="col" style="width:84px">Prefix</th>
               </tr>
             </thead>
             {#each gameGroups as gg (gg.id)}
@@ -261,9 +291,9 @@
               <tbody>
                 {#if groupBy !== "none"}
                   <tr class="grp" onclick={(e) => { if (!(e.target as HTMLElement).closest("input")) toggleOpen(gg); }}>
-                    <td class="ck"><input type="checkbox" aria-label={`Select all in ${gg.title}`} checked={nsel === gg.games.length} indeterminate={nsel > 0 && nsel < gg.games.length} onchange={(e) => selectGroup(gg, e.currentTarget.checked)} /></td>
-                    <th scope="rowgroup" colspan={groupBy !== "proton" ? 8 : 7}>
-                      <span class="row" style="gap:10px">
+                    <td class="ck pin0"><input type="checkbox" aria-label={`Select all in ${gg.title}`} checked={nsel === gg.games.length} indeterminate={nsel > 0 && nsel < gg.games.length} onchange={(e) => selectGroup(gg, e.currentTarget.checked)} /></td>
+                    <th scope="rowgroup" colspan={ncols}>
+                      <span class="row grow-row">
                         <button class="chev" aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${gg.title}`} onclick={(e) => { e.stopPropagation(); toggleOpen(gg); }}>{open ? "▾" : "▸"}</button>
                         <strong>{gg.title}</strong>
                         <span class="small muted">{gg.games.length} game{gg.games.length === 1 ? "" : "s"}{gg.sub ? ` · ${gg.sub}` : ""}{nsel ? ` · ${nsel} selected` : ""}</span>
@@ -279,62 +309,84 @@
                     {@const c = chips(g)}
                     {@const up = app.upscalers[key(g)]}
                     {@const why = optiscalerReason(up, app.ov?.system)}
-                    {@const optiWaiting = app.pendingWraps[key(g)]?.optiscaler !== undefined}
-                    {@const optiOn = app.wrapOn(g, "optiscaler")}
+                    {@const plan = planOf(g)}
+                    {@const ups = upChips(up, plan)}
+                    {@const fgs = fgChips(up, plan)}
+                    {@const rrs = rrChips(up, plan)}
                     <tr class:sel={app.selected.has(key(g))} onclick={(e) => { if (!(e.target as HTMLElement).closest("input")) app.toggle(key(g)); }}>
-                      <td class="ck"><input type="checkbox" aria-label={`Select ${g.name}`} checked={app.selected.has(key(g))} onchange={() => app.toggle(key(g))} /></td>
-                      <th scope="row" class="name">
-                        <span class="ncell"><span class="gname" title={g.name}>{g.name}</span>
-                        {#if groupBy !== "launcher"}<span class="src" class:heroic={g.src === "heroic"}>{g.src === "steam" ? "Steam" : "Heroic"}</span>{/if}
-                        {#if groupBy === "proton" && g.src === "steam" && !g.own_setting}<span class="small muted" title="Follows Steam's default Proton">default</span>{/if}</span>
+                      <td class="ck pin0"><input type="checkbox" aria-label={`Select ${g.name}`} checked={app.selected.has(key(g))} onchange={() => app.toggle(key(g))} /></td>
+                      <th scope="row" class="name pin1">
+                        <span class="ncell">
+                          {#if g.icon && !broken.has(g.icon)}
+                            <img class="gicon" src={convertFileSrc(g.icon)} alt="" loading="lazy" onerror={() => (broken = new Set([...broken, g.icon]))} />
+                          {:else}<span class="gicon none" aria-hidden="true">{g.name.slice(0, 1)}</span>{/if}
+                          <span class="gname" title={g.name}>{g.name}</span>
+                          {#if groupBy === "proton" && g.src === "steam" && !g.own_setting}<span class="small muted" title="Follows Steam's default Proton">default</span>{/if}
+                        </span>
                       </th>
+                      {#if groupBy !== "launcher"}
+                        <td><span class="src" class:heroic={g.src === "heroic"}>{g.src === "steam" ? "Steam" : "Heroic"}</span></td>
+                      {/if}
                       {#if groupBy !== "proton"}
                         <td class="nowrap clip" title={g.tool_label}>{g.tool_label || "—"}{#if g.src === "steam" && !g.own_setting}<span class="small muted"> · default</span>{/if}</td>
                       {/if}
                       <td>
                         <div class="tags" title={c.title}>
-                          {#each c.shown as t, i (i)}<span class="tag" class:wrap={t.wrap} class:all={t.all}>{t.text}</span>{/each}
-                          {#if c.more > 0}<span class="small muted">+{c.more}</span>{/if}
+                          {#each c.shown.slice(0, 1) as t, i (i)}<span class="tag" class:wrap={t.wrap} class:all={t.all}>{t.text}</span>{/each}
+                          {#if c.more + c.shown.length > 1}<span class="small muted">+{c.more + c.shown.length - 1}</span>{/if}
                           {#if !c.shown.length}<span class="small muted">—</span>{/if}
                         </div>
                       </td>
-                      {#each ["mangohud", "gamemode"] as const as w (w)}
-                        {@const waiting = app.pendingWraps[key(g)]?.[w] !== undefined}
-                        <td class="c">
-                          <input type="checkbox" class="switch sm" class:waiting
-                            aria-label={`${WRAP_NAMES[w]} for ${g.name}`}
-                            title={waiting ? `Waiting for ${g.src === "steam" ? "Steam" : "Heroic"} to close` : `${WRAP_NAMES[w]} ${g[w] ? "on" : "off"}`}
-                            checked={app.wrapOn(g, w)} disabled={app.busy}
-                            onchange={() => app.toggleWrap(g, w)} />
-                        </td>
-                      {/each}
                       <td>
                         <div class="tags uptags">
-                          {#each upChips(up) as u (u.kind)}<span class={`up ${u.kind}`} title={u.title}>{u.text}</span>{/each}
-                          {#if up && !upChips(up).length}<span class="small muted" title="No DLSS, FSR or XeSS files in its folder. FSR 1 or 2 may still be built into the game.">none found</span>{/if}
+                          {#each ups as u (u.kind)}<span class={`up ${u.kind}`} class:upg={!!u.up} title={u.title}>{u.text}{#if u.up}<span class="arrow" aria-label=", upgraded">↑</span>{/if}</span>{/each}
+                          {#if up && !ups.length}<span class="small muted" title="No DLSS, FSR or XeSS files in its folder. FSR 1 or 2 may still be built into the game.">none found</span>{/if}
                           {#if !up && app.upscalersLoaded}<span class="small muted" title={g.dir ? `Couldn't read ${g.dir}` : "Its folder isn't known"}>—</span>{/if}
                         </div>
                       </td>
+                      <td>
+                        <div class="tags uptags">
+                          {#each fgs as u (u.kind)}<span class={`up ${u.kind}`} class:upg={!!u.up} title={u.title}>{u.text}{#if u.up}<span class="arrow" aria-label=", upgraded">↑</span>{/if}</span>{/each}
+                          {#if up && !fgs.length}<span class="small muted" title="No DLSS, FSR or XeSS frame generation files in its folder">none found</span>{/if}
+                          {#if !up && app.upscalersLoaded}<span class="small muted">—</span>{/if}
+                        </div>
+                      </td>
+                      <td>
+                        <div class="tags uptags">
+                          {#each rrs as u (u.kind)}<span class={`up ${u.kind}`} class:upg={!!u.up} title={u.title}>{u.text}{#if u.up}<span class="arrow" aria-label=", upgraded">↑</span>{/if}</span>{/each}
+                          {#if up && !rrs.length}<span class="small muted" title="No DLSS or FSR ray reconstruction files in its folder">none found</span>{/if}
+                          {#if !up && app.upscalersLoaded}<span class="small muted">—</span>{/if}
+                        </div>
+                      </td>
+                      <td class="c">{@render wrapSwitch(g, "mangohud", "")}</td>
+                      <td class="c">{@render wrapSwitch(g, "gamemode", "")}</td>
                       <td class="c">
                         <span class="opti">
-                          {#if why}<span class="star" class:on={optiOn} role="img" aria-label="Recommended" title={`Recommended for your PC: ${why}`}>★</span>{/if}
+                          {#if why}<span class="star" role="img" aria-label="Recommended" title={`Recommended for your PC: ${why}`}>★</span>{/if}
                           {#if app.optiscalerWorks(g) || g.optiscaler}
-                            <input type="checkbox" class="switch sm" class:waiting={optiWaiting}
-                              aria-label={`OptiScaler for ${g.name}`}
-                              title={optiWaiting ? `Waiting for ${g.src === "steam" ? "Steam" : "Heroic"} to close`
-                                : `OptiScaler ${g.optiscaler ? "on" : "off"}${g.optiscaler ? ` (PROTON_USE_OPTISCALER=${g.env.find(([k]) => k === "PROTON_USE_OPTISCALER")?.[1]})` : `: turns on PROTON_USE_OPTISCALER=${app.optiscalerValue(g)}`}${why ? `\n★ ${why}` : ""}${up?.optiscaler_files ? "\nOptiScaler files are already in the game folder (installed by hand)." : ""}`}
-                              checked={optiOn} disabled={app.busy}
-                              onchange={() => app.toggleWrap(g, "optiscaler")} />
+                            {@render wrapSwitch(g, "optiscaler", `${g.optiscaler ? `PROTON_USE_OPTISCALER=${g.env.find(([k]) => k === "PROTON_USE_OPTISCALER")?.[1]}` : `Turns on PROTON_USE_OPTISCALER=${app.optiscalerValue(g)}`}${why ? `\n★ ${why}` : ""}${up?.optiscaler_files ? "\nOptiScaler files are already in the game folder (installed by hand)." : ""}`)}
                           {:else}<span class="small muted" title={`${g.tool_label || "This Proton"} can't install OptiScaler: use GE, CachyOS or Wineland`}>—</span>{/if}
                         </span>
                       </td>
+                      {#if app.mlfgGpu}
+                        {@const block = mlfgBlocker(up, app.wrapOn(g, "optiscaler"))}
+                        <td class="c">
+                          {#if !app.buildReads(g, "PROTON_MLFG_UPGRADE") && !g.mlfg}
+                            <span class="small muted" title={`${g.tool_label || "This Proton"} can't do ML frame generation: use GE, CachyOS or Wineland`}>—</span>
+                          {:else if block && !g.mlfg}
+                            <span class="small muted" title={block}>—</span>
+                          {:else}
+                            {@render wrapSwitch(g, "mlfg", g.mlfg ? "PROTON_MLFG_UPGRADE=1" : "Turns on PROTON_MLFG_UPGRADE=1: AMD's ML frame generation replaces the game's FSR frame generation. Turn frame generation on in the game.")}
+                          {/if}
+                        </td>
+                      {/if}
                       <td>{#if tone === "ok"}<span class="okst"><span class="dot"></span>{lbl}</span>{:else}<span class={`pill ${tone}`}><span class="dot"></span>{lbl}</span>{/if}</td>
                     </tr>
                   {/each}
                 {/if}
               </tbody>
             {:else}
-              <tbody><tr><td colspan="9" class="muted" style="text-align:center;height:80px">{app.loading ? "Reading your games…" : "No games match."}</td></tr></tbody>
+              <tbody><tr><td colspan={ncols + 1} class="muted" style="text-align:center;height:80px">{app.loading ? "Reading your games…" : "No games match."}</td></tr></tbody>
             {/each}
           </table>
         </div>
@@ -347,10 +399,23 @@
   .up.fsr { background: #fde2e1; color: #a1261f; }
   .up.xess { background: #dde8fb; color: #1f4fa1; }
   .tags.uptags { gap: 3px; }
+  .gwrap .gt { min-width: 1700px; }
+  .up .arrow { margin-left: 2px; font-weight: 700; }
+  /* the checkbox and title stay put while the table scrolls sideways */
+  .gt .pin0, .gt .pin1 { position: sticky; z-index: 2; background: var(--panel); }
+  .gt .pin0 { left: 0; }
+  .gt .pin1 { left: 44px; box-shadow: 1px 0 0 var(--line-soft); }
+  .gt thead .pin0, .gt thead .pin1 { background: #fafbfc; z-index: 3; }
+  .gt tbody tr.sel .pin0, .gt tbody tr.sel .pin1 { background: #f5f7ff; }
+  .gt tbody tr:hover .pin0, .gt tbody tr:hover .pin1 { background: #f8f9fb; }
+  .gt tbody tr.sel:hover .pin0, .gt tbody tr.sel:hover .pin1 { background: #eef2ff; }
+  .gicon { width: 24px; height: 24px; flex: none; border-radius: 5px; object-fit: cover; background: var(--line-soft); }
+  .gicon.none { display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .grow-row { gap: 10px; }
   .clip { overflow: hidden; text-overflow: ellipsis; max-width: 0; }
   .opti { display: inline-flex; align-items: center; gap: 6px; }
   .star { color: #d9a400; font-size: 15px; line-height: 1; cursor: help; }
-  .page { max-width: 1480px; margin: 0 auto; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 18px; }
+  .page { max-width: none; margin: 0 auto; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 18px; }
   .phead { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
   .title { font-family: var(--display); font-size: 22px; font-weight: 600; }
   .games { min-width: 0; overflow: hidden; }
@@ -373,7 +438,6 @@
   .gt { table-layout: fixed; }
   .ncell { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .gname { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .ncell .src { margin-left: 0; flex: none; }
   .bulk select.field { max-width: 200px; }
   .bulk { column-gap: 8px; }
   .bulk { row-gap: 8px; }

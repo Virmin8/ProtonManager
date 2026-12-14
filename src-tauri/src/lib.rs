@@ -11,6 +11,7 @@ pub mod steam;
 pub mod sync;
 pub mod system;
 pub mod upscalers;
+pub mod upgrades;
 pub mod vdf;
 
 use ctx::{Ctx, Settings};
@@ -37,6 +38,8 @@ pub struct BuildInfo {
     pub global: BTreeMap<String, String>,
     /// PROTON_USE_OPTISCALER=nightly works: the build fetches OptiScaler's nightly releases.
     pub optiscaler_nightly: bool,
+    /// What its upscaler updaters install (None: it has none).
+    pub upgrades: Option<upgrades::Catalog>,
     /// Where it came from and whether it's auto-updated.
     pub installed: installer::Installed,
     /// Steam runs games without their own setting on it.
@@ -82,6 +85,7 @@ pub fn overview(ctx: &Ctx) -> Overview {
                 user: builds::user_settings(&b.dir),
                 saved: settings.build_defaults.get(&b.name).cloned(),
                 optiscaler_nightly: b.dir.join("protonfixes/optiscaler_nightly.py").is_file(),
+                upgrades: upgrades::catalog(ctx, &b.dir),
                 global: if b.location == "system" { BTreeMap::new() } else { builds::globals_for(&b.dir, &settings) },
                 installed: installer::identify(&b.dir),
                 steam_default: b.steam_name.is_some() && b.steam_name == default_tool,

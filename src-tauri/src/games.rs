@@ -39,6 +39,10 @@ pub struct Game {
     pub gamescope: bool,
     /// PROTON_USE_OPTISCALER is on.
     pub optiscaler: bool,
+    /// PROTON_MLFG_UPGRADE is on (AMD's machine-learning frame generation).
+    pub mlfg: bool,
+    /// The game's icon or art on disk ("" when none).
+    pub icon: String,
     /// The game's own folder ("" when unknown).
     pub dir: String,
     /// Steam: other wrappers and game arguments from the launch options, shown as is.
@@ -51,8 +55,15 @@ pub struct Game {
 /// The variable that turns OptiScaler on in GE, CachyOS and Wineland.
 pub const OPTISCALER: &str = "PROTON_USE_OPTISCALER";
 
+/// AMD's machine-learning frame generation in place of the game's FSR frame generation.
+pub const MLFG: &str = "PROTON_MLFG_UPGRADE";
+
+fn on(env: &[(String, String)], key: &str) -> bool {
+    env.iter().any(|(k, v)| k == key && !v.is_empty() && v != "0")
+}
+
 fn optiscaler_on(env: &[(String, String)]) -> bool {
-    env.iter().any(|(k, v)| k == OPTISCALER && !v.is_empty() && v != "0")
+    on(env, OPTISCALER)
 }
 
 pub fn all(ctx: &Ctx) -> Vec<Game> {
@@ -87,6 +98,8 @@ pub fn all(ctx: &Ctx) -> Vec<Game> {
             gamemode: lo.has_wrapper("gamemoderun"),
             gamescope: lo.wrappers.iter().any(|w| w.rsplit('/').next() == Some("gamescope")),
             optiscaler: optiscaler_on(&lo.env),
+            mlfg: on(&lo.env, MLFG),
+            icon: steam::icon(ctx, &g.appid).map(real).unwrap_or_default(),
             dir: g.install_dir.to_string_lossy().into_owned(),
             env: lo.env,
             extra: extra.join(" "),
@@ -94,6 +107,7 @@ pub fn all(ctx: &Ctx) -> Vec<Game> {
             state: String::new(),
         });
     }
+    let icons = heroic::icons(ctx);
     for g in heroic::games(ctx) {
         let pfx = if g.prefix.join("pfx").is_dir() { g.prefix.join("pfx") } else { g.prefix.clone() };
         out.push(Game {
@@ -107,6 +121,8 @@ pub fn all(ctx: &Ctx) -> Vec<Game> {
             compat: g.prefix.to_string_lossy().into_owned(),
             pfx: pfx.to_string_lossy().into_owned(),
             optiscaler: optiscaler_on(&g.env),
+            mlfg: on(&g.env, MLFG),
+            icon: icons.get(&g.app).cloned().map(real).unwrap_or_default(),
             dir: g.install_dir.to_string_lossy().into_owned(),
             env: g.env,
             mangohud: g.mangohud,
@@ -334,4 +350,9 @@ pub fn disable_global_mangohud(ctx: &Ctx) -> Result<usize> {
 /// "steam:<appid>" or "heroic:<app>", as the frontend keys games.
 pub fn key(g: &Game) -> String {
     format!("{}:{}", g.src, g.id)
+}
+
+/// The real path (through ~/.steam links), so the window's allowed image folders match it.
+fn real(p: std::path::PathBuf) -> String {
+    fs::canonicalize(&p).unwrap_or(p).to_string_lossy().into_owned()
 }

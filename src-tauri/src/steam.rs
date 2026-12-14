@@ -124,6 +124,30 @@ pub fn games(ctx: &Ctx) -> Vec<SteamGame> {
     out
 }
 
+/// The game's small icon (Steam's 32x32 one), or its library art when that's all there is.
+pub fn icon(ctx: &Ctx, appid: &str) -> Option<PathBuf> {
+    let cache = ctx.steam.join("appcache/librarycache");
+    let dir = cache.join(appid);
+    if let Ok(rd) = fs::read_dir(&dir) {
+        let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        files.sort();
+        // the icon is named by its hash: 40 hex digits
+        if let Some(p) = files.iter().find(|p| {
+            p.extension().map(|x| x == "jpg").unwrap_or(false)
+                && p.file_stem().map(|s| s.len() == 40 && s.to_string_lossy().chars().all(|c| c.is_ascii_hexdigit())).unwrap_or(false)
+        }) {
+            return Some(p.clone());
+        }
+        for n in ["library_600x900.jpg", "header.jpg"] {
+            if dir.join(n).is_file() {
+                return Some(dir.join(n));
+            }
+        }
+    }
+    // the older flat layout
+    [format!("{appid}_icon.jpg"), format!("{appid}_library_600x900.jpg")].into_iter().map(|n| cache.join(n)).find(|p| p.is_file())
+}
+
 pub fn running() -> bool {
     if let Ok(home) = std::env::var("HOME") {
         if let Ok(pid) = fs::read_to_string(Path::new(&home).join(".steam/steam.pid")) {

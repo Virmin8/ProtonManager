@@ -13,6 +13,8 @@ export interface Game {
   own_setting: boolean;
   proton_dir: string;
   optiscaler: boolean;
+  mlfg: boolean;
+  icon: string;
   dir: string;
   compat: string;
   pfx: string;
@@ -47,6 +49,7 @@ export interface Build {
   /** Options on for every game that this build gets. */
   global: Record<string, string>;
   optiscaler_nightly: boolean;
+  upgrades: { kind: "all" | "each"; parts: Record<string, string> } | null;
   installed: Installed;
   steam_default: boolean;
 }
@@ -237,6 +240,8 @@ export interface SystemInfo {
   gpus: ("amd" | "nvidia" | "intel")[];
   wayland: boolean;
   ntsync: boolean;
+  /** Graphics IP major of the AMD GPU: 11 = RDNA 3, 12 = RDNA 4. */
+  amd_gfx: number | null;
 }
 
 /** The build's own defaults: saved ones, or a hand-made user_settings.py (without the options on for all games). */
@@ -249,10 +254,16 @@ export function ownDefaults(b: Build): Record<string, string> {
 export interface Found {
   dlss: string | null;
   dlss_fg: boolean;
+  dlss_fg_version: string | null;
   dlss_rr: boolean;
-  fsr: { label: string; version: string | null; upgradable: boolean } | null;
+  dlss_rr_version: string | null;
+  fsr_rr: string | null;
+  fsr: { label: string; version: string | null; file: string; upgradable: boolean } | null;
   fsr_fg: boolean;
+  fsr_fg_version: string | null;
+  fsr_fg_legacy: boolean;
   xess: string | null;
   xess_fg: boolean;
+  xess_fg_version: string | null;
   optiscaler_files: boolean;
 }

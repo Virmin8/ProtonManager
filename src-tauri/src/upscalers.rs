@@ -9,20 +9,30 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Found {
     /// DLSS Super Resolution (nvngx_dlss.dll) version.
     pub dlss: Option<String>,
     /// DLSS Frame Generation (nvngx_dlssg.dll).
     pub dlss_fg: bool,
+    pub dlss_fg_version: Option<String>,
     /// DLSS Ray Reconstruction (nvngx_dlssd.dll).
     pub dlss_rr: bool,
+    pub dlss_rr_version: Option<String>,
+    /// AMD FSR Ray Regeneration (amd_fidelityfx_denoiser_dx12.dll) version.
+    pub fsr_rr: Option<String>,
     pub fsr: Option<Fsr>,
     /// FSR frame generation.
     pub fsr_fg: bool,
+    /// Its own DLL's version (FidelityFX SDK 1.1.4+ / 2), when it has one.
+    pub fsr_fg_version: Option<String>,
+    /// FSR 3.0 frame interpolation (ffx_frameinterpolation), too old to upgrade.
+    pub fsr_fg_legacy: bool,
     /// XeSS (libxess.dll) version.
     pub xess: Option<String>,
     /// XeSS Frame Generation (libxess_fg.dll).
     pub xess_fg: bool,
+    pub xess_fg_version: Option<String>,
     /// OptiScaler's own files are in the game folder (installed by hand).
     pub optiscaler_files: bool,
 }
@@ -32,6 +42,9 @@ pub struct Fsr {
     /// "FSR 3.1", "FSR 3.0", "FSR 2"…
     pub label: String,
     pub version: Option<String>,
+    /// The DLL it was found in (an updater swaps it by name).
+    #[serde(default)]
+    pub file: String,
     /// FSR 4 is there, or the FSR 4 upgrade (PROTON_FSR4_UPGRADE, or Wineland's upscaler upgrade)
     /// can put it there: only FSR 3.1 and newer on DirectX 12 ship as a DLL it can swap.
     pub upgradable: bool,
@@ -105,11 +118,28 @@ pub fn scan(dir: &Path) -> Found {
             let path = e.path();
             match name.as_str() {
                 "nvngx_dlss.dll" => keep_newest(&mut f.dlss, file_version(&path)),
-                "nvngx_dlssg.dll" => f.dlss_fg = true,
-                "nvngx_dlssd.dll" => f.dlss_rr = true,
+                "nvngx_dlssg.dll" => {
+                    f.dlss_fg = true;
+                    keep_newest(&mut f.dlss_fg_version, file_version(&path));
+                }
+                "nvngx_dlssd.dll" => {
+                    f.dlss_rr = true;
+                    keep_newest(&mut f.dlss_rr_version, file_version(&path));
+                }
+                "amd_fidelityfx_denoiser_dx12.dll" => keep_newest(&mut f.fsr_rr, file_version(&path)),
                 "libxess.dll" => keep_newest(&mut f.xess, file_version(&path)),
-                "libxess_fg.dll" => f.xess_fg = true,
-                "amd_fidelityfx_framegeneration_dx12.dll" | "ffx_frameinterpolation_x64.dll" => f.fsr_fg = true,
+                "libxess_fg.dll" => {
+                    f.xess_fg = true;
+                    keep_newest(&mut f.xess_fg_version, file_version(&path));
+                }
+                "amd_fidelityfx_framegeneration_dx12.dll" => {
+                    f.fsr_fg = true;
+                    keep_newest(&mut f.fsr_fg_version, file_version(&path));
+                }
+                "ffx_frameinterpolation_x64.dll" => {
+                    f.fsr_fg = true;
+                    f.fsr_fg_legacy = true;
+                }
                 "optiscaler.ini" | "optiscaler.log" => f.optiscaler_files = true,
                 n => {
                     if let Some((label, upgradable, rank)) = fsr_kind(n) {
@@ -117,7 +147,7 @@ pub fn scan(dir: &Path) -> Found {
                             let version = file_version(&path);
                             // FidelityFX SDK 2 (upscaler DLL 4.x) has FSR 4 itself.
                             let four = n == "amd_fidelityfx_upscaler_dx12.dll" && version.as_deref().and_then(|v| v.split('.').next()?.parse::<u32>().ok()).map(|m| m >= 4).unwrap_or(false);
-                            f.fsr = Some(Fsr { label: if four { "FSR 4".into() } else { label.into() }, version, upgradable, rank });
+                            f.fsr = Some(Fsr { label: if four { "FSR 4".into() } else { label.into() }, version, file: n.to_string(), upgradable, rank });
                         }
                     }
                 }
@@ -134,7 +164,7 @@ struct Cached {
 }
 
 fn cache_path(ctx: &Ctx) -> PathBuf {
-    ctx.home.join(".cache/proton-manager/upscalers.json")
+    ctx.home.join(".cache/proton-manager/upscalers-3.json")
 }
 
 fn mtime(p: &Path) -> i64 {

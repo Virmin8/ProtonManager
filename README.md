@@ -14,7 +14,7 @@ update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
 <sub>🤖 Built with help from [Claude](https://claude.com/claude-code), Anthropic's AI coding assistant.</sub>
 
 <p align="center">
-  <img src="docs/screenshots/games.png" alt="The Games section: every Steam and Heroic game, with its Proton, prefix state, MangoHud and GameMode" width="850">
+  <img src="docs/screenshots/games.png" alt="The Games section: every Steam and Heroic game with its icon, Proton, launch settings, upscalers, frame generation, ray reconstruction and switches for MangoHud, GameMode, OptiScaler and ML frame generation" width="850">
 </p>
 
 ## ✨ Features
@@ -33,8 +33,10 @@ update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
 - 📖 **Proton options**: every option your installed builds actually read (found in their
   scripts), what it does, and which builds support it. **Recommended for your PC** suggests
   ones to try, based on your GPU, your session and your games.
-- 🔍 **Upscalers per game**: see the DLSS, FSR and XeSS versions each game ships, and switch
-  OptiScaler on per game, with a ★ where it suits your GPU.
+- 🔍 **Upscalers per game**: see the DLSS, FSR and XeSS upscaling, frame generation and ray
+  reconstruction each game ships, and what the updaters you've turned on will upgrade them to.
+  Switch OptiScaler on per game, with a ★ where it suits your GPU, and AMD's ML frame generation
+  on supported AMD cards.
 - 🌐 **Options for all games**: switch a Proton option on once and every game whose Proton
   reads it gets it, including games you install later. A game's own value still wins.
 - 🆕 **Default Proton for new games**, for Steam and for Heroic.

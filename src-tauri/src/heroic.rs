@@ -101,6 +101,38 @@ pub fn install_dirs(ctx: &Ctx) -> HashMap<String, PathBuf> {
     out
 }
 
+/// Each game's art in Heroic's image cache (named by the SHA-256 of its address), by app name.
+pub fn icons(ctx: &Ctx) -> HashMap<String, PathBuf> {
+    use sha2::{Digest, Sha256};
+    let h = &ctx.heroic;
+    let mut out = HashMap::new();
+    let mut add = |v: &Value| {
+        let Some(app) = v["app_name"].as_str() else { return };
+        if out.contains_key(app) {
+            return;
+        }
+        for k in ["art_icon", "art_square", "art_cover"] {
+            let Some(url) = v[k].as_str().filter(|u| !u.is_empty()) else { continue };
+            let local = url.strip_prefix("file://").map(PathBuf::from).filter(|p| p.is_file());
+            let cached = h.join("images-cache").join(format!("{:x}", Sha256::digest(url.as_bytes())));
+            if let Some(p) = local.or_else(|| cached.is_file().then_some(cached)) {
+                out.insert(app.to_string(), p);
+                return;
+            }
+        }
+    };
+    for f in ["sideload_apps/library.json", "store_cache/legendary_library.json", "store_cache/gog_library.json", "store_cache/nile_library.json"] {
+        if let Some(v) = load(&h.join(f)) {
+            for list in [&v["games"], &v["library"], &v] {
+                for g in list.as_array().into_iter().flatten() {
+                    add(g);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Climb out of the usual executable subfolders to the game's own folder.
 pub fn game_root(dir: &Path) -> PathBuf {
     const SUB: &[&str] = &["bin", "x64", "x86_64", "win64", "win_x64", "binaries", "platform", "steam", "epic", "gog", "retail", "game"];

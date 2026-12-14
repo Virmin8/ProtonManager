@@ -9,11 +9,11 @@ export interface Group {
 
 export type View = { name: "games" } | { name: "builds" } | { name: "launch" } | { name: "build"; dir: string } | { name: "settings" } | { name: "guide"; build?: string } | { name: "install"; source?: string };
 
-export type Wrap = "mangohud" | "gamemode" | "optiscaler";
-export const WRAP_NAMES: Record<Wrap, string> = { mangohud: "MangoHud", gamemode: "GameMode", optiscaler: "OptiScaler" };
-const WRAPS: Wrap[] = ["mangohud", "gamemode", "optiscaler"];
+export type Wrap = "mangohud" | "gamemode" | "optiscaler" | "mlfg";
+export const WRAP_NAMES: Record<Wrap, string> = { mangohud: "MangoHud", gamemode: "GameMode", optiscaler: "OptiScaler", mlfg: "ML frame generation" };
+const WRAPS: Wrap[] = ["mangohud", "gamemode", "optiscaler", "mlfg"];
 /** optiscaler holds the value to write (or false to take it off). */
-export interface PendingWrap { target: Target; name: string; mangohud?: boolean; gamemode?: boolean; optiscaler?: string | false }
+export interface PendingWrap { target: Target; name: string; mangohud?: boolean; gamemode?: boolean; optiscaler?: string | false; mlfg?: boolean }
 
 export interface Ask {
   title: string;
@@ -184,7 +184,16 @@ class AppState {
   }
   /** The game's Proton reads PROTON_USE_OPTISCALER. */
   optiscalerWorks(g: Game): boolean {
-    return !!this.builds.find((b) => b.dir === g.proton_dir)?.options.some((o) => o.key === "PROTON_USE_OPTISCALER");
+    return this.buildReads(g, "PROTON_USE_OPTISCALER");
+  }
+  /** The game's Proton reads this option. */
+  buildReads(g: Game, k: string): boolean {
+    return !!this.builds.find((b) => b.dir === g.proton_dir)?.options.some((o) => o.key === k);
+  }
+  /** An AMD GPU that can run ML frame generation (RDNA 3 emulated, RDNA 4 native). */
+  get mlfgGpu(): number | null {
+    const gfx = this.ov?.system.amd_gfx ?? null;
+    return gfx !== null && gfx >= 11 ? gfx : null;
   }
 
   /** What the toggle shows: the waiting change if there is one, else what the game has now. */
@@ -199,6 +208,9 @@ class AppState {
     if (w === "optiscaler") {
       if (on) ch.set.push(["PROTON_USE_OPTISCALER", this.optiscalerValue(g)]);
       else ch.remove.push("PROTON_USE_OPTISCALER");
+    } else if (w === "mlfg") {
+      if (on) ch.set.push(["PROTON_MLFG_UPGRADE", "1"]);
+      else ch.remove.push("PROTON_MLFG_UPGRADE");
     } else ch[w] = on;
     return ch;
   }
@@ -244,6 +256,8 @@ class AppState {
       const ch: LaunchChange = { set: [], remove: [], mangohud: p.mangohud ?? null, gamemode: p.gamemode ?? null };
       if (typeof p.optiscaler === "string") ch.set.push(["PROTON_USE_OPTISCALER", p.optiscaler]);
       else if (p.optiscaler === false) ch.remove.push("PROTON_USE_OPTISCALER");
+      if (p.mlfg === true) ch.set.push(["PROTON_MLFG_UPGRADE", "1"]);
+      else if (p.mlfg === false) ch.remove.push("PROTON_MLFG_UPGRADE");
       const k = JSON.stringify(ch);
       if (!byChange.has(k)) byChange.set(k, { ch, targets: [] });
       byChange.get(k)!.targets.push(p.target);
@@ -252,7 +266,7 @@ class AppState {
     try {
       for (const { ch, targets } of byChange.values()) await api.applyLaunch(targets, ch);
       const n = this.pendingWrapCount;
-      this.note(`Applied ${n} MangoHud/GameMode/OptiScaler change${n === 1 ? "" : "s"}: ${items.map((p) => p.name).join(", ")}`, "ok");
+      this.note(`Applied ${n} game setting change${n === 1 ? "" : "s"}: ${items.map((p) => p.name).join(", ")}`, "ok");
       this.flash(`Applied ${n} change${n === 1 ? "" : "s"}`);
       this.pendingWraps = {};
     } catch (e) {
