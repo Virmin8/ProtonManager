@@ -1,0 +1,333 @@
+import { api, key, type Build, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
+
+/** One Proton build, with each launcher's own copy of it (same folder name). */
+export interface Group {
+  name: string;
+  label: string;
+  copies: Build[];
+}
+
+export type View = { name: "overview" } | { name: "launch" } | { name: "build"; dir: string } | { name: "settings" } | { name: "guide"; build?: string } | { name: "install"; source?: string };
+
+export type Wrap = "mangohud" | "gamemode";
+export const WRAP_NAMES: Record<Wrap, string> = { mangohud: "MangoHud", gamemode: "GameMode" };
+export interface PendingWrap { target: Target; name: string; mangohud?: boolean; gamemode?: boolean }
+
+export interface Ask {
+  title: string;
+  body: string;
+  confirm: string;
+  resolve: (ok: boolean) => void;
+}
+
+class AppState {
+  ov = $state<Overview | null>(null);
+  /** A setting to add in Launch settings when it opens (from the guide). */
+  stageVar = $state<{ key: string; value: string } | null>(null);
+  loading = $state(true);
+  view = $state<View>({ name: "overview" });
+  selected = $state<Set<string>>(new Set());
+  syncing = $state(false);
+  /** Testing (PM_START=open): show every group of the games list opened. */
+  expandAll = $state(false);
+  /** While syncing: how many prefixes it set out to update, and the game being updated now. */
+  syncTotal = $state(0);
+  syncCurrent = $state("");
+  /** Per-game live sync state ("updating" | "updated" | "failed"), by key(). */
+  live = $state<Record<string, string>>({});
+  log = $state<{ at: Date; text: string; tone: "ok" | "bad" | "info" }[]>([]);
+  toast = $state<{ text: string; tone: "ok" | "bad" } | null>(null);
+  ask = $state<Ask | null>(null);
+  busy = $state(false);
+  /** Running or finished installs, newest first. */
+  installs = $state<InstallEvent[]>([]);
+  updates = $state<UpdateInfo[]>([]);
+  /** The build the uninstall dialog is open for. */
+  /** The build (all its copies, or one) the uninstall dialog is open for. */
+  removing = $state<Build[] | null>(null);
+
+  games = $derived<Game[]>(this.ov?.games ?? []);
+  builds = $derived<Build[]>(this.ov?.builds ?? []);
+  selectedGames = $derived<Game[]>(this.games.filter((g) => this.selected.has(key(g))));
+  selectedTargets = $derived<Target[]>(this.selectedGames.map((g) => ({ src: g.src, id: g.id })));
+  launchers = $derived<Launcher[]>(this.ov?.launchers ?? []);
+  /** Installed builds grouped by folder name, Steam's copy first. */
+  groups = $derived.by<Group[]>(() => {
+    const m = new Map<string, Build[]>();
+    for (const b of this.builds) {
+      if (b.location === "system") continue;
+      m.set(b.name, [...(m.get(b.name) ?? []), b]);
+    }
+    return [...m.entries()].map(([name, copies]) => {
+      copies.sort((a, b) => (a.location === "steam" ? -1 : b.location === "steam" ? 1 : 0));
+      return { name, label: copies[0].display_name, copies };
+    });
+  });
+  systemBuilds = $derived<Build[]>(this.builds.filter((b) => b.location === "system"));
+
+  launcherApps(id: string) {
+    return this.launchers.find((l) => l.id === id)?.apps.join(" · ") ?? id;
+  }
+
+  /** The copy a launcher's games run: Steam's folder for Steam, Heroic's own folder for Heroic. */
+  copyFor(g: Group, launcher: string): Build | undefined {
+    return g.copies.find((c) => c.location === launcher);
+  }
+
+  /** Make sure a launcher has its own copy of a build, offering to add one. */
+  async ensureCopy(g: Group, launcher: string): Promise<Build | undefined> {
+    const have = this.copyFor(g, launcher);
+    if (have) return have;
+    const ok = await this.confirm(
+      `Add ${g.label} for ${this.launcherApps(launcher)}?`,
+      `It isn't installed for ${this.launcherApps(launcher)} yet. Proton Manager copies it into that launcher's own folder (${this.launchers.find((l) => l.id === launcher)?.dir}).`,
+      "Add it",
+    );
+    if (!ok) return undefined;
+    await this.addCopy(g, launcher);
+    return this.groups.find((x) => x.name === g.name) && this.copyFor(this.groups.find((x) => x.name === g.name)!, launcher);
+  }
+
+  async addCopy(g: Group, launcher: string) {
+    try {
+      this.busy = true;
+      const dir = await api.addToLauncher(g.copies[0].dir, launcher);
+      this.note(`Added ${g.label} for ${this.launcherApps(launcher)} (${dir})`, "ok");
+      this.flash(`${g.label} added for ${this.launcherApps(launcher)}`);
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.busy = false;
+      await this.refresh();
+    }
+  }
+
+  async refresh() {
+    try {
+      this.ov = await api.overview();
+      // builds may have changed (installed, copied, removed, switched variant): re-check which need updating,
+      // from the cached release lists (GitHub is asked at most every 20 minutes)
+      void this.checkUpdates(false, true);
+      const keys = new Set(this.games.map(key));
+      this.selected = new Set([...this.selected].filter((k) => keys.has(k)));
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  toggle(k: string, on?: boolean) {
+    const s = new Set(this.selected);
+    if (on ?? !s.has(k)) s.add(k);
+    else s.delete(k);
+    this.selected = s;
+  }
+
+  setSelection(keys: string[]) {
+    this.selected = new Set(keys);
+  }
+
+  note(text: string, tone: "ok" | "bad" | "info" = "info") {
+    this.log = [{ at: new Date(), text, tone }, ...this.log].slice(0, 200);
+  }
+
+  flash(text: string, tone: "ok" | "bad" = "ok") {
+    this.toast = { text, tone };
+    const mine = this.toast;
+    setTimeout(() => {
+      if (this.toast === mine) this.toast = null;
+    }, tone === "bad" ? 9000 : 4000);
+  }
+
+  fail(e: unknown) {
+    const text = typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+    this.flash(text, "bad");
+    this.note(text, "bad");
+  }
+
+  confirm(title: string, body: string, confirm: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.ask = { title, body, confirm, resolve };
+    });
+  }
+
+  /** Before writing launcher files: Steam must be closed for Steam games, Heroic for Heroic games. */
+  /** MangoHud / GameMode toggles waiting for Steam or Heroic to close, by game key. */
+  pendingWraps = $state<Record<string, PendingWrap>>({});
+  pendingWrapCount = $derived(Object.values(this.pendingWraps).reduce((n, p) => n + (p.mangohud !== undefined ? 1 : 0) + (p.gamemode !== undefined ? 1 : 0), 0));
+
+  /** What the toggle shows: the waiting change if there is one, else what the game has now. */
+  wrapOn(g: Game, w: Wrap): boolean {
+    return this.pendingWraps[key(g)]?.[w] ?? g[w];
+  }
+
+  private queueWrap(g: Game, w: Wrap, on: boolean) {
+    const k = key(g);
+    const p: PendingWrap = { ...(this.pendingWraps[k] ?? { target: { src: g.src, id: g.id }, name: g.name }) };
+    if (on === g[w]) delete p[w];
+    else p[w] = on;
+    const n = { ...this.pendingWraps };
+    if (p.mangohud === undefined && p.gamemode === undefined) delete n[k];
+    else n[k] = p;
+    this.pendingWraps = n;
+  }
+
+  /** Flip MangoHud or GameMode for one game: at once if its launcher is closed, otherwise queued. */
+  async toggleWrap(g: Game, w: Wrap) {
+    const on = !this.wrapOn(g, w);
+    const running = g.src === "steam" ? this.ov?.steam_running : this.ov?.heroic_running;
+    if (running || this.pendingWraps[key(g)]) {
+      this.queueWrap(g, w, on);
+      return;
+    }
+    try {
+      await api.applyLaunch([{ src: g.src, id: g.id }], { set: [], remove: [], mangohud: w === "mangohud" ? on : null, gamemode: w === "gamemode" ? on : null });
+      this.note(`${WRAP_NAMES[w]} ${on ? "on" : "off"} for ${g.name}`, "ok");
+    } catch (e) {
+      // The launcher started since the last refresh: keep the change for later.
+      if (/running/i.test(String(e))) this.queueWrap(g, w, on);
+      else this.fail(e);
+    }
+    await this.refresh();
+  }
+
+  /** Write every waiting toggle (closing Steam or Heroic first, after asking). */
+  async applyWraps() {
+    const items = Object.values(this.pendingWraps);
+    if (!items.length || !(await this.readyToWrite(items.map((p) => p.target)))) return;
+    // applyLaunch takes one change for many games: group games wanting the same change.
+    const byChange = new Map<string, { ch: LaunchChange; targets: Target[] }>();
+    for (const p of items) {
+      const ch: LaunchChange = { set: [], remove: [], mangohud: p.mangohud ?? null, gamemode: p.gamemode ?? null };
+      const k = `${ch.mangohud}|${ch.gamemode}`;
+      if (!byChange.has(k)) byChange.set(k, { ch, targets: [] });
+      byChange.get(k)!.targets.push(p.target);
+    }
+    this.busy = true;
+    try {
+      for (const { ch, targets } of byChange.values()) await api.applyLaunch(targets, ch);
+      const n = this.pendingWrapCount;
+      this.note(`Applied ${n} MangoHud/GameMode change${n === 1 ? "" : "s"}: ${items.map((p) => p.name).join(", ")}`, "ok");
+      this.flash(`Applied ${n} change${n === 1 ? "" : "s"}`);
+      this.pendingWraps = {};
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.busy = false;
+    }
+    await this.refresh();
+  }
+
+  discardWraps() {
+    this.pendingWraps = {};
+  }
+
+  async readyToWrite(targets: Target[]): Promise<boolean> {
+    await this.refresh();
+    const ov = this.ov;
+    if (!ov) return false;
+    if (targets.some((t) => t.src === "heroic") && ov.heroic_running) {
+      const ok = await this.confirm(
+        "Quit Heroic?",
+        "Heroic has to be fully closed while its game settings are changed, or it writes its own copy back. Closing its window isn't enough: it keeps running in the tray.",
+        "Quit Heroic and apply",
+      );
+      if (!ok) return false;
+      this.busy = true;
+      try {
+        if (!(await api.closeHeroic())) {
+          this.flash("Heroic didn't quit within 20 seconds. Quit it from its tray icon and try again.", "bad");
+          return false;
+        }
+      } finally {
+        this.busy = false;
+      }
+    }
+    if (targets.some((t) => t.src === "steam") && ov.steam_running) {
+      const ok = await this.confirm(
+        "Close Steam?",
+        "Steam has to be closed while its settings are changed, or it writes its own copy back when it exits.",
+        "Close Steam and apply",
+      );
+      if (!ok) return false;
+      this.busy = true;
+      try {
+        if (!(await api.closeSteam())) {
+          this.flash("Steam didn't close within 40 seconds. Close it and try again.", "bad");
+          return false;
+        }
+      } finally {
+        this.busy = false;
+      }
+    }
+    return true;
+  }
+
+  async sync(only: Target[] | null) {
+    if (this.syncing) return;
+    try {
+      this.syncing = true;
+      this.live = {};
+      this.syncCurrent = "";
+      const keys = only ? new Set(only.map(key)) : null;
+      this.syncTotal = this.games.filter((g) => g.state === "update" && (!keys || keys.has(key(g)))).length;
+      await api.syncNow(only);
+    } catch (e) {
+      this.syncing = false;
+      this.fail(e);
+    }
+  }
+
+  installing = $derived(this.installs.some((i) => !i.done));
+
+  onInstall(e: InstallEvent) {
+    const rest = this.installs.filter((i) => i.job !== e.job);
+    this.installs = [e, ...rest].slice(0, 8);
+    if (!e.done) return;
+    const name = `${e.source} ${e.tag}`;
+    if (e.error) {
+      this.fail(`Installing ${name} failed: ${e.error}`);
+    } else {
+      this.note(`Installed ${name} in ${e.dir}`, "ok");
+      this.flash(`Installed ${e.dir?.split("/").pop()}`);
+    }
+    this.refresh();
+  }
+
+  /** quiet: for background re-checks, don't report errors (offline etc.). */
+  async checkUpdates(force: boolean, quiet = false) {
+    try {
+      const r = await api.checkUpdates(force);
+      this.updates = r.updates;
+      if (!quiet) for (const e of r.errors) this.note(e, "bad");
+      return r;
+    } catch (e) {
+      if (!quiet) this.fail(e);
+    }
+  }
+
+  async install(req: Parameters<typeof api.installBuild>[0]) {
+    try {
+      const job = await api.installBuild(req);
+      this.installs = [{ job, source: req.source, tag: req.tag, progress: { phase: "starting", done: 0, total: 0 }, done: false, error: null, dir: null }, ...this.installs];
+      this.note(`Installing ${req.source} ${req.tag}${req.latest ? " as Latest" : ""}…`);
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  onSyncEvent(e: SyncEvent) {
+    if (e.kind === "log") {
+      if (!e.line.startsWith("updated") && !e.line.startsWith("FAILED")) this.note(e.line);
+      return;
+    }
+    const k = `${e.src}:${e.id}`;
+    this.live = { ...this.live, [k]: e.kind };
+    if (e.kind === "updating") this.syncCurrent = e.name;
+    if (e.kind === "updated") this.note(`${e.name}: prefix updated (${e.secs}s)`, "ok");
+    if (e.kind === "failed") this.note(`${e.name}: prefix update failed. ${e.error.split("\n").slice(-2).join(" ")}`, "bad");
+  }
+}
+
+export const app = new AppState();

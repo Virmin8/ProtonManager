@@ -1,0 +1,112 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Builds and tests on Arch, packages the binary with packaging/arch/PKGBUILD and, for a v* tag,
+  # publishes a release with the package and a one-package pacman repository ([proton-manager],
+  # Server = releases/latest/download), so `pacman -Syu` picks up new versions.
+  # Pushes and pull requests only check that it all builds.
+  arch:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    permissions:
+      contents: write
+    steps:
+      - name: deps
+        run: |
+          pacman -Syu --noconfirm --needed git rust nodejs npm github-cli \
+            webkit2gtk-4.1 gtk3 libsoup3 openssl librsvg xz
+
+      - uses: actions/checkout@v4
+
+      # The three version fields name the package and are shown in the app; the tag only names the
+      # release. Fail before building rather than publish "v1.2.0" containing 1.1.0.
+      - name: verify versions
+        run: |
+          pkg="$(node -p "require('./package.json').version")"
+          conf="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          cargo="$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -n 1)"
+          echo "package.json $pkg, tauri.conf.json $conf, Cargo.toml $cargo"
+          [ "$pkg" = "$conf" ] && [ "$pkg" = "$cargo" ] || { echo "versions differ"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME#v}" != "$pkg" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match version ${pkg}"; exit 1
+          fi
+          echo "VERSION=$pkg" >> "$GITHUB_ENV"
+
+      - name: install
+        run: npm ci
+
+      - name: check frontend
+        run: npm run check
+
+      - name: test
+        working-directory: src-tauri
+        run: cargo test --release --locked
+
+      - name: build
+        run: npm run tauri build -- --no-bundle -- --locked
+
+      - name: build package
+        run: |
+          work=/tmp/proton-manager
+          cp -r packaging/arch "$work"
+          cp src-tauri/target/release/proton-manager "$work/"
+          cp src-tauri/icons/icon.png "$work/proton-manager.png"
+          cp LICENSE "$work/"
+          sed -i "s/^pkgver=.*/pkgver=${VERSION}/; s/^pkgrel=.*/pkgrel=1/" "$work/PKGBUILD"
+          useradd -m builder
+          chown -R builder: "$work"
+          # -d: runtime dependencies are only needed on the machine it's installed on
+          (cd "$work" && runuser -u builder -- makepkg -d --noconfirm)
+          mkdir -p dist
+          cp "$work"/proton-manager-*.pkg.tar.zst dist/
+          ls -l dist
+
+      # repo-add makes proton-manager.db/.files as symlinks; release assets must be real files.
+      - name: build repo database
+        run: |
+          mkdir -p repo
+          repo-add repo/proton-manager.db.tar.gz dist/*.pkg.tar.zst
+          cp -L repo/proton-manager.db dist/proton-manager.db
+          cp -L repo/proton-manager.files dist/proton-manager.files
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proton-manager-pacman
+          path: |
+            dist/*.pkg.tar.zst
+            dist/proton-manager.db
+            dist/proton-manager.files
+
+      - name: publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # Notes come from the tag's "## [x.y.z]" section of CHANGELOG.md.
+          awk -v v="${VERSION}" '
+            /^## / {
+              if (found) exit
+              h = $0; sub(/^## \[?/, "", h); split(h, part, /[] ]/)
+              if (part[1] == v) { found = 1; next }
+            }
+            found
+          ' CHANGELOG.md | sed 's/^### /## /' > /tmp/notes.md
+          summary="$(grep -m1 "^## \[${VERSION}\]" CHANGELOG.md | sed -n 's/^.* — //p')"
+          title="Proton Manager ${GITHUB_REF_NAME}"
+          [ -n "$summary" ] && title="${GITHUB_REF_NAME} — ${summary}"
+          notes=(--notes-file /tmp/notes.md)
+          [ -s /tmp/notes.md ] || notes=(--generate-notes)
+          prerelease=""
+          case "${GITHUB_REF_NAME}" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
+            --title "${title}" --target "${GITHUB_SHA}" "${notes[@]}" ${prerelease} \
+            dist/*.pkg.tar.zst dist/proton-manager.db dist/proton-manager.files

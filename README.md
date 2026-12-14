@@ -1,0 +1,108 @@
+<h1 align="center">Proton Manager</h1>
+
+<p align="center">
+  <img src="https://img.shields.io/github/v/release/Virmin8/ProtonManager?label=release" alt="latest release">
+  <img src="https://img.shields.io/badge/install-pacman%20(Arch%20%C2%B7%20CachyOS)-blue" alt="install: pacman">
+  <img src="https://img.shields.io/badge/launchers-Steam%20%C2%B7%20Heroic%20%C2%B7%20Lutris%20%C2%B7%20Faugus-success" alt="Steam, Heroic, Lutris, Faugus">
+</p>
+
+**One app for your Proton builds and the games that use them.** Install and update
+GE-Proton, Proton-CachyOS, Proton-Wineland and others, switch Steam and Heroic games between
+them in bulk, edit launch settings, and keep every game's prefix up to date after a Proton
+update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
+
+<sub>🤖 Built with help from [Claude](https://claude.com/claude-code), Anthropic's AI coding assistant.</sub>
+
+<p align="center">
+  <img src="docs/screenshots/overview.png" alt="Overview: Proton builds per launcher, and the games list" width="850">
+</p>
+
+## ✨ Features
+
+- 📦 **Install, update and uninstall Proton builds**: GE-Proton, Proton-CachyOS (pick your CPU
+  variant), Proton-Wineland, DW-Proton, Proton-EM, Proton-RTSP and Proton-Sarek.
+- 🔁 **"Latest" builds that keep themselves current**: an hourly background check updates them
+  in place, so games set to them never need switching. Releases their makers mark as broken
+  ("bugged, do not use") are skipped, and a build already on one is rolled back.
+- 🚀 **Per launcher**: Steam (plus Lutris and Faugus, which use Steam's folder) and Heroic each
+  get their own copy, shown as one build with a row per launcher.
+- 🎮 **Bulk changes**: select any number of Steam and Heroic games and switch their Proton,
+  update their prefixes, or change launch settings in one go.
+- 🧰 **Launch settings**: environment variables, MangoHud and GameMode per game, with
+  presets. Steam launch options and Heroic's own settings are both handled.
+- 📖 **Launch settings guide**: every setting your installed builds actually read (found in
+  their scripts), what it does, and which builds support it.
+- 🧪 **Prefix updates**: after a Proton update, each game's prefix is updated (`wineboot -u`)
+  in the background, so the first launch doesn't stall and tools that read the prefix keep working.
+- 🔧 **Per-build defaults**: variables every game on a build gets, kept across updates.
+
+## 📸 Screenshots
+
+| | |
+| --- | --- |
+| **Install Proton**: releases, broken ones flagged ![Install](docs/screenshots/install.png) | **Launch settings**: one grid for many games ![Launch settings](docs/screenshots/launch.png) |
+| **Settings guide**: what every setting does ![Guide](docs/screenshots/guide.png) | **Settings**: prefix updates and background services ![Settings](docs/screenshots/settings.png) |
+
+## 📥 Install (Arch Linux, CachyOS)
+
+1. Add the Proton Manager repository to the end of `/etc/pacman.conf`:
+   ```ini
+   [proton-manager]
+   SigLevel = Optional TrustAll
+   Server = https://github.com/Virmin8/ProtonManager/releases/latest/download
+   ```
+2. Install it:
+   ```bash
+   sudo pacman -Syu proton-manager
+   ```
+3. Open **Proton Manager** from your app menu once. It sets up its background services for
+   your user: prefix updates after Proton changes, and the hourly check for Proton build
+   updates. Both run whether or not the app is open.
+
+**Updates** to Proton Manager arrive with your normal system update (`sudo pacman -Syu`,
+or your update notifier). The app tells you when a new version is out, and shows **Restart**
+once it's installed.
+
+The repository is unsigned, so `TrustAll` is needed. That's the same trust as downloading the
+package from [Releases](../../releases) and installing it with
+`sudo pacman -U ./proton-manager-x.y.z-1-x86_64.pkg.tar.zst`.
+
+### Uninstall
+
+```bash
+systemctl --user disable --now proton-prefix-sync.path proton-prefix-sync.timer proton-manager-update.timer
+sudo pacman -R proton-manager
+```
+
+Your Proton builds and your settings (`~/.config/proton-prefix-sync`) are kept.
+
+## 🛠 Good to know
+
+- **Steam and Heroic must be closed** while their settings are changed, or they write their own
+  copy back. The app offers to close them, and backs up Steam's files first.
+- **MangoHud**: set it up in Goverlay or `~/.config/MangoHud/MangoHud.conf`, and turn it on
+  per game here. If it's on for everything (Goverlay's *Global Enable*), the app says so and can
+  turn that off.
+- **No window during prefix updates**: install `xorg-server-xvfb` and turn on *Hide wineboot*
+  in Settings.
+
+## 🧑‍💻 Building from source
+
+Needs Rust, Node.js and the Tauri 2 dependencies (`webkit2gtk-4.1`, `gtk3`, `libsoup3`).
+
+```bash
+npm ci
+npm run tauri build -- --no-bundle     # src-tauri/target/release/proton-manager
+cd src-tauri && cargo test --release   # tests run against a fake home, never your real files
+```
+
+`proton-manager --help` lists the command-line options (`--sync`, `--update-builds`,
+`--install`, `--options DIR` and more).
+
+Releases: bump the version in `package.json`, `src-tauri/Cargo.toml` and
+`src-tauri/tauri.conf.json`, add a `## [x.y.z]` section to `CHANGELOG.md`, then push a
+`vx.y.z` tag. The release workflow builds the package and the pacman repository.
+
+## 📄 License
+
+[AGPL-3.0](LICENSE)

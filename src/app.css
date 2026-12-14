@@ -1,0 +1,107 @@
+:root {
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --line: #e4e6eb;
+  --line-soft: #eceef2;
+  --field: #d9dce3;
+  --ink: #1b1e25;
+  --muted: #5f6675;
+  --faint: #9aa1ae;
+  --accent: #3b5bdb;
+  --accent-ink: #22348f;
+  --accent-soft: #eef2ff;
+  --accent-line: #c3cdfa;
+  --ok: #1d6b3a;
+  --ok-soft: #e7f6ec;
+  --ok-dot: #2f9e57;
+  --warn: #7a4b00;
+  --warn-soft: #fff1d6;
+  --warn-line: #f0c36d;
+  --bad: #9b2c2c;
+  --bad-soft: #fde8e8;
+  --mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, monospace;
+  --display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  color-scheme: light;
+  font-family: Inter, "Noto Sans", system-ui, sans-serif;
+  font-size: 14px;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, select { font: inherit; color: inherit; }
+a { color: var(--accent); }
+h1, h2, h3 { margin: 0; }
+h2 { font-size: 16px; font-weight: 600; }
+
+.mono { font-family: var(--mono); font-size: 12px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.grow { flex: 1; }
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.col { display: flex; flex-direction: column; gap: 12px; }
+.eyebrow { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.card.pad { padding: 18px; }
+.card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 14px 16px; border-bottom: 1px solid var(--line-soft); }
+.card-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 16px; border-top: 1px solid var(--line-soft); background: #fafbfc; border-radius: 0 0 14px 14px; }
+
+.btn {
+  height: 36px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--field); background: var(--panel);
+  cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; text-decoration: none; color: var(--ink);
+}
+.btn:hover:not(:disabled) { border-color: #b9bfcb; background: #fafbfc; }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.btn.sm { height: 30px; padding: 0 10px; border-radius: 7px; font-size: 13px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.btn.primary:hover:not(:disabled) { background: #2f4fc9; }
+.btn.dark { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 500; }
+.btn.ghost { border-color: transparent; background: transparent; }
+.btn.soft { border-color: var(--accent-line); color: var(--accent-ink); }
+.btn:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.field { height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--field); background: var(--panel); min-width: 0; }
+select.field { padding: 0 6px; }
+input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 10px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.info { background: #e0e7ff; color: var(--accent-ink); }
+.pill.dim { background: var(--line-soft); color: var(--muted); }
+.dot { width: 7px; height: 7px; border-radius: 4px; background: currentColor; flex: none; }
+
+.tag { font-family: var(--mono); font-size: 11px; padding: 2px 6px; border-radius: 5px; background: var(--line-soft); color: var(--ink); white-space: nowrap; }
+.tag.wrap { font-family: inherit; background: #e0e7ff; color: var(--accent-ink); }
+
+.t { width: 100%; border-collapse: separate; border-spacing: 0; overflow: clip; }
+.t th, .t td { border-bottom: 1px solid var(--line-soft); padding: 0 14px; height: 46px; text-align: left; font-weight: 400; }
+.t thead th { height: 38px; font-weight: 500; font-size: 12px; color: var(--muted); background: #fafbfc; position: sticky; top: 0; z-index: 1; }
+.t tbody tr:last-child td, .t tbody tr:last-child th { border-bottom: 0; }
+.t tbody tr.sel { background: #f5f7ff; }
+.t tbody tr:hover { background: #f8f9fb; }
+.t tbody tr.sel:hover { background: #eef2ff; }
+.t th.name { font-weight: 500; }
+.t .c { text-align: center; }
+.scroll-x { overflow-x: auto; }
+.btn.danger { background: #b42318; border-color: #b42318; color: #fff; font-weight: 600; }
+.btn.danger:hover:not(:disabled) { background: #9a1d14; }
+.btn.ghost.warnbtn { color: var(--bad); }
+.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 9px; background: #f0f1f4; }
+.seg button { border: 0; background: transparent; padding: 5px 10px; border-radius: 7px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.seg button span { font-size: 11px; color: var(--faint); margin-left: 2px; }
+.seg button.on { background: var(--panel); color: var(--ink); font-weight: 500; box-shadow: 0 1px 2px rgba(20, 24, 40, 0.12); }
+.seg button.att { color: var(--warn); }
+.switch { appearance: none; flex: none; width: 38px; height: 22px; border-radius: 11px; background: var(--field); position: relative; cursor: pointer; transition: background 0.15s; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); transition: transform 0.15s; }
+.switch:checked { background: var(--accent); }
+.switch:checked::after { transform: translateX(16px); }
+.switch:disabled { opacity: 0.5; cursor: default; }
+.switch.sm { width: 32px; height: 18px; border-radius: 9px; }
+.switch.sm::after { top: 2px; left: 2px; width: 14px; height: 14px; }
+.switch.sm:checked::after { transform: translateX(14px); }
+.switch.waiting { outline: 2px dashed var(--warn); outline-offset: 2px; }

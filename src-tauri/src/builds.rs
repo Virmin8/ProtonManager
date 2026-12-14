@@ -1,0 +1,320 @@
+//! Installed Proton builds: where they are, their version, the defaults built into them, your own
+//! defaults (user_settings.py), and the Proton-Wineland fix for SCSKiller.
+
+use crate::ctx::{read_lossy, subdirs, write_atomic, Ctx, Settings};
+use anyhow::{bail, Result};
+use regex::Regex;
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Build {
+    /// Folder name ("Proton-Wineland Latest").
+    pub name: String,
+    pub dir: PathBuf,
+    /// "steam" (Steam's compatibilitytools.d: Steam and Heroic both see it), "heroic" (Heroic only), "system".
+    pub location: String,
+    /// From the build's version file, e.g. "wineland-11.0-20261211-hf1".
+    pub version: String,
+    /// Steam's internal name for it (compatibilitytool.vdf), when Steam can use it.
+    pub steam_name: Option<String>,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BuiltinDefault {
+    pub key: String,
+    /// More than one value: it depends on something else (mostly logging when PROTON_LOG is on).
+    pub values: Vec<String>,
+    pub debug: bool,
+}
+
+pub fn wine_inf(dir: &Path) -> Option<PathBuf> {
+    ["files", "dist"].iter().map(|s| dir.join(s).join("share/wine/wine.inf")).find(|p| p.exists())
+}
+
+pub fn version(dir: &Path) -> String {
+    read_lossy(&dir.join("version"))
+        .and_then(|t| t.split_whitespace().nth(1).map(str::to_string))
+        .unwrap_or_default()
+}
+
+fn display_name(dir: &Path) -> (Option<String>, String) {
+    let Some(text) = read_lossy(&dir.join("compatibilitytool.vdf")) else { return (None, String::new()) };
+    let Ok(top) = crate::vdf::parse(&text) else { return (None, String::new()) };
+    let Some(ct) = crate::vdf::find(&top, &["compatibilitytools", "compat_tools"]) else { return (None, String::new()) };
+    match ct.children().first() {
+        Some(t) => (Some(t.key.clone()), t.get("display_name").and_then(|d| d.str()).unwrap_or(&t.key).to_string()),
+        None => (None, String::new()),
+    }
+}
+
+pub fn list(ctx: &Ctx) -> Vec<Build> {
+    let mut out = Vec::new();
+    let mut add = |base: PathBuf, location: &str| {
+        for dir in subdirs(&base) {
+            if !dir.join("proton").is_file() {
+                continue;
+            }
+            let (internal, disp) = display_name(&dir);
+            let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+            out.push(Build {
+                version: version(&dir),
+                steam_name: if location == "heroic" { None } else { internal },
+                // Heroic lists its builds by folder name; Steam by the display name in compatibilitytool.vdf.
+                display_name: if disp.is_empty() || location == "heroic" { name.clone() } else { disp },
+                name,
+                location: location.into(),
+                dir,
+            });
+        }
+    };
+    add(ctx.steam.join("compatibilitytools.d"), "steam");
+    add(ctx.heroic.join("tools/proton"), "heroic");
+    for s in &ctx.sys_tools {
+        add(s.clone(), "system");
+    }
+    out
+}
+
+static SETDEFAULT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"setdefault\(\s*"([A-Z][A-Z0-9_]*)"\s*,\s*"([^"]*)"\s*\)"#).unwrap());
+static DEBUGISH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"LOG|DEBUG|TRACE|^WINEDEBUG$|^GST_").unwrap());
+
+/// Variables the build sets itself unless something else has (a static scan of its Python files).
+pub fn builtin_defaults(dir: &Path) -> Vec<BuiltinDefault> {
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut files = vec![dir.join("proton")];
+    if let Ok(rd) = fs::read_dir(dir) {
+        let mut py: Vec<PathBuf> =
+            rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x == "py").unwrap_or(false)).collect();
+        py.sort();
+        files.extend(py.into_iter().filter(|p| !p.ends_with("user_settings.py")));
+    }
+    for f in files {
+        let Some(text) = read_lossy(&f) else { continue };
+        for c in SETDEFAULT.captures_iter(&text) {
+            let (k, v) = (c[1].to_string(), c[2].to_string());
+            if k == "STEAM_COMPAT_CLIENT_INSTALL_PATH" {
+                continue; // our own Wineland patch
+            }
+            let vals = found.entry(k).or_default();
+            if !vals.contains(&v) {
+                vals.push(v);
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|(key, values)| BuiltinDefault { debug: DEBUGISH.is_match(&key), key, values })
+        .collect()
+}
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BuildOption {
+    pub key: String,
+    /// A switch the build checks with check_environment ("1" turns it on).
+    pub toggle: bool,
+    /// The build also sets it itself somewhere, so it may only be internal plumbing.
+    pub assigned: bool,
+}
+
+static READS: LazyLock<Regex> = LazyLock::new(|| {
+    // Names in single or double quotes; reads by .get/.pop/getenv/get_version(env, ...), `in env`,
+    // check_environment, and env[...] (an assignment when followed by a single =).
+    Regex::new(concat!(
+        r#"check_environment\(\s*["'](?P<t>[A-Z][A-Z0-9_]*)["']"#,
+        r#"|(?:\.get|\.pop|getenv|get_version\(\s*\w+\s*,)\(?\s*["'](?P<g>[A-Z][A-Z0-9_]*)["']"#,
+        r#"|["'](?P<i>[A-Z][A-Z0-9_]*)["']\s+(?:not\s+)?in\s+(?:os\.environ|environ|self\.env|g_session\.env|env)\b"#,
+        r#"|(?:environ|env)\[["'](?P<s>[A-Z][A-Z0-9_]*)["']\](?P<eq>\s*=[^=])?"#,
+    ))
+    .unwrap()
+});
+
+
+/// Set by Steam, the launcher or the desktop, or Proton's own wiring: never a launch setting.
+fn plumbing(k: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "PATH", "HOME", "DISPLAY", "WAYLAND_DISPLAY", "KDE_FULL_SESSION", "QT_QPA_PLATFORM", "UMU_ID", "STORE",
+        "HOST_LC_ALL", "WINEARCH", "WINEDLLPATH", "WINEPREFIX", "XLOCALEDIR", "PRESSURE_VESSEL_RUNTIME_BASE",
+        "WINELOADERNOEXEC", "WINEDLLOVERRIDES", "WINE_LD_PRELOAD", "PROTON_ADD_CONFIG", "PROTON_DLL_COPY",
+        "PROTON_REMOTE_DEBUG_CMD", "PROTON_PIPEWIRE_ALSA_PLUGIN", "UMU_USE_STEAM", "PROTON_VERB", "DEBUG", "OLDPWD",
+        "GTK_CSD", "LS_COLORS", "WINE", "WINELOADER", "WINESERVER", "WINETRICKS_LATEST_VERSION_CHECK", "UMU_STORE", "CODENAME", "EXE", "PWD",
+    ];
+    const PREFIX: &[&str] = &["STEAM_", "VR_", "XDG_", "LC_", "LD_", "VK_", "SDL_GAMECONTROLLER_", "MEDIACONV_", "PYROVEIL_"];
+    EXACT.contains(&k) || PREFIX.iter().any(|p| k.starts_with(p))
+}
+
+/// The build's scripts: proton, its *.py files and one level of helper folders such as protonfixes (not
+/// the Wine files, the per-game fixes, which sit a level deeper, or caches).
+fn scripts(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![dir.join("proton")];
+    let py = |p: &Path| p.extension().map(|x| x == "py").unwrap_or(false) && !p.ends_with("user_settings.py");
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            let name = entry.file_name();
+            if ["files", "dist", "__pycache__", "licenses", "verbs", "vdf", "winetricks"].iter().any(|n| name == *n) {
+                continue;
+            }
+            out.extend(fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| py(p)));
+        } else if py(&p) {
+            out.push(p);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Every environment variable the build's scripts look at that you could set yourself.
+pub fn options(dir: &Path) -> Vec<BuildOption> {
+    let mut found: BTreeMap<String, (bool, bool, bool)> = BTreeMap::new(); // read, toggle, assigned
+    for f in scripts(dir) {
+        let Some(text) = read_lossy(&f) else { continue };
+        for c in READS.captures_iter(&text) {
+            let (key, toggle, assign) = if let Some(m) = c.name("t") {
+                (m.as_str(), true, false)
+            } else if let Some(m) = c.name("g").or(c.name("i")) {
+                (m.as_str(), false, false)
+            } else {
+                (c.name("s").unwrap().as_str(), false, c.name("eq").is_some())
+            };
+            let e = found.entry(key.to_string()).or_default();
+            if assign {
+                e.2 = true;
+            } else {
+                e.0 = true;
+                e.1 |= toggle;
+            }
+        }
+    }
+    found
+        .into_iter()
+        .filter(|(k, (read, _, _))| *read && !plumbing(k))
+        .map(|(key, (_, toggle, assigned))| BuildOption { key, toggle, assigned })
+        .collect()
+}
+
+static USER_SETTING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\s*"([^"]+)"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,?\s*$"#).unwrap());
+
+/// Variables in the build's user_settings.py (None when it has none).
+pub fn user_settings(dir: &Path) -> Option<BTreeMap<String, String>> {
+    let text = read_lossy(&dir.join("user_settings.py"))?;
+    Some(
+        text.lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .filter_map(|l| USER_SETTING.captures(l).map(|c| (c[1].to_string(), c[2].replace("\\\"", "\"").replace("\\\\", "\\"))))
+            .collect(),
+    )
+}
+
+fn py_str(s: &str) -> String {
+    serde_json::to_string(s).unwrap() // a JSON string is a valid Python string literal
+}
+
+/// Write (or, with no variables, remove) the build's user_settings.py.
+pub fn write_user_settings(dir: &Path, vars: &BTreeMap<String, String>) -> Result<()> {
+    let path = dir.join("user_settings.py");
+    if vars.is_empty() {
+        if path.exists() {
+            fs::remove_file(&path)?;
+        }
+        return Ok(());
+    }
+    for k in vars.keys() {
+        if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            bail!("{k:?} isn't a valid variable name");
+        }
+    }
+    let mut s = String::from(
+        "# Written by Proton Manager: your defaults for every game run with this Proton build.\n\
+         # A game's own variables (launch options, Heroic settings) still win.\n\
+         # Proton Manager writes this file again after each update of the build.\nuser_settings = {\n",
+    );
+    for (k, v) in vars {
+        s.push_str(&format!("    {}: {},\n", py_str(k), py_str(v)));
+    }
+    s.push_str("}\n");
+    if read_lossy(&path).as_deref() == Some(s.as_str()) {
+        return Ok(());
+    }
+    write_atomic(&path, s.as_bytes())
+}
+
+/// Put back the user_settings.py of every build that has defaults in the settings (after updates).
+pub fn reapply_defaults(ctx: &Ctx, settings: &Settings) -> Vec<String> {
+    let mut log = Vec::new();
+    for b in list(ctx) {
+        if let Some(vars) = settings.build_defaults.get(&b.name) {
+            if user_settings(&b.dir).as_ref() != Some(vars) {
+                match write_user_settings(&b.dir, vars) {
+                    Ok(()) => log.push(format!("wrote your defaults into {}", b.name)),
+                    Err(e) => log.push(format!("could not write defaults into {}: {e}", b.name)),
+                }
+            }
+        }
+    }
+    log
+}
+
+// --- Proton-Wineland patch for SCSKiller ------------------------------------------------------
+// Proton-Wineland reads Steam's folder as os.environ.get(..., ""), a form SCSKiller doesn't read, so it refuses to
+// compile any game on it. Rewrite that one line into the form it reads, keeping the same behaviour when the
+// variable is missing. Reapplied on every run, since each Wineland update brings the original back.
+
+const WINELAND_OLD: &str = r#"steamdir = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")"#;
+static WINELAND_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"(?m)^([ \t]*){}[ \t]*$", regex::escape(WINELAND_OLD))).unwrap());
+
+pub fn wineland_scripts(ctx: &Ctx) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for base in [ctx.steam.join("compatibilitytools.d"), ctx.heroic.join("tools/proton")] {
+        for d in subdirs(&base) {
+            let script = d.join("proton");
+            if read_lossy(&script).map(|t| WINELAND_RE.is_match(&t)).unwrap_or(false) {
+                found.push(script);
+            }
+        }
+    }
+    found
+}
+
+pub fn patch_wineland(ctx: &Ctx, dry_run: bool, log: &mut dyn FnMut(String)) -> Vec<PathBuf> {
+    let mut patched = Vec::new();
+    for script in wineland_scripts(ctx) {
+        if dry_run {
+            log(format!("would patch {}", script.display()));
+            continue;
+        }
+        let text = read_lossy(&script).unwrap_or_default();
+        let new = WINELAND_RE
+            .replace(&text, |c: &regex::Captures| {
+                format!(
+                    "{0}os.environ.setdefault(\"STEAM_COMPAT_CLIENT_INSTALL_PATH\", \"\")\n{0}steamdir = os.environ[\"STEAM_COMPAT_CLIENT_INSTALL_PATH\"]",
+                    &c[1]
+                )
+            })
+            .into_owned();
+        let mode = fs::metadata(&script).map(|m| m.permissions().mode()).unwrap_or(0o755);
+        let res = (|| -> Result<()> {
+            fs::set_permissions(&script, fs::Permissions::from_mode(mode | 0o200))?;
+            fs::write(&script, new.as_bytes())?;
+            Ok(())
+        })();
+        let _ = fs::set_permissions(&script, fs::Permissions::from_mode(mode));
+        match res {
+            Ok(()) => {
+                log(format!("patched {} for SCSKiller", script.display()));
+                patched.push(script);
+            }
+            Err(e) => log(format!("could not patch {}: {e}", script.display())),
+        }
+    }
+    patched
+}

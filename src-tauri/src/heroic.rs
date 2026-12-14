@@ -1,0 +1,278 @@
+//! Heroic: installed games, their Wine/Proton, environment variables and wrapper switches,
+//! all kept in GamesConfig/<app>.json (written by Heroic as JSON with 2-space indent).
+
+use crate::ctx::{backup_once, processes, read_lossy, subdirs, write_atomic, Ctx};
+use anyhow::{anyhow, bail, Result};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Heroic's own spelling of the key.
+pub const ENV_KEY: &str = "enviromentOptions";
+
+#[derive(Debug, Clone)]
+pub struct HeroicGame {
+    pub app: String,
+    pub name: String,
+    pub config_file: PathBuf,
+    pub prefix: PathBuf,
+    /// Folder of the Proton build (empty when it isn't a Proton).
+    pub proton_dir: PathBuf,
+    pub tool: String,
+    pub tool_type: String,
+    pub env: Vec<(String, String)>,
+    pub mangohud: bool,
+    pub gamemode: bool,
+    pub gamescope: bool,
+}
+
+fn load(path: &Path) -> Option<Value> {
+    serde_json::from_str(&read_lossy(path)?).ok()
+}
+
+pub fn installed(ctx: &Ctx) -> HashSet<String> {
+    let h = &ctx.heroic;
+    let mut ids = HashSet::new();
+    if let Some(lib) = load(&h.join("sideload_apps/library.json")) {
+        for g in lib["games"].as_array().into_iter().flatten() {
+            if g["is_installed"].as_bool() == Some(true) {
+                if let Some(a) = g["app_name"].as_str() {
+                    ids.insert(a.to_string());
+                }
+            }
+        }
+    }
+    if let Some(Value::Object(m)) = load(&h.join("legendaryConfig/legendary/installed.json")) {
+        ids.extend(m.keys().cloned());
+    }
+    if let Some(g) = load(&h.join("gog_store/installed.json")) {
+        for x in g["installed"].as_array().into_iter().flatten() {
+            if let Some(a) = x["appName"].as_str() {
+                ids.insert(a.to_string());
+            }
+        }
+    }
+    if let Some(Value::Array(n)) = load(&h.join("nile_config/nile/installed.json")) {
+        for x in n {
+            if let Some(a) = x["id"].as_str() {
+                ids.insert(a.to_string());
+            }
+        }
+    }
+    ids
+}
+
+pub fn titles(ctx: &Ctx) -> HashMap<String, String> {
+    let h = &ctx.heroic;
+    let mut t = HashMap::new();
+    if let Some(lib) = load(&h.join("sideload_apps/library.json")) {
+        for g in lib["games"].as_array().into_iter().flatten() {
+            if let (Some(a), Some(n)) = (g["app_name"].as_str(), g["title"].as_str()) {
+                t.insert(a.to_string(), n.to_string());
+            }
+        }
+    }
+    if let Some(Value::Object(m)) = load(&h.join("legendaryConfig/legendary/installed.json")) {
+        for (a, d) in m {
+            if let Some(n) = d["title"].as_str() {
+                t.insert(a, n.to_string());
+            }
+        }
+    }
+    for store in ["gog_library.json", "nile_library.json"] {
+        if let Some(d) = load(&h.join("store_cache").join(store)) {
+            let games = d.get("games").cloned().unwrap_or(d);
+            for g in games.as_array().into_iter().flatten() {
+                if let (Some(a), Some(n)) = (g["app_name"].as_str(), g["title"].as_str()) {
+                    t.entry(a.to_string()).or_insert_with(|| n.to_string());
+                }
+            }
+        }
+    }
+    t
+}
+
+/// Proton builds Heroic can use: its own tools folder, then Steam's. name -> folder.
+pub fn tools(ctx: &Ctx) -> BTreeMap<String, PathBuf> {
+    let mut out = BTreeMap::new();
+    for base in [ctx.heroic.join("tools/proton"), ctx.steam.join("compatibilitytools.d")] {
+        for d in subdirs(&base) {
+            if d.join("proton").is_file() {
+                let name = d.file_name().unwrap().to_string_lossy().into_owned();
+                out.entry(name).or_insert(d);
+            }
+        }
+    }
+    out
+}
+
+fn config_files(ctx: &Ctx) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(ctx.heroic.join("GamesConfig"))
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x == "json").unwrap_or(false)).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn env_of(cfg: &Value) -> Vec<(String, String)> {
+    cfg[ENV_KEY]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some((e["key"].as_str()?.to_string(), e["value"].as_str().unwrap_or("").to_string())))
+        .filter(|(k, _)| !k.is_empty())
+        .collect()
+}
+
+fn gamescope_on(cfg: &Value) -> bool {
+    cfg["gamescope"]
+        .as_object()
+        .map(|g| g.iter().any(|(k, v)| k.starts_with("enable") && v.as_bool() == Some(true)))
+        .unwrap_or(false)
+}
+
+pub fn games(ctx: &Ctx) -> Vec<HeroicGame> {
+    let inst = installed(ctx);
+    let names = titles(ctx);
+    let mut out = Vec::new();
+    for f in config_files(ctx) {
+        let Some(Value::Object(d)) = load(&f) else { continue };
+        for (app, cfg) in &d {
+            if !inst.contains(app) || !cfg.is_object() {
+                continue;
+            }
+            let wv = &cfg["wineVersion"];
+            let tool_type = wv["type"].as_str().unwrap_or("").to_string();
+            let bin = wv["bin"].as_str().unwrap_or("");
+            let pref = PathBuf::from(cfg["winePrefix"].as_str().unwrap_or(""));
+            out.push(HeroicGame {
+                app: app.clone(),
+                name: names.get(app).cloned().unwrap_or_else(|| app.clone()),
+                config_file: f.clone(),
+                proton_dir: if tool_type == "proton" { Path::new(bin).parent().map(Path::to_path_buf).unwrap_or_default() } else { PathBuf::new() },
+                tool: wv["name"].as_str().unwrap_or("").to_string(),
+                tool_type,
+                env: env_of(cfg),
+                // A MANGOHUD=1 variable turns it on too; the switch and the variable are one setting here.
+                mangohud: cfg["showMangohud"].as_bool().unwrap_or(false) || env_of(cfg).iter().any(|(k, v)| k == "MANGOHUD" && v != "0" && !v.is_empty()),
+                gamemode: cfg["useGameMode"].as_bool().unwrap_or(false),
+                gamescope: gamescope_on(cfg),
+                prefix: pref,
+            });
+        }
+    }
+    out
+}
+
+/// Heroic's main process: a `heroic` binary, or (Arch package) `electron .../heroic-games-launcher/app.asar`.
+/// Electron's helper processes carry `--type=` and aren't counted.
+fn heroic_main_pids() -> Vec<i32> {
+    processes()
+        .iter()
+        .filter_map(|(pid, comm, a0)| {
+            let raw = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            let args: Vec<String> = raw.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+            if args.iter().any(|a| a.starts_with("--type=")) {
+                return None;
+            }
+            let named = comm == "heroic" || a0 == "heroic" || a0 == "heroic-games-launcher";
+            let electron = a0.starts_with("electron") && args.iter().skip(1).any(|a| a.ends_with("heroic-games-launcher/app.asar") || a.ends_with("heroic-games-launcher/resources/app.asar"));
+            (named || electron).then_some(*pid as i32)
+        })
+        .collect()
+}
+
+pub fn running() -> bool {
+    !heroic_main_pids().is_empty()
+}
+
+/// Quit Heroic for real (closing its window only sends it to the tray), waiting up to `timeout_secs`.
+/// Asks its main process to exit (SIGTERM), so Heroic shuts down normally and saves its settings first.
+pub fn close(timeout_secs: u64) -> bool {
+    for pid in heroic_main_pids() {
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    while std::time::Instant::now() < end {
+        if !running() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    false
+}
+
+/// One change to apply to every selected Heroic game.
+#[derive(Debug, Clone, Default)]
+pub struct HeroicChange {
+    pub tool: Option<(String, PathBuf)>,
+    pub set_env: Vec<(String, String)>,
+    pub remove_env: Vec<String>,
+    pub mangohud: Option<bool>,
+    pub gamemode: Option<bool>,
+}
+
+fn apply_one(cfg: &mut Map<String, Value>, ch: &HeroicChange) {
+    if let Some((name, dir)) = &ch.tool {
+        cfg.insert(
+            "wineVersion".into(),
+            json!({"bin": dir.join("proton").to_string_lossy(), "name": name, "type": "proton"}),
+        );
+    }
+    if !ch.set_env.is_empty() || !ch.remove_env.is_empty() {
+        let mut env = cfg.get(ENV_KEY).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        env.retain(|e| !ch.remove_env.iter().any(|k| Some(k.as_str()) == e["key"].as_str()));
+        for (k, v) in &ch.set_env {
+            match env.iter_mut().find(|e| e["key"].as_str() == Some(k)) {
+                Some(e) => e["value"] = json!(v),
+                None => env.push(json!({"key": k, "value": v})),
+            }
+        }
+        cfg.insert(ENV_KEY.into(), Value::Array(env));
+    }
+    if let Some(on) = ch.mangohud {
+        cfg.insert("showMangohud".into(), json!(on));
+        // Drop any MANGOHUD variable so the switch alone decides.
+        if let Some(Value::Array(env)) = cfg.get_mut(ENV_KEY) {
+            env.retain(|e| e["key"].as_str() != Some("MANGOHUD"));
+        }
+    }
+    if let Some(on) = ch.gamemode {
+        cfg.insert("useGameMode".into(), json!(on));
+    }
+}
+
+/// Apply a change to the given games; returns the ones changed. Keeps one backup of each file.
+pub fn apply(ctx: &Ctx, apps: &[String], ch: &HeroicChange) -> Result<Vec<String>> {
+    if ctx.check_running && running() {
+        bail!("Heroic is running. Close it first so it doesn't overwrite the change.");
+    }
+    let wanted: HashSet<&str> = apps.iter().map(String::as_str).collect();
+    let mut changed = Vec::new();
+    for f in config_files(ctx) {
+        let Some(Value::Object(mut d)) = load(&f) else { continue };
+        let mut hit = false;
+        for (app, cfg) in d.iter_mut() {
+            if let (true, Value::Object(c)) = (wanted.contains(app.as_str()), cfg) {
+                apply_one(c, ch);
+                hit = true;
+                changed.push(app.clone());
+            }
+        }
+        if hit {
+            backup_once(&f)?;
+            let text = serde_json::to_string_pretty(&Value::Object(d))?;
+            write_atomic(&f, text.as_bytes())?;
+        }
+    }
+    Ok(changed)
+}
+
+/// Point games at a Proton build by folder.
+pub fn tool_for_dir(ctx: &Ctx, dir: &Path) -> Result<(String, PathBuf)> {
+    tools(ctx)
+        .into_iter()
+        .find(|(_, d)| d == dir)
+        .ok_or_else(|| anyhow!("Heroic can't use {}", dir.display()))
+}

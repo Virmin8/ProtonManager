@@ -1,0 +1,20 @@
+# The background services are systemd *user* units, set up per user by the app itself:
+# open Proton Manager once and it turns them on (prefix sync after Proton updates, and an
+# hourly check that keeps auto-updated Proton builds current, whether or not the app is open).
+
+post_install() {
+  echo '==> Open Proton Manager once: it sets up its background services for your user.'
+}
+
+post_upgrade() {
+  echo '==> Proton Manager updated. If it is open, use "Restart" in its title bar.'
+}
+
+post_remove() {
+  cat <<'MSG'
+==> Proton Manager removed. Its background services stay in ~/.config/systemd/user and now
+    have nothing to run. Turn them off with:
+      systemctl --user disable --now proton-prefix-sync.path proton-prefix-sync.timer proton-manager-update.timer
+    Your settings in ~/.config/proton-prefix-sync and your Proton builds are kept.
+MSG
+}
