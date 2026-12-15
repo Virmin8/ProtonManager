@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.4.0] - 2026-12-15 — Tidier Games table, self-describing Proton options
+
+### Games
+- Lines between columns, and each column is only as wide as its widest entry.
+- Launch settings show as a number; hover it to see what they are.
+- Every switch sits on the same line, with OptiScaler's ★ beside its switch.
+- "none found" now reads "Not supported".
+
+### Proton options
+- Options a build adds still appear by themselves (every build is rescanned after it's installed
+  or updated, and whenever the app comes back into view). Options without a written description
+  now get one automatically, from the build's release notes or the comment beside it in its
+  script, with where it came from.
+- Options that weren't there on your last visit are marked **New**.
+- Descriptions for PROTON_WAYLAND_GL_OVERLAY_WINDOW, PROTON_DISABLE_HIDRAW, FEX_APP_CONFIG and
+  Wine's own esync, fsync and NTSync switches. Two values builds only set for themselves are no
+  longer listed.
+- `proton-manager --describe KEY` prints what was found for an option.
+
 ## [1.3.2] - 2026-12-14 — Release changelogs
 
 ### Install Proton

@@ -145,6 +145,8 @@ fn plumbing(k: &str) -> bool {
         "WINELOADERNOEXEC", "WINEDLLOVERRIDES", "WINE_LD_PRELOAD", "PROTON_ADD_CONFIG", "PROTON_DLL_COPY",
         "PROTON_REMOTE_DEBUG_CMD", "PROTON_PIPEWIRE_ALSA_PLUGIN", "UMU_USE_STEAM", "PROTON_VERB", "DEBUG", "OLDPWD",
         "GTK_CSD", "LS_COLORS", "WINE", "WINELOADER", "WINESERVER", "WINETRICKS_LATEST_VERSION_CHECK", "UMU_STORE", "CODENAME", "EXE", "PWD",
+        // set by the build for itself
+        "WINE_UPSCALER_REPLACE", "PROTON_WAYLAND_VULKAN_LAYER_ORDER",
     ];
     const PREFIX: &[&str] = &["STEAM_", "VR_", "XDG_", "LC_", "LD_", "VK_", "SDL_GAMECONTROLLER_", "MEDIACONV_", "PYROVEIL_"];
     EXACT.contains(&k) || PREFIX.iter().any(|p| k.starts_with(p))
@@ -152,7 +154,7 @@ fn plumbing(k: &str) -> bool {
 
 /// The build's scripts: proton, its *.py files and one level of helper folders such as protonfixes (not
 /// the Wine files, the per-game fixes, which sit a level deeper, or caches).
-fn scripts(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn script_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = vec![dir.join("proton")];
     let py = |p: &Path| p.extension().map(|x| x == "py").unwrap_or(false) && !p.ends_with("user_settings.py");
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -175,7 +177,7 @@ fn scripts(dir: &Path) -> Vec<PathBuf> {
 /// Every environment variable the build's scripts look at that you could set yourself.
 pub fn options(dir: &Path) -> Vec<BuildOption> {
     let mut found: BTreeMap<String, (bool, bool, bool)> = BTreeMap::new(); // read, toggle, assigned
-    for f in scripts(dir) {
+    for f in script_files(dir) {
         let Some(text) = read_lossy(&f) else { continue };
         for c in READS.captures_iter(&text) {
             let (key, toggle, assign) = if let Some(m) = c.name("t") {

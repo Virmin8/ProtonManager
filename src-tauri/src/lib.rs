@@ -12,6 +12,7 @@ pub mod sync;
 pub mod system;
 pub mod upscalers;
 pub mod upgrades;
+pub mod notes;
 pub mod vdf;
 
 use ctx::{Ctx, Settings};
@@ -239,6 +240,14 @@ fn upscalers_of(ctx: &Ctx, games: &[Game], force: bool) -> BTreeMap<String, upsc
         })
         .collect();
     upscalers::for_games(ctx, &list, force)
+}
+
+/// Descriptions for options the app has none written for: from release notes or script comments.
+#[tauri::command]
+async fn option_notes(dirs: Vec<String>, keys: Vec<String>) -> BTreeMap<String, notes::Note> {
+    let ctx = Ctx::from_env();
+    let dirs: Vec<&Path> = dirs.iter().map(Path::new).collect();
+    notes::describe(&ctx, &dirs, &keys)
 }
 
 /// DLSS, FSR and XeSS each game ships (cached; force: look again).
@@ -527,6 +536,7 @@ pub fn run_gui() {
         .invoke_handler(tauri::generate_handler![
             get_overview,
             start_view,
+            option_notes,
             set_proton,
             set_steam_default,
             launch_preview,
@@ -608,6 +618,7 @@ const HELP: &str = "Proton Manager
   proton-manager                 open the app
   proton-manager --list          list games and Proton builds (changes nothing)
   proton-manager --options DIR   list the variables a build's scripts read (changes nothing)
+  proton-manager --describe KEY  what an option does, from release notes or build scripts
   proton-manager --upscalers     list the DLSS, FSR and XeSS each game ships (rescans; changes nothing)
   proton-manager --dry-run       show which prefixes a sync would update
   proton-manager --sync [--settle N]
@@ -648,6 +659,15 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
     }
     if has("--help") || has("-h") {
         print!("{HELP}");
+        return Some(0);
+    }
+    if let Some(key) = value("--describe") {
+        let dirs: Vec<std::path::PathBuf> = builds::list(&ctx).into_iter().map(|b| b.dir).collect();
+        let refs: Vec<&Path> = dirs.iter().map(|d| d.as_path()).collect();
+        match notes::describe(&ctx, &refs, &[key.clone()]).remove(&key) {
+            Some(n) => println!("{}\n(from {})", n.text, n.from),
+            None => println!("Nothing found for {key}"),
+        }
         return Some(0);
     }
     if let Some(dir) = value("--options") {

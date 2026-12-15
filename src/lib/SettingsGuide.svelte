@@ -7,7 +7,7 @@
   let { build }: { build?: string } = $props();
 
   interface Col { name: string; short: string; copy: Build }
-  interface Row { key: string; cat: Category; d: string | null; v: string | null; any: boolean; games: number }
+  interface Row { key: string; cat: Category; d: string | null; v: string | null; any: boolean; games: number; from: string | null; isNew: boolean }
 
   /** One column per installed build (by folder name), plus system builds your games use. */
   const cols = $derived.by<Col[]>(() => {
@@ -32,13 +32,39 @@
 
   const recs = $derived(recommended(app.ov?.system, app.games.some((g) => g.src === "heroic")));
 
-  const rows = $derived.by<Row[]>(() => {
+  /** Found automatically for options without a written description. */
+  let auto = $state<Record<string, { text: string; from: string }>>({});
+  $effect(() => {
+    const keys = [...keysAll].filter((k) => !VARS[k] && !(k in auto));
+    if (!keys.length) return;
+    api.optionNotes(cols.map((c) => c.copy.dir), keys).then((n) => (auto = { ...auto, ...n, ...Object.fromEntries(keys.filter((k) => !n[k]).map((k) => [k, { text: "", from: "" }])) }), () => {});
+  });
+
+  /** Options not seen on an earlier visit: marked New. The first visit marks nothing. */
+  const seenBefore = untrack(() => {
+    try {
+      return new Set<string>(JSON.parse(localStorage.getItem("pm.seenOptions") ?? "null") ?? []);
+    } catch {
+      return new Set<string>();
+    }
+  });
+  const firstVisit = localStorage.getItem("pm.seenOptions") === null;
+  $effect(() => {
+    if (keysAll.size) localStorage.setItem("pm.seenOptions", JSON.stringify([...new Set([...seenBefore, ...keysAll])]));
+  });
+
+  const keysAll = $derived.by(() => {
     const keys = new Set<string>(ANY_BUILD);
     for (const c of cols) for (const o of c.copy.options) if (counts(c.copy, o.key)) keys.add(o.key);
     for (const k of gameCounts.keys()) keys.add(k);
-    return [...keys].sort().map((k) => {
+    return keys;
+  });
+
+  const rows = $derived.by<Row[]>(() => {
+    return [...keysAll].sort().map((k) => {
       const i = VARS[k];
-      return { key: k, cat: i?.cat ?? guessCat(k), d: i?.d ?? null, v: i?.v ?? null, any: !!i?.any, games: gameCounts.get(k) ?? 0 };
+      const a = i ? null : auto[k]?.text ? auto[k] : null;
+      return { key: k, cat: i?.cat ?? guessCat(k), d: i?.d ?? a?.text ?? null, v: i?.v ?? null, any: !!i?.any, games: gameCounts.get(k) ?? 0, from: a?.from ?? null, isNew: !firstVisit && !seenBefore.has(k) };
     });
   });
 
@@ -182,10 +208,11 @@
               <tr>
                 <th scope="row" class="k">
                   <span class="mono kname">{r.key}</span>
+                  {#if r.isNew}<span class="pill info newb" title="A build you have started reading this since your last visit">New</span>{/if}
                   {#if r.v}<span class="small muted">= <span class="mono">{r.v}</span></span>{/if}
                 </th>
                 <td class="d">
-                  {#if r.d}{r.d}{:else}<span class="muted">No description yet. The build's scripts read it.</span>{/if}
+                  {#if r.d}{r.d}{#if r.from}<span class="small muted"> (From {r.from}.)</span>{/if}{:else}<span class="muted">No description yet. The build's scripts read it.</span>{/if}
                   {#if r.any}<span class="small muted"> Works with any build.</span>{/if}
                   {#if recs.has(r.key)}<div class="why"><span class="pill ok">For your PC</span> {recs.get(r.key)}</div>{/if}
                 </td>
@@ -250,4 +277,5 @@
   .no { color: var(--faint); }
   .def { background: var(--ok-soft); color: var(--ok); padding: 1px 6px; border-radius: 5px; }
   .hl { background: #f5f7ff; }
+  .newb { margin-left: 6px; font-size: 10.5px; padding: 1px 6px; }
 </style>

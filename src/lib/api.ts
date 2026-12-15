@@ -130,6 +130,8 @@ export const api = {
   setSteamDefault: (buildDir: string) => invoke<void>("set_steam_default", { buildDir }),
   setHeroicDefault: (buildDir: string) => invoke<void>("set_heroic_default", { buildDir }),
   setGlobalOption: (key: string, value: string | null, any: boolean) => invoke<number>("set_global_option", { key, value, any }),
+  /** Descriptions found in release notes or script comments, for options without one. */
+  optionNotes: (dirs: string[], keys: string[]) => invoke<Record<string, { text: string; from: string }>>("option_notes", { dirs, keys }),
   upscalers: (force: boolean) => invoke<Record<string, Found>>("upscalers", { force }),
   savePreset: (name: string, change: LaunchChange) => invoke<void>("save_preset", { name, change }),
   deletePreset: (name: string) => invoke<void>("delete_preset", { name }),

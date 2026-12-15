@@ -107,7 +107,7 @@
       ...(g.extra ? [{ text: g.extra, wrap: false, all: false }] : []),
       ...global.map(([k, v]) => ({ text: v !== "1" ? `${k}=${v}` : k, wrap: false, all: true })),
     ];
-    return { shown: all.slice(0, 2), more: all.length - 2, title: all.map((c) => c.text + (c.all ? " (on for all games)" : "")).join("\n") };
+    return { count: all.length, title: `${all.length} launch setting${all.length === 1 ? "" : "s"}:\n` + all.map((c) => c.text + (c.all ? " (on for all games)" : c.wrap ? " (wrapper)" : "")).join("\n") };
   }
 
   const selSteam = $derived(app.selectedGames.some((g) => g.src === "steam"));
@@ -271,18 +271,19 @@
             <thead>
               <tr>
                 <th scope="col" class="ck pin0"><input type="checkbox" aria-label="Select all shown" checked={allShownSelected} onchange={toggleAll} /></th>
-                <th scope="col" class="pin1" style="min-width:220px">Title</th>
-                {#if groupBy !== "launcher"}<th scope="col" style="width:76px">Launcher</th>{/if}
-                {#if groupBy !== "proton"}<th scope="col" style="width:150px">Proton</th>{/if}
-                <th scope="col" style="width:130px">Launch settings</th>
-                <th scope="col" style="width:222px" title="Upscalers the game ships, found from the DLLs in its folder. FSR 1 and 2 are often built into the game itself and can't be seen.">Upscalers{#if !app.upscalersLoaded}<span class="small muted"> …</span>{/if}</th>
-                <th scope="col" style="width:236px" title="Frame generation the game ships, found from the DLLs in its folder">Frame Generation</th>
-                <th scope="col" style="width:150px" title="Ray reconstruction (ML denoising for ray tracing) the game ships, found from the DLLs in its folder">Ray Reconstruction</th>
-                <th scope="col" class="c" style="width:84px" title="MangoHud overlay (set it up in Goverlay)">MangoHud</th>
-                <th scope="col" class="c" style="width:84px" title="Feral GameMode">GameMode</th>
-                <th scope="col" class="c" style="width:92px" title="OptiScaler: use another upscaler through the game's own (★ recommended for your PC)">OptiScaler</th>
-                {#if app.mlfgGpu}<th scope="col" class="c" style="width:76px" title={`AMD's machine-learning frame generation in place of the game's FSR frame generation (PROTON_MLFG_UPGRADE). Your GPU: RDNA ${app.mlfgGpu === 11 ? "3, emulated and slower" : "4"}.`}>ML FG</th>{/if}
-                <th scope="col" style="width:84px">Prefix</th>
+                <th scope="col" class="pin1">Title</th>
+                {#if groupBy !== "launcher"}<th scope="col" class="c">Launcher</th>{/if}
+                {#if groupBy !== "proton"}<th scope="col">Proton</th>{/if}
+                <th scope="col" class="c">Launch settings</th>
+                <th scope="col" title="Upscalers the game ships, found from the DLLs in its folder. FSR 1 and 2 are often built into the game itself and can't be seen.">Upscalers{#if !app.upscalersLoaded}<span class="small muted"> …</span>{/if}</th>
+                <th scope="col" title="Frame generation the game ships, found from the DLLs in its folder">Frame Generation</th>
+                <th scope="col" title="Ray reconstruction (ML denoising for ray tracing) the game ships, found from the DLLs in its folder">Ray Reconstruction</th>
+                <th scope="col" class="c" title="MangoHud overlay (set it up in Goverlay)">MangoHud</th>
+                <th scope="col" class="c" title="Feral GameMode">GameMode</th>
+                <th scope="col" class="c optic" title="OptiScaler: use another upscaler through the game's own (★ recommended for your PC)">OptiScaler</th>
+                {#if app.mlfgGpu}<th scope="col" class="c" title={`AMD's machine-learning frame generation in place of the game's FSR frame generation (PROTON_MLFG_UPGRADE). Your GPU: RDNA ${app.mlfgGpu === 11 ? "3, emulated and slower" : "4"}.`}>ML FG</th>{/if}
+                <th scope="col">Prefix</th>
+                <th class="fill" aria-hidden="true"></th>
               </tr>
             </thead>
             {#each gameGroups as gg (gg.id)}
@@ -292,7 +293,7 @@
                 {#if groupBy !== "none"}
                   <tr class="grp" onclick={(e) => { if (!(e.target as HTMLElement).closest("input")) toggleOpen(gg); }}>
                     <td class="ck pin0"><input type="checkbox" aria-label={`Select all in ${gg.title}`} checked={nsel === gg.games.length} indeterminate={nsel > 0 && nsel < gg.games.length} onchange={(e) => selectGroup(gg, e.currentTarget.checked)} /></td>
-                    <th scope="rowgroup" colspan={ncols}>
+                    <th scope="rowgroup" colspan={ncols + 1}>
                       <span class="row grow-row">
                         <button class="chev" aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${gg.title}`} onclick={(e) => { e.stopPropagation(); toggleOpen(gg); }}>{open ? "▾" : "▸"}</button>
                         <strong>{gg.title}</strong>
@@ -325,43 +326,39 @@
                         </span>
                       </th>
                       {#if groupBy !== "launcher"}
-                        <td><span class="src" class:heroic={g.src === "heroic"}>{g.src === "steam" ? "Steam" : "Heroic"}</span></td>
+                        <td class="c"><span class="src" class:heroic={g.src === "heroic"}>{g.src === "steam" ? "Steam" : "Heroic"}</span></td>
                       {/if}
                       {#if groupBy !== "proton"}
-                        <td class="nowrap clip" title={g.tool_label}>{g.tool_label || "—"}{#if g.src === "steam" && !g.own_setting}<span class="small muted"> · default</span>{/if}</td>
+                        <td class="nowrap" title={g.tool_label}>{g.tool_label || "—"}{#if g.src === "steam" && !g.own_setting}<span class="small muted"> · default</span>{/if}</td>
                       {/if}
-                      <td>
-                        <div class="tags" title={c.title}>
-                          {#each c.shown.slice(0, 1) as t, i (i)}<span class="tag" class:wrap={t.wrap} class:all={t.all}>{t.text}</span>{/each}
-                          {#if c.more + c.shown.length > 1}<span class="small muted">+{c.more + c.shown.length - 1}</span>{/if}
-                          {#if !c.shown.length}<span class="small muted">—</span>{/if}
-                        </div>
+                      <td class="c">
+                        {#if c.count}<span class="lcount" title={c.title}>{c.count}</span>{:else}<span class="small muted" title="No launch settings">—</span>{/if}
                       </td>
                       <td>
                         <div class="tags uptags">
                           {#each ups as u (u.kind)}<span class={`up ${u.kind}`} class:upg={!!u.up} title={u.title}>{u.text}{#if u.up}<span class="arrow" aria-label=", upgraded">↑</span>{/if}</span>{/each}
-                          {#if up && !ups.length}<span class="small muted" title="No DLSS, FSR or XeSS files in its folder. FSR 1 or 2 may still be built into the game.">none found</span>{/if}
+                          {#if up && !ups.length}<span class="small muted" title="No DLSS, FSR or XeSS files in its folder. FSR 1 or 2 may still be built into the game.">Not supported</span>{/if}
                           {#if !up && app.upscalersLoaded}<span class="small muted" title={g.dir ? `Couldn't read ${g.dir}` : "Its folder isn't known"}>—</span>{/if}
                         </div>
                       </td>
                       <td>
                         <div class="tags uptags">
                           {#each fgs as u (u.kind)}<span class={`up ${u.kind}`} class:upg={!!u.up} title={u.title}>{u.text}{#if u.up}<span class="arrow" aria-label=", upgraded">↑</span>{/if}</span>{/each}
-                          {#if up && !fgs.length}<span class="small muted" title="No DLSS, FSR or XeSS frame generation files in its folder">none found</span>{/if}
+                          {#if up && !fgs.length}<span class="small muted" title="No DLSS, FSR or XeSS frame generation files in its folder">Not supported</span>{/if}
                           {#if !up && app.upscalersLoaded}<span class="small muted">—</span>{/if}
                         </div>
                       </td>
                       <td>
                         <div class="tags uptags">
                           {#each rrs as u (u.kind)}<span class={`up ${u.kind}`} class:upg={!!u.up} title={u.title}>{u.text}{#if u.up}<span class="arrow" aria-label=", upgraded">↑</span>{/if}</span>{/each}
-                          {#if up && !rrs.length}<span class="small muted" title="No DLSS or FSR ray reconstruction files in its folder">none found</span>{/if}
+                          {#if up && !rrs.length}<span class="small muted" title="No DLSS or FSR ray reconstruction files in its folder">Not supported</span>{/if}
                           {#if !up && app.upscalersLoaded}<span class="small muted">—</span>{/if}
                         </div>
                       </td>
                       <td class="c">{@render wrapSwitch(g, "mangohud", "")}</td>
                       <td class="c">{@render wrapSwitch(g, "gamemode", "")}</td>
-                      <td class="c">
-                        <span class="opti">
+                      <td class="c optic">
+                        <span class="opti" class:starred={!!why}>
                           {#if why}<span class="star" role="img" aria-label="Recommended" title={`Recommended for your PC: ${why}`}>★</span>{/if}
                           {#if app.optiscalerWorks(g) || g.optiscaler}
                             {@render wrapSwitch(g, "optiscaler", `${g.optiscaler ? `PROTON_USE_OPTISCALER=${g.env.find(([k]) => k === "PROTON_USE_OPTISCALER")?.[1]}` : `Turns on PROTON_USE_OPTISCALER=${app.optiscalerValue(g)}`}${why ? `\n★ ${why}` : ""}${up?.optiscaler_files ? "\nOptiScaler files are already in the game folder (installed by hand)." : ""}`)}
@@ -381,12 +378,13 @@
                         </td>
                       {/if}
                       <td>{#if tone === "ok"}<span class="okst"><span class="dot"></span>{lbl}</span>{:else}<span class={`pill ${tone}`}><span class="dot"></span>{lbl}</span>{/if}</td>
+                      <td class="fill" aria-hidden="true"></td>
                     </tr>
                   {/each}
                 {/if}
               </tbody>
             {:else}
-              <tbody><tr><td colspan={ncols + 1} class="muted" style="text-align:center;height:80px">{app.loading ? "Reading your games…" : "No games match."}</td></tr></tbody>
+              <tbody><tr><td colspan={ncols + 2} class="muted" style="text-align:center;height:80px">{app.loading ? "Reading your games…" : "No games match."}</td></tr></tbody>
             {/each}
           </table>
         </div>
@@ -399,7 +397,14 @@
   .up.fsr { background: #fde2e1; color: #a1261f; }
   .up.xess { background: #dde8fb; color: #1f4fa1; }
   .tags.uptags { gap: 3px; }
-  .gwrap .gt { min-width: 1700px; }
+  /* every column is as wide as its widest cell; the filler column takes what's left */
+  .gwrap .gt { width: 100%; }
+  .gt th, .gt td { white-space: nowrap; }
+  .gt th:not(.fill), .gt td:not(.fill) { border-right: 1px solid var(--line-soft); }
+  .gt .fill { width: 100%; padding: 0; }
+  .gt tr.grp th { border-right: 0; }
+  .lcount { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 10px; background: #eef1f6; color: var(--ink, #222); font-size: 12px; font-weight: 600; cursor: help; }
+  .gt .optic { padding-left: 24px; padding-right: 24px; }
   .up .arrow { margin-left: 2px; font-weight: 700; }
   /* the checkbox and title stay put while the table scrolls sideways */
   .gt .pin0, .gt .pin1 { position: sticky; z-index: 2; background: var(--panel); }
@@ -413,8 +418,11 @@
   .gicon.none { display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--muted); }
   .grow-row { gap: 10px; }
   .clip { overflow: hidden; text-overflow: ellipsis; max-width: 0; }
-  .opti { display: inline-flex; align-items: center; gap: 6px; }
-  .star { color: #d9a400; font-size: 15px; line-height: 1; cursor: help; }
+  /* the ★ sits to the left of the switch, so every switch lines up */
+  .opti { position: relative; display: inline-block; vertical-align: middle; line-height: 0; }
+  /* every switch on the same line, whichever column it's in */
+  .gt td :global(input.switch) { display: inline-block; vertical-align: middle; margin: 0; }
+  .star { position: absolute; right: calc(100% + 5px); top: 50%; transform: translateY(-50%); color: #d9a400; font-size: 15px; line-height: 1; cursor: help; }
   .page { max-width: none; margin: 0 auto; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 18px; }
   .phead { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
   .title { font-family: var(--display); font-size: 22px; font-weight: 600; }
@@ -431,18 +439,18 @@
   .field.sm { height: 30px; }
   .gt th, .gt td { height: 40px; }
   .gt thead th { height: 34px; }
-  .gt .ck { width: 44px; }
+  .gt .ck { width: 44px; min-width: 44px; max-width: 44px; box-sizing: border-box; }
   .gt tr.grp th, .gt tr.grp td { background: #f7f8fa; height: 44px; cursor: pointer; font-weight: 400; }
   .gt tr.grp:hover th, .gt tr.grp:hover td { background: #f1f3f6; }
   .chev { width: 22px; height: 22px; border: 0; background: transparent; cursor: pointer; color: var(--muted); padding: 0; font-size: 13px; }
-  .gt { table-layout: fixed; }
+  .gt { table-layout: auto; }
   .ncell { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .gname { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .bulk select.field { max-width: 200px; }
   .bulk { column-gap: 8px; }
   .bulk { row-gap: 8px; }
   .clr { margin-left: -8px; color: var(--accent-ink); text-decoration: underline; }
-  .src { margin-left: 8px; font-size: 11px; padding: 1px 6px; border-radius: 5px; background: #eef1f6; color: var(--muted); }
+  .src { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: #eef1f6; color: var(--muted); }
   .src.heroic { background: #f3eefe; color: #5b3fa8; }
   .okst { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ok); }
   tbody tr { cursor: default; }
