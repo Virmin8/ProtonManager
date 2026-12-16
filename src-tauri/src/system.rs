@@ -48,8 +48,7 @@ pub fn detect() -> System {
             }
         }
     }
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var("XDG_SESSION_TYPE").map(|s| s == "wayland").unwrap_or(false);
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var("XDG_SESSION_TYPE").map(|s| s == "wayland").unwrap_or(false);
     System { gpus, wayland, ntsync: Path::new("/dev/ntsync").exists(), amd_gfx }
 }
 

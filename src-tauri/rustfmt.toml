@@ -1,0 +1,3 @@
+# Long lines, as the code is written: run `cargo fmt` before committing.
+max_width = 160
+use_small_heuristics = "Max"

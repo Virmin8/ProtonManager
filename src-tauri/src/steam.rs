@@ -3,9 +3,9 @@
 //!
 //! config.vdf also holds depot decryption keys: never log or return its text.
 
-use crate::ctx::{backup_once, processes, read_lossy, subdirs, write_atomic, Ctx};
+use crate::ctx::{Ctx, backup_once, processes, read_lossy, subdirs, write_atomic};
 use crate::vdf;
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -16,8 +16,7 @@ const MAPPING: [&str; 5] = ["InstallConfigStore", "Software", "Valve", "Steam", 
 const APPS: [&str; 5] = ["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"];
 
 /// Steam apps that are tools, not games (runtimes, Proton builds, redistributables).
-static NOT_GAMES: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^(Proton\b|Steam Linux Runtime|Steamworks Common|SteamVR\b)").unwrap());
+static NOT_GAMES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(Proton\b|Steam Linux Runtime|Steamworks Common|SteamVR\b)").unwrap());
 
 #[derive(Debug, Clone)]
 pub struct Tool {
@@ -148,15 +147,32 @@ pub fn icon(ctx: &Ctx, appid: &str) -> Option<PathBuf> {
     [format!("{appid}_icon.jpg"), format!("{appid}_library_600x900.jpg")].into_iter().map(|n| cache.join(n)).find(|p| p.is_file())
 }
 
-pub fn running() -> bool {
-    if let Ok(home) = std::env::var("HOME") {
-        if let Ok(pid) = fs::read_to_string(Path::new(&home).join(".steam/steam.pid")) {
-            if let Ok(comm) = fs::read_to_string(format!("/proc/{}/comm", pid.trim())) {
-                if matches!(comm.trim(), "steam" | "steamwebhelper") {
-                    return true;
-                }
-            }
+/// A game's cover: the portrait box art, else the wide header. Newer Steam keeps each image in a
+/// subfolder named by its hash.
+pub fn cover(ctx: &Ctx, appid: &str) -> Option<PathBuf> {
+    let cache = ctx.steam.join("appcache/librarycache");
+    let dir = cache.join(appid);
+    let mut places = vec![dir.clone()];
+    if let Ok(rd) = fs::read_dir(&dir) {
+        let mut subs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        subs.sort();
+        places.extend(subs);
+    }
+    for name in ["library_600x900.jpg", "library_capsule.jpg", "library_header.jpg", "header.jpg"] {
+        if let Some(p) = places.iter().map(|d| d.join(name)).find(|p| p.is_file()) {
+            return Some(p);
         }
+    }
+    [cache.join(format!("{appid}_library_600x900.jpg")), cache.join(format!("{appid}_header.jpg"))].into_iter().find(|p| p.is_file())
+}
+
+pub fn running() -> bool {
+    if let Ok(home) = std::env::var("HOME")
+        && let Ok(pid) = fs::read_to_string(Path::new(&home).join(".steam/steam.pid"))
+        && let Ok(comm) = fs::read_to_string(format!("/proc/{}/comm", pid.trim()))
+        && matches!(comm.trim(), "steam" | "steamwebhelper")
+    {
+        return true;
     }
     processes().iter().any(|(_, comm, a0)| comm == "steam" || a0 == "steam")
 }
@@ -175,11 +191,7 @@ static WAS_SILENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 pub fn close(timeout_secs: u64) -> bool {
     let silent = processes().iter().any(|(pid, comm, a0)| (comm == "steam" || a0 == "steam") && crate::ctx::cmdline(*pid).iter().any(|a| a == "-silent"));
     WAS_SILENT.store(silent, std::sync::atomic::Ordering::SeqCst);
-    let _ = std::process::Command::new("steam")
-        .arg("-shutdown")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    let _ = std::process::Command::new("steam").arg("-shutdown").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
     let end = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
     while std::time::Instant::now() < end {
         if !running() {
@@ -193,13 +205,14 @@ pub fn close(timeout_secs: u64) -> bool {
 /// Run games on another Proton (None: Steam's default). Keeps one backup of config.vdf.
 pub fn set_tool(ctx: &Ctx, appids: &[String], tool: Option<&str>) -> Result<()> {
     refuse_if_running(ctx)?;
-    if let Some(t) = tool {
-        if !tools(ctx).contains_key(t) {
-            bail!("Steam doesn't know a Proton called {t}");
-        }
+    if let Some(t) = tool
+        && !tools(ctx).contains_key(t)
+    {
+        bail!("Steam doesn't know a Proton called {t}");
     }
     let path = config_path(ctx);
-    let mut text = read_lossy(&path).ok_or_else(|| anyhow!("can't read Steam's config.vdf"))?;
+    // Read exactly (not lossily): the file is written back, and must come back byte for byte.
+    let mut text = fs::read_to_string(&path).map_err(|e| anyhow!("can't read Steam's config.vdf: {e}"))?;
     vdf::find(&vdf::parse(&text)?, &MAPPING).ok_or_else(|| anyhow!("Steam's config.vdf has no CompatToolMapping"))?;
     for aid in appids {
         let entry: Vec<&str> = MAPPING.iter().copied().chain([aid.as_str()]).collect();
@@ -226,26 +239,23 @@ pub fn set_tool(ctx: &Ctx, appids: &[String], tool: Option<&str>) -> Result<()> 
 /// The account whose localconfig.vdf holds launch options: the most recent login, else the only one.
 pub fn account_dir(ctx: &Ctx) -> Option<PathBuf> {
     let userdata = ctx.steam.join("userdata");
-    if let Some(text) = read_lossy(&ctx.steam.join("config/loginusers.vdf")) {
-        if let Ok(top) = vdf::parse(&text) {
-            if let Some(users) = top.first() {
-                for u in users.children() {
-                    if u.get("MostRecent").and_then(|m| m.str()) == Some("1") {
-                        if let Ok(id64) = u.key.parse::<u64>() {
-                            let dir = userdata.join((id64.wrapping_sub(76561197960265728)).to_string());
-                            if dir.join("config/localconfig.vdf").exists() {
-                                return Some(dir);
-                            }
-                        }
-                    }
+    if let Some(text) = read_lossy(&ctx.steam.join("config/loginusers.vdf"))
+        && let Ok(top) = vdf::parse(&text)
+        && let Some(users) = top.first()
+    {
+        for u in users.children() {
+            if u.get("MostRecent").and_then(|m| m.str()) == Some("1")
+                && let Ok(id64) = u.key.parse::<u64>()
+            {
+                let dir = userdata.join((id64.wrapping_sub(76561197960265728)).to_string());
+                if dir.join("config/localconfig.vdf").exists() {
+                    return Some(dir);
                 }
             }
         }
     }
-    let mut cands: Vec<PathBuf> = subdirs(&userdata)
-        .into_iter()
-        .filter(|d| d.file_name().map(|n| n != "0").unwrap_or(false) && d.join("config/localconfig.vdf").exists())
-        .collect();
+    let mut cands: Vec<PathBuf> =
+        subdirs(&userdata).into_iter().filter(|d| d.file_name().map(|n| n != "0").unwrap_or(false) && d.join("config/localconfig.vdf").exists()).collect();
     cands.sort_by_key(|d| fs::metadata(d.join("config/localconfig.vdf")).and_then(|m| m.modified()).ok());
     cands.pop()
 }
@@ -259,10 +269,7 @@ pub fn launch_options(ctx: &Ctx) -> HashMap<String, String> {
     let Some(text) = localconfig_path(ctx).and_then(|p| read_lossy(&p)) else { return HashMap::new() };
     let Ok(top) = vdf::parse(&text) else { return HashMap::new() };
     let Some(apps) = vdf::find(&top, &APPS) else { return HashMap::new() };
-    apps.children()
-        .iter()
-        .filter_map(|a| Some((a.key.clone(), a.get("LaunchOptions")?.str()?.to_string())))
-        .collect()
+    apps.children().iter().filter_map(|a| Some((a.key.clone(), a.get("LaunchOptions")?.str()?.to_string()))).collect()
 }
 
 /// Write launch options for several games at once. Keeps one backup of localconfig.vdf.
@@ -272,7 +279,7 @@ pub fn set_launch_options(ctx: &Ctx, new: &BTreeMap<String, String>) -> Result<(
     }
     refuse_if_running(ctx)?;
     let path = localconfig_path(ctx).ok_or_else(|| anyhow!("no Steam account with a localconfig.vdf found"))?;
-    let mut text = read_lossy(&path).ok_or_else(|| anyhow!("can't read {}", path.display()))?;
+    let mut text = fs::read_to_string(&path).map_err(|e| anyhow!("can't read {}: {e}", path.display()))?;
     for (aid, opts) in new {
         let p: Vec<&str> = APPS.iter().copied().chain([aid.as_str(), "LaunchOptions"]).collect();
         let exists = vdf::find(&vdf::parse(&text)?, &p).is_some();

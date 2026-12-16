@@ -12,11 +12,34 @@
   const steamChoices = $derived(app.builds.filter((b) => b.steam_name));
   const steamDefault = $derived(app.builds.find((b) => b.steam_default)?.dir ?? "");
   const hasHeroic = $derived(app.launchers.some((l) => l.id === "heroic"));
+  /** Who shares Steam's folder, in words: only launchers installed here. */
+  const sharers = $derived.by(() => {
+    const others = (app.launchers.find((l) => l.id === "steam")?.apps ?? []).filter((a) => a !== "Steam");
+    const list = others.length > 1 ? `${others.slice(0, -1).join(", ")} and ${others[others.length - 1]}` : others[0];
+    const folder = app.has("steam") ? "Steam's" : "Steam's compatibility tools folder";
+    return (hasHeroic ? "Each launcher gets its own copy · " : "") + `${list} ${others.length > 1 ? "use" : "uses"} ${folder}`;
+  });
   /** What Heroic can pick: its own copy of a build, else Steam's. */
   const heroicChoices = $derived(
     app.builds.filter((b) => b.location === "heroic" || (b.location === "steam" && !app.builds.some((x) => x.location === "heroic" && x.name === b.name))),
   );
   const heroicDefault = $derived(app.ov?.heroic_default ?? "");
+  // Proton Manager's own games: how many use each build folder, and the build new ones get.
+  const pmUses = (dir: string) => (app.lib?.games ?? []).filter((x) => x.proton === dir).length;
+  const pmDefault = $derived(app.lib?.default_proton ?? "");
+  async function setPmDefault(e: Event & { currentTarget: HTMLSelectElement }) {
+    if (!app.lib) return;
+    const g = app.groups.find((x) => x.name === e.currentTarget.value);
+    const dir = g ? app.dirForLibrary(g) : undefined;
+    if (!dir) return;
+    try {
+      await api.setLibraryPrefs({ ...app.lib.prefs, default_proton: dir });
+      await app.loadLibrary();
+      app.note(`New games in Proton Manager now use ${g!.label}`, "ok");
+    } catch (err) {
+      app.fail(err);
+    }
+  }
   const heroicCurrentMissing = $derived(!!heroicDefault && !heroicChoices.some((b) => b.dir === heroicDefault));
 
   async function setDefault(which: "steam" | "heroic", e: Event & { currentTarget: HTMLSelectElement }) {
@@ -49,7 +72,7 @@
 
 <div class="page">
   <header class="phead">
-    <div><h1 class="title">Proton builds</h1><div class="small muted">Each launcher gets its own copy · Lutris and Faugus use Steam's</div></div>
+    <div><h1 class="title">Proton builds</h1><div class="small muted">{sharers}</div></div>
     <span class="grow"></span>
     <button class="btn primary" onclick={() => (app.view = { name: "install" })}>+ Install Proton…</button>
   </header>
@@ -58,6 +81,7 @@
         <h2 id="ng-h" class="h2">New games use</h2>
         <div class="small muted">The Proton a launcher gives games you install from now on. Changing it restarts that launcher.</div>
       </div>
+      {#if app.has("steam")}
       <label class="pick">
         <span class="lname">Steam</span>
         <select class="field" value={steamDefault} disabled={app.busy} onchange={(e) => setDefault("steam", e)} title="Also used by Steam games that have no Proton of their own">
@@ -65,6 +89,7 @@
           {#each steamChoices as b (b.dir)}<option value={b.dir}>{b.display_name}{b.location === "system" ? " (system)" : ""}</option>{/each}
         </select>
       </label>
+      {/if}
       {#if hasHeroic}
         <label class="pick">
           <span class="lname">Heroic</span>
@@ -72,6 +97,15 @@
             {#if !heroicDefault}<option value="">Wine, or not set</option>{/if}
             {#if heroicCurrentMissing}<option value={heroicDefault}>{heroicDefault.split("/").pop()} (Steam’s)</option>{/if}
             {#each heroicChoices as b (b.dir)}<option value={b.dir}>{b.name}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      {#if app.lib}
+        <label class="pick">
+          <span class="lname">Proton Manager</span>
+          <select class="field" value={app.groups.find((g) => g.copies.some((c) => c.dir === pmDefault))?.name ?? ""} disabled={app.busy} onchange={setPmDefault} title="Games you add to the Games tab">
+            {#if !app.groups.some((g) => g.copies.some((c) => c.dir === pmDefault))}<option value="">Not set</option>{/if}
+            {#each app.groups as g (g.name)}<option value={g.name}>{g.label}</option>{/each}
           </select>
         </label>
       {/if}
@@ -91,6 +125,7 @@
             {#if g.copies.some((c) => c.installed.latest)}<span class="pill info" title="Kept on the newest good release automatically">Auto-updates</span>{/if}
             {#if upd}<button class="pill warn as-btn" title={upd.rollback ? `${upd.current} is marked broken by its maker` : `Install ${upd.newest}`} onclick={() => (app.view = { name: "install", source: upd.source })}>{upd.rollback ? `Roll back: ${upd.newest}` : upd.variant_change ? "Switch to default variant" : `Update: ${upd.newest}`}</button>{/if}
             {#if g.copies.some((c) => c.steam_default)}<span class="pill dim" title="Steam games without their own Proton setting use this">Steam default</span>{/if}
+            {#if g.copies.some((c) => pmUses(c.dir) > 0)}{@const n = g.copies.reduce((s, c) => s + pmUses(c.dir), 0)}<span class="pill pm" title={`${n} game${n === 1 ? "" : "s"} in Proton Manager's Games tab run with ${g.copies.find((c) => pmUses(c.dir) > 0)?.location === "steam" ? "Steam's copy of " : ""}this build`}>Proton Manager · {n}</span>{/if}
           </div>
           <ul class="copies" aria-label={`${g.label}: installed for`}>
             {#each app.launchers as l (l.id)}
@@ -98,7 +133,7 @@
               <li class:missing={!c}>
                 <div class="lcol">
                   <span class="lname">{l.apps.join(" · ")}</span>
-                  {#if c}<span class="small muted" title={c.dir}><span class="mono">{c.version || "?"}</span>{#if c.installed.variant_label}{" · "}<span class:unk={!c.installed.variant}>{c.installed.variant_label}</span>{/if} · {c.used_by} game{c.used_by === 1 ? "" : "s"}</span>{:else}<span class="small muted">not installed</span>{/if}
+                  {#if c}<span class="small muted" title={c.dir}><span class="mono">{c.version || "?"}</span>{#if c.installed.variant_label}{" · "}<span class:unk={!c.installed.variant}>{c.installed.variant_label}</span>{/if} · {c.used_by - pmUses(c.dir)} game{c.used_by - pmUses(c.dir) === 1 ? "" : "s"}{pmUses(c.dir) ? `, ${pmUses(c.dir)} in Proton Manager` : ""}</span>{:else}<span class="small muted">not installed</span>{/if}
                 </div>
                 {#if c}
                   <button class="btn sm ghost xbtn" aria-label={`Uninstall ${g.label} for ${l.apps.join(", ")}`} title={`Uninstall for ${l.apps.join(", ")}`} disabled={app.busy} onclick={() => (app.removing = [c])}>×</button>
@@ -118,14 +153,14 @@
           <div class="row foot">
             <span class="small muted">Used by {used} game{used === 1 ? "" : "s"}</span>
             <span class="grow"></span>
-            <button class="btn sm ghost warnbtn" disabled={app.busy} onclick={() => (app.removing = g.copies)}>Uninstall{g.copies.length > 1 ? " all" : ""}</button>
+            <button class="btn sm ghost warnbtn" disabled={app.busy} onclick={() => (app.removing = g.copies)}>Uninstall…</button>
           </div>
         </div>
       {/each}
     </div>
     {#if app.systemBuilds.length}
       <button class="link small" onclick={() => (showSystem = !showSystem)}>
-        {showSystem ? "Hide" : "Show"} {app.systemBuilds.length} system-wide build{app.systemBuilds.length === 1 ? "" : "s"} (from packages, Steam · Lutris · Faugus)
+        {showSystem ? "Hide" : "Show"} {app.systemBuilds.length} system-wide build{app.systemBuilds.length === 1 ? "" : "s"} (from packages, {app.launcherApps("steam")})
       </button>
       {#if showSystem}
         <div class="row">
@@ -138,7 +173,9 @@
 </div>
 
 <style>
-  .newgames { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 24px; margin-bottom: 16px; }
+  .pill.pm { background: #e3f3ea; color: #1d6b48; }
+  .newgames > div:first-child { flex: 1 1 100%; }
+  .newgames { display: flex; flex-wrap: wrap; row-gap: 14px; align-items: center; gap: 24px; margin-bottom: 16px; }
   .newgames .h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
   .pick { display: flex; align-items: center; gap: 8px; }
   .pick .field { width: 250px; }

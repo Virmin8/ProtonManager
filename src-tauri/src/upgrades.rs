@@ -5,7 +5,7 @@
 //! - GE and CachyOS: a switch per part (PROTON_DLSS_UPGRADE, PROTON_FSR4_UPGRADE…), each taking
 //!   the newest version in a manifest they download (cached in ~/.cache/protonfixes).
 
-use crate::ctx::{read_lossy, Ctx};
+use crate::ctx::{Ctx, read_lossy};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -46,10 +46,10 @@ fn wineland(dir: &Path) -> Option<Catalog> {
     file("ffx", "amd_fidelityfx_upscaler_dx12.dll", "ffx_upscaler");
     file("ffx", "amd_fidelityfx_framegeneration_dx12.dll", "ffx_fg");
     file("ffx", "amd_fidelityfx_denoiser_dx12.dll", "ffx_rr");
-    if let Some(j) = json(&rel.join("fsr.json")) {
-        if let Some(d) = j["default"].as_str() {
-            parts.insert("fsr4".into(), format!("Adrenalin {d}"));
-        }
+    if let Some(j) = json(&rel.join("fsr.json"))
+        && let Some(d) = j["default"].as_str()
+    {
+        parts.insert("fsr4".into(), format!("Adrenalin {d}"));
     }
     Some(Catalog { kind: "all".into(), parts })
 }
@@ -62,7 +62,7 @@ fn per_part(ctx: &Ctx, dir: &Path) -> Option<Catalog> {
     let mut parts = BTreeMap::new();
     if let Some(m) = json(&ctx.home.join(".cache/protonfixes/upscalers/manifest.json")) {
         let newest = |k: &str| {
-            m[k].as_array()?.iter().filter(|e| e["is_dev_file"].as_bool() != Some(true)).filter_map(|e| e["version"].as_str()).last().map(String::from)
+            m[k].as_array()?.iter().filter(|e| e["is_dev_file"].as_bool() != Some(true)).filter_map(|e| e["version"].as_str()).next_back().map(String::from)
         };
         for (k, part) in [
             ("dlss", "dlss"),
@@ -81,7 +81,8 @@ fn per_part(ctx: &Ctx, dir: &Path) -> Option<Catalog> {
     }
     // PROTON_FFX3_UPGRADE=1 means this version, not the newest
     let script = read_lossy(&dir.join("protonfixes/upscalers.py")).unwrap_or_default();
-    let ffx3 = regex::Regex::new(r#"PROTON_FFX3_UPGRADE',\s*'([0-9.]+)'"#).ok().and_then(|r| r.captures(&script).map(|c| c[1].to_string()));
+    static FFX3: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r#"PROTON_FFX3_UPGRADE',\s*'([0-9.]+)'"#).unwrap());
+    let ffx3 = FFX3.captures(&script).map(|c| c[1].to_string());
     if let Some(v) = ffx3 {
         parts.insert("ffx_dx12".into(), v);
     }
@@ -103,7 +104,8 @@ mod tests {
         let rel = t.path().join("upscalers/releases");
         fs::create_dir_all(&rel).unwrap();
         fs::write(rel.join("fsr.json"), r#"{"default":"26.10.2"}"#).unwrap();
-        fs::write(rel.join("dlss.json"), r#"{"files":{"nvngx_dlss.dll":{"file_version":"310.9.16.0"},"nvngx_dlssd.dll":{"file_version":"310.9.16.0"}}}"#).unwrap();
+        fs::write(rel.join("dlss.json"), r#"{"files":{"nvngx_dlss.dll":{"file_version":"310.9.16.0"},"nvngx_dlssd.dll":{"file_version":"310.9.16.0"}}}"#)
+            .unwrap();
         fs::write(rel.join("ffx.json"), r#"{"files":{"amd_fidelityfx_denoiser_dx12.dll":{"file_version":"1.2.1.4555"}}}"#).unwrap();
         let c = catalog(&Ctx::for_home(t.path()), t.path()).unwrap();
         assert_eq!(c.kind, "all");

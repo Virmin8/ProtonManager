@@ -2,8 +2,8 @@
 //! keep "Latest" builds updated. Installed from the pacman package, the app lives in /usr/bin and the
 //! package brings the menu entry; run from a downloaded binary, setup copies it to ~/.local/bin and adds one.
 
-use crate::ctx::{backup_once, read_lossy, subdirs, write_atomic, Ctx};
-use anyhow::{bail, Context, Result};
+use crate::ctx::{Ctx, backup_once, read_lossy, subdirs, write_atomic};
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -23,11 +23,7 @@ pub fn packaged(ctx: &Ctx) -> bool {
 
 /// The binary the services run: the package's when it's installed, else the copy in ~/.local/bin.
 fn service_exe(ctx: &Ctx) -> String {
-    if packaged(ctx) {
-        ctx.package_bin.to_string_lossy().into_owned()
-    } else {
-        "%h/.local/bin/proton-manager".into()
-    }
+    if packaged(ctx) { ctx.package_bin.to_string_lossy().into_owned() } else { "%h/.local/bin/proton-manager".into() }
 }
 
 fn icon_path(ctx: &Ctx) -> PathBuf {
@@ -107,9 +103,9 @@ pub fn install_menu_entry(ctx: &Ctx) -> Result<()> {
     let icon = icon_path(ctx);
     write_atomic(&icon, ICON)?;
     let desktop = format!(
-        "[Desktop Entry]\nType=Application\nName=Proton Manager\nGenericName=Proton build manager\n\
-         Comment=Install Proton builds and manage per-game Proton, launch settings and prefixes for Steam and Heroic\n\
-         Exec={} %U\nIcon=proton-manager\nTerminal=false\nCategories=Game;Utility;\nKeywords=proton;wine;steam;heroic;\n",
+        "[Desktop Entry]\nType=Application\nName=Proton Manager\nGenericName=Game launcher and Proton manager\n\
+         Comment=Play your games with Proton, install Proton builds, and manage per-game settings and prefixes\n\
+         Exec={} %U\nIcon=proton-manager\nTerminal=false\nCategories=Game;Utility;\nKeywords=proton;wine;steam;heroic;lutris;faugus;launcher;games;\n",
         bin_path(ctx).display()
     );
     write_atomic(&desktop_path(ctx), desktop.as_bytes())?;
@@ -150,6 +146,61 @@ pub fn path_unit(ctx: &Ctx) -> String {
          Unit=proton-prefix-sync.service\n\n[Install]\nWantedBy=default.target\n",
         watch.join("\n")
     )
+}
+
+const BACKUP_TIMER: &str = "proton-manager-backup.timer";
+const BACKUP_SERVICE: &str = "proton-manager-backup.service";
+
+/// The scheduled prefix backup's units, for a schedule of daily, weekly or monthly.
+fn backup_units(ctx: &Ctx, schedule: &str) -> [(&'static str, String); 2] {
+    [
+        (
+            BACKUP_SERVICE,
+            format!(
+                "# Written by Proton Manager.\n[Unit]\nDescription=Back up game prefixes (Proton Manager)\n\n\
+                 [Service]\nType=oneshot\nExecStart={} --scheduled-backup\nNice=19\nIOSchedulingClass=idle\nTimeoutStartSec=12h\n",
+                service_exe(ctx)
+            ),
+        ),
+        (
+            BACKUP_TIMER,
+            format!(
+                "# Written by Proton Manager.\n[Unit]\nDescription=Back up game prefixes {schedule} (Proton Manager)\n\n\
+                 [Timer]\nOnCalendar={schedule}\n# a run missed while the PC was off happens soon after it starts\nPersistent=true\n\
+                 RandomizedDelaySec=20min\n\n[Install]\nWantedBy=timers.target\n"
+            ),
+        ),
+    ]
+}
+
+/// Turn the scheduled backup's timer on (written for this schedule) or off (removed).
+pub fn set_backup_timer(ctx: &Ctx, schedule: &str) -> Result<()> {
+    let dir = unit_dir(ctx);
+    if ["daily", "weekly", "monthly"].contains(&schedule) {
+        fs::create_dir_all(&dir)?;
+        for (name, text) in backup_units(ctx, schedule) {
+            write_atomic(&dir.join(name), text.as_bytes())?;
+        }
+        systemctl(&["daemon-reload"])?;
+        let st = Command::new("systemctl").args(["--user", "enable", "--now", BACKUP_TIMER]).status().context("enabling the backup timer")?;
+        if !st.success() {
+            bail!("systemctl couldn't turn on {BACKUP_TIMER}");
+        }
+    } else {
+        if dir.join(BACKUP_TIMER).is_file() {
+            let _ = Command::new("systemctl").args(["--user", "disable", "--now", BACKUP_TIMER]).status();
+        }
+        for name in [BACKUP_TIMER, BACKUP_SERVICE] {
+            let _ = fs::remove_file(dir.join(name));
+        }
+        systemctl(&["daemon-reload"])?;
+    }
+    Ok(())
+}
+
+/// When the scheduled backup runs next, as systemd says ("" when it's off).
+pub fn backup_next_run() -> String {
+    systemctl(&["show", BACKUP_TIMER, "--property=NextElapseUSecRealtime", "--value"]).unwrap_or_default()
 }
 
 fn units(ctx: &Ctx) -> Vec<(&'static str, String)> {
@@ -200,11 +251,7 @@ pub fn setup(ctx: &Ctx, disable_protonplus: bool) -> Result<Vec<String>> {
     }
     log.extend(write_units(ctx)?);
     systemctl(&["daemon-reload"])?;
-    let st = Command::new("systemctl")
-        .args(["--user", "enable", "--now"])
-        .args(UNITS)
-        .status()
-        .context("enabling the units")?;
+    let st = Command::new("systemctl").args(["--user", "enable", "--now"]).args(UNITS).status().context("enabling the units")?;
     if !st.success() {
         bail!("systemctl couldn't enable the units");
     }
@@ -300,4 +347,20 @@ pub fn adopt_package(ctx: &Ctx) -> Vec<String> {
 pub fn never_set_up(ctx: &Ctx) -> bool {
     let dir = unit_dir(ctx);
     !dir.join("proton-manager-update.service").exists() && !dir.join("proton-prefix-sync.service").exists()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_timer_units() {
+        let t = tempfile::tempdir().unwrap();
+        let mut ctx = Ctx::for_home(t.path());
+        ctx.package_bin = "/usr/bin/proton-manager".into();
+        let [(svc, s), (timer, tm)] = backup_units(&ctx, "weekly");
+        assert_eq!((svc, timer), (BACKUP_SERVICE, BACKUP_TIMER));
+        assert!(s.contains("ExecStart=") && s.contains(" --scheduled-backup\n") && s.contains("Type=oneshot"), "{s}");
+        assert!(tm.contains("OnCalendar=weekly\n") && tm.contains("Persistent=true") && tm.contains("WantedBy=timers.target"), "{tm}");
+    }
 }

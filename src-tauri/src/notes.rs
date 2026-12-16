@@ -2,7 +2,7 @@
 //! build's release notes that mentions it (newest release first), else the comment beside it in
 //! the build's own scripts. So an option a new build adds explains itself.
 
-use crate::ctx::{read_lossy, Ctx};
+use crate::ctx::{Ctx, read_lossy};
 use crate::installer::{self, Release};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -22,8 +22,8 @@ struct Cached {
 
 /// Markdown down to plain text: links to their text, no emphasis or code marks.
 fn plain(s: &str) -> String {
-    let link = regex::Regex::new(r"!?\[([^\]]*)\]\([^)]*\)").unwrap();
-    let s = link.replace_all(s, "$1");
+    static LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"!?\[([^\]]*)\]\([^)]*\)").unwrap());
+    let s = LINK.replace_all(s, "$1");
     let s = s.replace(['`', '*'], "").replace("__", "");
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -46,7 +46,10 @@ fn enough(text: &str, key: &str) -> bool {
 
 fn bullet(l: &str) -> bool {
     let t = l.trim_start();
-    t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") || t.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    t.starts_with("- ")
+        || t.starts_with("* ")
+        || t.starts_with("+ ")
+        || t.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
 fn mentions(line: &str, key: &str) -> bool {

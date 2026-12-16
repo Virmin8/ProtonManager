@@ -6,19 +6,33 @@
   <img src="https://img.shields.io/badge/launchers-Steam%20%C2%B7%20Heroic%20%C2%B7%20Lutris%20%C2%B7%20Faugus-success" alt="Steam, Heroic, Lutris, Faugus">
 </p>
 
-**One app for your Proton builds and the games that use them.** Install and update
-GE-Proton, Proton-CachyOS, Proton-Wineland and others, switch Steam and Heroic games between
-them in bulk, edit launch settings, and keep every game's prefix up to date after a Proton
-update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
+**One app for your Proton builds and the games that use them.** Play your games: Steam's
+through Steam, and the rest (from Heroic, Lutris, Faugus, or your own installers) right here,
+each with a prefix of its own. Install and update GE-Proton, Proton-CachyOS, Proton-Wineland
+and others, switch games between them in bulk, edit launch settings, and keep every game's
+prefix up to date after a Proton update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
 
 <sub>🤖 Built with help from [Claude](https://claude.com/claude-code), Anthropic's AI coding assistant.</sub>
 
 <p align="center">
-  <img src="docs/screenshots/games.png" alt="The Games section: every Steam and Heroic game with its icon, Proton, launch settings, upscalers, frame generation, ray reconstruction and switches for MangoHud, GameMode, OptiScaler and ML frame generation" width="850">
+  <img src="docs/screenshots/library.png" alt="The Games tab: a grid of game covers, each marked Steam or In-house with its ProtonDB rating and a Play button" width="850">
 </p>
 
 ## ✨ Features
 
+- 🎮 **A game launcher of its own**: your games as covers or a list, with ProtonDB ratings.
+  Steam games start through Steam; the rest run here through umu-run, each with its own prefix.
+  Stop a game (and everything it started) with one click, even after Proton Manager restarts.
+- 💾 **Prefix backups**: back up a game's prefix to one file and restore it if an update or a
+  mod breaks the game, or when adding it again (from any backup file). Or back up every game on a
+  schedule, to another drive if you like.
+- 📥 **Bring your games over**: import them from Heroic, Lutris and Faugus with their settings,
+  keeping their prefixes where they are (or moving, copying, or starting fresh) and the play
+  time they counted. Add a game
+  you already have, or run your own installer (setup.exe, .msi) and add the game afterwards.
+- 🖼 **Cover art to choose from**: Steam's, SteamGridDB's (with a free key), Heroic's, or your own.
+- 🧷 **System tray**: play recent games or stop one from the tray, and start at login with
+  just the tray icon.
 - 📦 **Install, update and uninstall Proton builds**: GE-Proton, Proton-CachyOS (pick your CPU
   variant), Proton-Wineland, DW-Proton, Proton-EM, Proton-RTSP and Proton-Sarek, with each release's changelog readable in the app.
 - 🔁 **"Latest" builds that keep themselves current**: an hourly background check updates them
@@ -26,7 +40,7 @@ update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
   ("bugged, do not use") are skipped, and a build already on one is rolled back.
 - 🚀 **Per launcher**: Steam (plus Lutris and Faugus, which use Steam's folder) and Heroic each
   get their own copy, shown as one build with a row per launcher.
-- 🎮 **Bulk changes**: select any number of Steam and Heroic games and switch their Proton,
+- 🧮 **Bulk changes**: select any number of Steam and Heroic games and switch their Proton,
   update their prefixes, or change launch settings in one go.
 - 🧰 **Launch settings**: environment variables, MangoHud and GameMode per game, with
   presets. Steam launch options and Heroic's own settings are both handled.
@@ -50,9 +64,10 @@ update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
 
 | | |
 | --- | --- |
-| **Proton builds**: one card per build, a row per launcher ![Proton builds](docs/screenshots/builds.png) | **Install Proton**: releases with their changelogs, broken ones flagged ![Install](docs/screenshots/install.png) |
+| **A game's panel**: Proton, switches, program, its Steam match and ProtonDB rating ![Game panel](docs/screenshots/panel.png) | **Add a game**: one you have, with a new prefix or one from a backup ![Add a game](docs/screenshots/add.png) |
+| **Game settings**: every game's Proton, launch settings, upscalers and switches ![Game settings](docs/screenshots/games.png) | **Proton builds**: one card per build, a row per launcher ![Proton builds](docs/screenshots/builds.png) |
+| **Install Proton**: releases with their changelogs, broken ones flagged ![Install](docs/screenshots/install.png) | **Settings**: startup, tray, prefixes and background services ![Settings](docs/screenshots/settings.png) |
 | **Launch settings**: one grid for many games ![Launch settings](docs/screenshots/launch.png) | **Proton options**: what every option does, and which suit your PC ![Proton options](docs/screenshots/guide.png) |
-| **Settings**: prefix updates and background services ![Settings](docs/screenshots/settings.png) |
 
 ## 📥 Install (Arch Linux, CachyOS)
 
@@ -94,6 +109,8 @@ Your Proton builds and your settings (`~/.config/proton-prefix-sync`) are kept.
 - **MangoHud**: set it up in Goverlay or `~/.config/MangoHud/MangoHud.conf`, and turn it on
   per game here. If it's on for everything (Goverlay's *Global Enable*), the app says so and can
   turn that off.
+- **Playing games here needs umu-launcher** (`sudo pacman -S umu-launcher`). Steam games
+  don't: they start through Steam.
 - **No window during prefix updates**: install `xorg-server-xvfb` and turn on *Hide wineboot*
   in Settings.
 
@@ -105,6 +122,7 @@ Needs Rust, Node.js and the Tauri 2 dependencies (`webkit2gtk-4.1`, `gtk3`, `lib
 npm ci
 npm run tauri build -- --no-bundle     # src-tauri/target/release/proton-manager
 cd src-tauri && cargo test --release   # tests run against a fake home, never your real files
+cargo fmt                              # the style is in src-tauri/rustfmt.toml
 ```
 
 `proton-manager --help` lists the command-line options (`--sync`, `--update-builds`,

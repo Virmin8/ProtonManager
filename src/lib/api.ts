@@ -1,7 +1,184 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as rawInvoke, type InvokeArgs } from "@tauri-apps/api/core";
+
+/** Commands that only read. Every other one changes something, and every screen is brought up to
+ * date after it (see onChanged), wherever it was made from. */
+const READS = new Set([
+  "get_overview", "library_info", "start_view", "app_update", "catalog", "releases", "check_updates",
+  "prefix_backups", "backups_for_new", "removal_info", "backup_settings", "changes_stamp", "cover_options", "steam_search", "launch_preview",
+  "option_notes", "upscalers", "protondb_ratings", "service_status",
+]);
+let changed: (() => void) | null = null;
+/** Called after every command that changes something (done or failed: it may have done part). */
+export function onChanged(f: () => void) {
+  changed = f;
+}
+async function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
+  try {
+    return await rawInvoke<T>(cmd, args);
+  } finally {
+    if (!READS.has(cmd)) changed?.();
+  }
+}
+
+/** A size for people: "3.2 GB", "840 MB". */
+export function bytes(n: number): string {
+  return n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(n / (1 << 20)))} MB`;
+}
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type Src = "steam" | "heroic";
+/** pm: Proton Manager's own (launched in-house through umu-run). */
+export type Src = "steam" | "heroic" | "pm";
+
+export function launcherName(src: Src): string {
+  return src === "steam" ? "Steam" : src === "heroic" ? "Heroic" : "Proton Manager";
+}
+
+export interface LibPrefs {
+  prefix_root: string;
+  /** keep | move | copy | fresh */
+  import_default: string;
+  setup_done: boolean;
+  default_proton: string;
+  /** Started at login: minimized, or in the tray only. */
+  start_minimized: boolean;
+  start_in_tray: boolean;
+  /** Show a tray icon; with it, closing the window keeps Proton Manager running there. */
+  tray: boolean;
+  close_to_tray: boolean;
+  /** off | daily | weekly | monthly (set through setBackupSettings) */
+  backup_schedule: string;
+  backup_keep: number;
+  backup_location: string;
+}
+
+/** Launchers Proton Manager can import games from. */
+export const LAUNCHER_NAMES: Record<string, string> = { steam: "Steam", heroic: "Heroic", lutris: "Lutris", faugus: "Faugus" };
+
+export interface LibGame {
+  id: string;
+  name: string;
+  exe: string;
+  args: string;
+  dir: string;
+  prefix: string;
+  proton: string;
+  env: [string, string][];
+  mangohud: boolean;
+  gamemode: boolean;
+  icon: string;
+  cover: string;
+  from: { launcher: string; id: string } | null;
+  /** Its Steam app ("" not looked up yet, "-" not on Steam) and its name on Steam. */
+  steam_appid: string;
+  steam_name: string;
+  added: number;
+  last_played: number;
+  playtime: number;
+}
+
+/** A game to add by hand: exe is its program. */
+export interface NewGame {
+  name: string;
+  exe: string;
+  args?: string;
+  proton?: string;
+  prefix?: string;
+  /** A backup to make its new prefix from: one of a game by this name, or a file of yours. */
+  restore?: string;
+}
+/** An installer you ran has closed. */
+export interface InstallerExit { file: string; code: number | null }
+
+export interface Candidate {
+  launcher: string;
+  id: string;
+  name: string;
+  exe: string;
+  args: string;
+  dir: string;
+  prefix: string;
+  prefix_exists: boolean;
+  shared_with: string[];
+  proton_dir: string;
+  tool: string;
+  mangohud: boolean;
+  gamemode: boolean;
+  icon: string;
+  cover: string;
+  imported: boolean;
+  /** Seconds played there, and when last played (Unix seconds; 0 when unknown): carried over. */
+  playtime: number;
+  last_played: number;
+}
+
+/** A backup of a game's prefix. */
+export interface Backup {
+  file: string;
+  size: number;
+  /** Unix seconds. */
+  made: number;
+  /** Made by the schedule or Back up all (kept in the backup location, the newest few). */
+  scheduled: boolean;
+  /** Offered for a game being added: the game it's a backup of, and how it matched. */
+  game?: string;
+  why?: string;
+}
+
+/** What removing a game could also delete. */
+export interface RemovalInfo {
+  prefix_exists: boolean;
+  /** Who else uses its prefix: then it can't be deleted with it. */
+  prefix_users: string[];
+  /** The game is installed inside its prefix. */
+  game_inside: boolean;
+  backups: number;
+  backups_size: number;
+}
+
+/** What backing up every game did. */
+export interface BackupRun {
+  at: number;
+  made: number;
+  size: number;
+  unchanged: number;
+  skipped: string[];
+  failed: string[];
+  cancelled: boolean;
+  error: string;
+}
+
+export interface BackupSettings {
+  schedule: string;
+  keep: number;
+  location: string;
+  /** Where scheduled backups go now. */
+  folder: string;
+  next_run: string;
+  last_run: BackupRun | null;
+}
+
+export interface BackupProgress {
+  done: number;
+  total: number;
+  name: string;
+}
+
+export interface LibraryInfo {
+  prefs: LibPrefs;
+  prefix_root: string;
+  default_proton: string;
+  games: LibGame[];
+  candidates: Candidate[];
+  running: string[];
+  autostart: boolean;
+  steamgriddb_key: boolean;
+  tray_supported: boolean;
+}
+
+export interface ImportRequest { launcher: string; id: string; prefix: string }
+export interface Imported { id: string; name: string; prefix: string; fresh: boolean; note: string }
+export interface PrefixEvent { id: string; name: string; ok: boolean; error: string | null }
+export interface GameExit { id: string; seconds: number; code: number | null }
 export interface Target { src: Src; id: string }
 
 export interface Game {
@@ -15,6 +192,8 @@ export interface Game {
   optiscaler: boolean;
   mlfg: boolean;
   icon: string;
+  /** Box art for the library grid ("" when none). */
+  cover: string;
   dir: string;
   compat: string;
   pfx: string;
@@ -90,6 +269,8 @@ export interface Overview {
   mangohud_global: boolean;
   system: SystemInfo;
   heroic_default: string | null;
+  /** Launchers installed here (steam, heroic, lutris, faugus): only these are mentioned. */
+  installed: string[];
 }
 
 export interface LaunchChange {
@@ -106,6 +287,13 @@ export type SyncEvent =
   | { kind: "failed"; src: Src; id: string; name: string; secs: number; error: string };
 
 export interface SyncResult { done: string[]; failed: string[]; skipped: string[]; would: string[] }
+
+/** Box art to choose from: a web address or a file on this computer. */
+/** A game's ProtonDB rating; tier is "" when the game isn't on ProtonDB. */
+export type Rating = { tier: string; trending: string; total: number; confidence: string; appid: string; name: string; checked: number };
+export type SteamApp = { id: string; name: string };
+
+export type CoverOption = { label: string; src: string; preview: string };
 
 export const key = (t: Target) => `${t.src}:${t.id}`;
 
@@ -139,6 +327,42 @@ export const api = {
   releases: (source: string, force: boolean) => invoke<ReleaseInfo[]>("releases", { source, force }),
   installBuild: (req: InstallRequest) => invoke<number>("install_build", { req }),
   onInstall: (f: (e: InstallEvent) => void): Promise<UnlistenFn> => listen<InstallEvent>("install-progress", (e) => f(e.payload)),
+  libraryInfo: () => invoke<LibraryInfo>("library_info"),
+  importGames: (reqs: ImportRequest[]) => invoke<Imported[]>("import_games", { reqs }),
+  setLibraryPrefs: (prefs: LibPrefs) => invoke<void>("set_library_prefs", { prefs }),
+  play: (src: Src, id: string) => invoke<void>("play", { src, id }),
+  editLibraryGame: (id: string, edit: { name?: string; exe?: string; args?: string; cover?: string }) => invoke<void>("edit_library_game", { id, edit }),
+  removeLibraryGame: (id: string, deletePrefix: boolean, deleteBackups: boolean) => invoke<string[]>("remove_library_game", { id, deletePrefix, deleteBackups }),
+  removalInfo: (id: string) => invoke<RemovalInfo>("removal_info", { id }),
+  changesStamp: () => invoke<number>("changes_stamp"),
+  createGamePrefix: (id: string) => invoke<void>("create_game_prefix", { id }),
+  setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),
+  stopGame: (id: string) => invoke<void>("stop_game", { id }),
+  addGame: (game: NewGame) => invoke<string>("add_game", { game }),
+  /** Run an installer of yours, and nothing more: the game is added afterwards. */
+  runInstaller: (file: string) => invoke<void>("run_installer", { file }),
+  prefixBackups: (id: string) => invoke<Backup[]>("prefix_backups", { id }),
+  /** Backups of removed games that match one being added (by program, folder, Steam game or name), best first. */
+  backupsForNew: (name: string, exe: string) => invoke<Backup[]>("backups_for_new", { name, exe }),
+  backupAll: () => invoke<BackupRun>("backup_all"),
+  cancelBackups: () => invoke<void>("cancel_backups"),
+  backupSettings: () => invoke<BackupSettings>("backup_settings"),
+  setBackupSettings: (schedule: string, keep: number, location: string) => invoke<void>("set_backup_settings", { schedule, keep, location }),
+  onBackupProgress: (f: (p: BackupProgress) => void): Promise<UnlistenFn> => listen<BackupProgress>("backup-progress", (e) => f(e.payload)),
+  backupPrefix: (id: string) => invoke<Backup>("backup_prefix", { id }),
+  restorePrefix: (id: string, file: string) => invoke<void>("restore_prefix", { id, file }),
+  deleteBackup: (id: string, file: string) => invoke<void>("delete_backup", { id, file }),
+  onInstallerExit: (f: (e: InstallerExit) => void): Promise<UnlistenFn> => listen<InstallerExit>("installer-exit", (e) => f(e.payload)),
+  onTrayError: (f: (msg: string) => void): Promise<UnlistenFn> => listen<string>("tray-error", (e) => f(e.payload)),
+  coverOptions: (id: string) => invoke<CoverOption[]>("cover_options", { id }),
+  protondbRatings: (games: { key: string; name: string; appid?: string }[]) => invoke<Record<string, Rating>>("protondb_ratings", { games }),
+  steamSearch: (term: string) => invoke<SteamApp[]>("steam_search", { term }),
+  setSteamMatch: (id: string, appid: string, name: string) => invoke<void>("set_steam_match", { id, appid, name }),
+  setSteamgriddbKey: (key: string) => invoke<void>("set_steamgriddb_key", { key }),
+  setCover: (id: string, src: string) => invoke<string>("set_cover", { id, src }),
+  onGameStarted: (f: (id: string) => void): Promise<UnlistenFn> => listen<string>("game-started", (e) => f(e.payload)),
+  onGameExit: (f: (e: GameExit) => void): Promise<UnlistenFn> => listen<GameExit>("game-exit", (e) => f(e.payload)),
+  onPrefixCreated: (f: (e: PrefixEvent) => void): Promise<UnlistenFn> => listen<PrefixEvent>("prefix-created", (e) => f(e.payload)),
   checkUpdates: (force: boolean) => invoke<{ updates: UpdateInfo[]; errors: string[] }>("check_updates", { force }),
   setDefaultVariant: (source: string, variant: string | null) => invoke<void>("set_default_variant", { source, variant }),
   addToLauncher: (dir: string, launcher: string) => invoke<string>("add_to_launcher", { dir, launcher }),

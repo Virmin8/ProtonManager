@@ -1,6 +1,6 @@
 [package]
 name = "proton-manager"
-version = "1.4.1"
+version = "1.5.0"
 description = "Manage Proton builds, per-game Proton and launch settings, and prefix updates for Steam and Heroic"
 authors = ["Virmin8"]
 license = "AGPL-3.0-only"
@@ -20,7 +20,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -32,6 +32,10 @@ tar = "0.4"
 flate2 = "1"
 xz2 = "0.1"
 sha2 = "0.10"
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2.5.5"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+yaml-rust2 = "0.13.2"
 
 [dev-dependencies]
 tempfile = "3"

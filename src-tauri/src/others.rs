@@ -1,0 +1,401 @@
+//! Games in Lutris and Faugus Launcher that Proton Manager can take over: their Wine games, each
+//! with its program, prefix and settings. Both are only read here, except when a prefix is moved
+//! (then the launcher is pointed at the new place, as with Heroic).
+
+use crate::ctx::{Ctx, read_lossy, write_atomic};
+use crate::library::Candidate;
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use yaml_rust2::{Yaml, YamlLoader};
+
+fn canon(p: &Path) -> PathBuf {
+    fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+fn has_prefix(p: &Path) -> bool {
+    p.join("drive_c").is_dir() || p.join("pfx/drive_c").is_dir()
+}
+
+fn existing(paths: &[PathBuf]) -> String {
+    paths.iter().find(|p| p.is_file()).map(|p| canon(p).to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// A Proton build of Steam's by the name a launcher saved: that folder, else the newest whose name
+/// starts with it, case aside ("GE-Proton" means the latest GE build, which Proton Manager names
+/// "Proton-GE Latest"), else none.
+pub fn proton_named(ctx: &Ctx, name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        return String::new();
+    }
+    let tools = ctx.steam.join("compatibilitytools.d");
+    let exact = tools.join(name);
+    if exact.join("proton").is_file() {
+        return exact.to_string_lossy().into_owned();
+    }
+    let want = name.to_lowercase();
+    // Just the family's name ("GE-Proton", not "GE-Proton10-3"): either spelling of GE will do.
+    let alias = match want.trim_end_matches(" latest").trim_end_matches(" (latest)") {
+        "ge-proton" => Some("proton-ge"),
+        "proton-ge" => Some("ge-proton"),
+        _ => None,
+    };
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(&tools)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            p.join("proton").is_file() && (n.starts_with(&want) || alias.is_some_and(|a| n.starts_with(a)))
+        })
+        .map(|p| (fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), p))
+        .collect();
+    found.sort();
+    found.pop().map(|(_, p)| p.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Fill in which other games of the same launcher share each one's prefix.
+fn mark_shared(list: &mut [Candidate]) {
+    let pre: Vec<PathBuf> = list.iter().map(|c| canon(Path::new(&c.prefix))).collect();
+    for i in 0..list.len() {
+        if list[i].prefix.is_empty() {
+            continue;
+        }
+        list[i].shared_with = (0..list.len()).filter(|&j| j != i && !list[j].prefix.is_empty() && pre[j] == pre[i]).map(|j| list[j].name.clone()).collect();
+    }
+}
+
+/// Is a program running whose command (or the script Python runs) is one of these names?
+fn process_running(names: &[&str]) -> bool {
+    let Ok(rd) = fs::read_dir("/proc") else { return false };
+    rd.filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().chars().all(|c| c.is_ascii_digit())).any(|e| {
+        let Ok(raw) = fs::read(e.path().join("cmdline")) else { return false };
+        raw.split(|b| *b == 0).take(3).any(|a| {
+            let a = String::from_utf8_lossy(a);
+            let base = a.rsplit('/').next().unwrap_or("");
+            names.contains(&base)
+        })
+    })
+}
+
+// --- Lutris -------------------------------------------------------------------------------------
+
+fn lutris_dir(ctx: &Ctx) -> PathBuf {
+    ctx.home.join(".local/share/lutris")
+}
+
+fn lutris_config(ctx: &Ctx, configpath: &str) -> Option<PathBuf> {
+    [lutris_dir(ctx).join("games"), ctx.home.join(".config/lutris/games")].into_iter().map(|d| d.join(format!("{configpath}.yml"))).find(|p| p.is_file())
+}
+
+fn scalar(y: &Yaml) -> Option<String> {
+    match y {
+        Yaml::String(s) | Yaml::Real(s) => Some(s.clone()),
+        Yaml::Integer(i) => Some(i.to_string()),
+        Yaml::Boolean(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+pub fn lutris_running() -> bool {
+    process_running(&["lutris"])
+}
+
+/// Lutris's installed Wine games (its database lists them; each has a YAML file of settings).
+pub fn lutris(ctx: &Ctx, imported: &std::collections::HashSet<String>) -> Vec<Candidate> {
+    if !ctx.installed("lutris") {
+        return vec![];
+    }
+    let db = lutris_dir(ctx).join("pga.db");
+    // Lutris counts play time in hours, and when last played in Unix seconds (columns an old
+    // database may not have: then 0).
+    type Row = (String, String, String, String, f64, i64);
+    let rows: Vec<Row> = (|| -> rusqlite::Result<Vec<_>> {
+        let c = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        let cols: std::collections::HashSet<String> = c.prepare("PRAGMA table_info(games)")?.query_map([], |r| r.get(1))?.collect::<rusqlite::Result<_>>()?;
+        let col = |name: &str| if cols.contains(name) { format!("COALESCE({name}, 0)") } else { "0".to_string() };
+        let mut st = c.prepare(&format!(
+            "SELECT name, slug, COALESCE(directory, ''), configpath, CAST({} AS REAL), CAST({} AS INTEGER) \
+             FROM games WHERE runner = 'wine' AND installed = 1 AND configpath IS NOT NULL AND configpath != ''",
+            col("playtime"),
+            col("lastplayed")
+        ))?;
+        let r = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?;
+        r.collect()
+    })()
+    .unwrap_or_default();
+    let mut out = Vec::new();
+    for (name, slug, directory, configpath, hours, lastplayed) in rows {
+        let Some(cfg) = lutris_config(ctx, &configpath) else { continue };
+        let Some(doc) = read_lossy(&cfg).and_then(|t| YamlLoader::load_from_str(&t).ok()).and_then(|mut d| (!d.is_empty()).then(|| d.remove(0))) else {
+            continue;
+        };
+        let game = &doc["game"];
+        let Some(exe) = game["exe"].as_str().filter(|e| !e.is_empty()) else { continue };
+        let prefix = game["prefix"].as_str().unwrap_or("").to_string();
+        // A relative program is relative to the game's folder (or, failing that, its prefix).
+        let exe = if Path::new(exe).is_absolute() {
+            PathBuf::from(exe)
+        } else {
+            [&directory, &prefix]
+                .iter()
+                .filter(|d| !d.is_empty())
+                .map(|d| Path::new(d).join(exe))
+                .find(|p| p.is_file())
+                .unwrap_or_else(|| Path::new(&directory).join(exe))
+        };
+        let dir = if !directory.is_empty() { directory.clone() } else { exe.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() };
+        let sys = &doc["system"];
+        let env: Vec<(String, String)> = sys["env"]
+            .as_hash()
+            .map(|h| h.iter().filter_map(|(k, v)| Some((scalar(k)?, scalar(v)?))).filter(|(k, _)| k != "MANGOHUD").collect())
+            .unwrap_or_default();
+        let wine = doc["wine"]["version"].as_str().unwrap_or("").to_string();
+        let lp = lutris_dir(ctx);
+        let p = Path::new(&prefix);
+        out.push(Candidate {
+            launcher: "lutris".into(),
+            id: configpath.clone(),
+            name,
+            exe: exe.to_string_lossy().into_owned(),
+            args: game["args"].as_str().unwrap_or("").to_string(),
+            dir,
+            prefix_exists: !prefix.is_empty() && has_prefix(p),
+            prefix,
+            shared_with: vec![],
+            proton_dir: proton_named(ctx, &wine),
+            tool: wine,
+            env,
+            mangohud: sys["mangohud"].as_bool().unwrap_or(false),
+            gamemode: sys["gamemode"].as_bool().unwrap_or(false),
+            icon: existing(&[ctx.home.join(format!(".local/share/icons/hicolor/128x128/apps/lutris_{slug}.png"))]),
+            cover: existing(&[lp.join(format!("coverart/{slug}.jpg")), lp.join(format!("coverart/{slug}.png")), lp.join(format!("banners/{slug}.jpg"))]),
+            imported: imported.contains(&configpath),
+            playtime: if hours.is_finite() && hours > 0.0 { (hours * 3600.0).round() as u64 } else { 0 },
+            last_played: lastplayed.max(0) as u64,
+        });
+    }
+    mark_shared(&mut out);
+    out
+}
+
+/// A YAML string Lutris reads back as the same text.
+fn yaml_quote(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Point a Lutris game at its new prefix: the `prefix:` line in its `game:` section (Lutris must be closed).
+pub fn lutris_set_prefix(ctx: &Ctx, configpath: &str, prefix: &Path) -> Result<()> {
+    let f = lutris_config(ctx, configpath).ok_or_else(|| anyhow!("Lutris has no settings file for {configpath}"))?;
+    let text = read_lossy(&f).ok_or_else(|| anyhow!("can't read {}", f.display()))?;
+    let mut in_game = false;
+    let mut done = false;
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| {
+            if !l.starts_with(' ') && !l.is_empty() {
+                in_game = l.trim_end() == "game:";
+            } else if in_game && !done && l.trim_start().starts_with("prefix:") {
+                let indent = &l[..l.len() - l.trim_start().len()];
+                done = true;
+                return format!("{indent}prefix: {}", yaml_quote(&prefix.to_string_lossy()));
+            }
+            l.to_string()
+        })
+        .collect();
+    if !done {
+        bail!("{} has no prefix line to change", f.display());
+    }
+    crate::ctx::backup_once(&f)?;
+    write_atomic(&f, (lines.join("\n") + "\n").as_bytes())
+}
+
+// --- Faugus Launcher ----------------------------------------------------------------------------
+
+fn faugus_dir(ctx: &Ctx) -> PathBuf {
+    ctx.home.join(".config/faugus-launcher")
+}
+
+fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Bool(b) => *b,
+        Value::String(s) => !s.is_empty() && s != "false" && s != "0",
+        Value::Number(n) => n.as_i64().unwrap_or(0) != 0,
+        _ => false,
+    }
+}
+
+pub fn faugus_running() -> bool {
+    process_running(&["faugus-launcher", "faugus_launcher.py", "faugus-run", "faugus_run.py"])
+}
+
+/// Faugus's Windows games (games.json). Native Linux games and ones it hands to Steam stay Faugus's.
+pub fn faugus(ctx: &Ctx, imported: &std::collections::HashSet<String>) -> Vec<Candidate> {
+    if !ctx.installed("faugus") {
+        return vec![];
+    }
+    let fd = faugus_dir(ctx);
+    let Some(Value::Array(games)) = read_lossy(&fd.join("games.json")).and_then(|t| serde_json::from_str(&t).ok()) else { return vec![] };
+    let mut out = Vec::new();
+    for g in &games {
+        let s = |k: &str| g[k].as_str().unwrap_or("").trim().to_string();
+        let (id, exe, runner) = (s("gameid"), s("path"), s("runner"));
+        if id.is_empty() || exe.is_empty() || runner == "Linux-Native" || runner == "Steam" || g["hidden"].as_bool() == Some(true) {
+            continue;
+        }
+        let prefix = s("prefix");
+        // Its "launch arguments" are variables (KEY=value) and maybe commands; keep the variables.
+        let env: Vec<(String, String)> = crate::library::split_args(&s("launch_arguments"))
+            .into_iter()
+            .filter_map(|a| a.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
+            .filter(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && k != "MANGOHUD")
+            .collect();
+        let banner = s("banner");
+        out.push(Candidate {
+            launcher: "faugus".into(),
+            name: {
+                let t = s("title");
+                if t.is_empty() { id.clone() } else { t }
+            },
+            dir: Path::new(&exe).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+            exe,
+            args: s("game_arguments"),
+            prefix_exists: !prefix.is_empty() && has_prefix(Path::new(&prefix)),
+            prefix,
+            shared_with: vec![],
+            proton_dir: proton_named(ctx, if runner.is_empty() { "GE-Proton" } else { &runner }),
+            tool: runner,
+            env,
+            mangohud: truthy(&g["mangohud"]),
+            gamemode: truthy(&g["gamemode"]),
+            icon: existing(&[fd.join(format!("icons/{id}.png")), fd.join(format!("icons/{id}.ico"))]),
+            cover: existing(&[PathBuf::from(&banner), fd.join(format!("banners/{id}.png")), fd.join(format!("banners/{id}.jpg"))]),
+            imported: imported.contains(&id),
+            playtime: g["playtime"]
+                .as_f64()
+                .or_else(|| g["playtime"].as_str().and_then(|p| p.trim().parse().ok()))
+                .filter(|p| p.is_finite() && *p > 0.0)
+                .map_or(0, |p| p.round() as u64),
+            last_played: g["last_played"].as_str().and_then(crate::ctx::iso_time).unwrap_or(0),
+            id,
+        });
+    }
+    mark_shared(&mut out);
+    out
+}
+
+/// Point a Faugus game at its new prefix (Faugus must be closed).
+pub fn faugus_set_prefix(ctx: &Ctx, id: &str, prefix: &Path) -> Result<()> {
+    let f = faugus_dir(ctx).join("games.json");
+    let mut v: Value = serde_json::from_str(&read_lossy(&f).ok_or_else(|| anyhow!("can't read {}", f.display()))?).context("reading Faugus's games.json")?;
+    let g = v.as_array_mut().and_then(|a| a.iter_mut().find(|g| g["gameid"].as_str() == Some(id))).ok_or_else(|| anyhow!("Faugus has no game {id}"))?;
+    g["prefix"] = Value::String(prefix.to_string_lossy().into_owned());
+    crate::ctx::backup_once(&f)?;
+    write_atomic(&f, serde_json::to_string_pretty(&v)?.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn home() -> (tempfile::TempDir, Ctx) {
+        let t = tempfile::tempdir().unwrap();
+        let mut ctx = Ctx::for_home(t.path());
+        ctx.check_running = false;
+        ctx.check_installed = false;
+        for b in ["GE-Proton10-3", "GE-Proton10-9", "Proton-CachyOS Latest", "Proton-GE Latest"] {
+            let d = ctx.steam.join("compatibilitytools.d").join(b);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("proton"), "").unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        (t, ctx)
+    }
+
+    #[test]
+    fn lutris_wine_games() {
+        let (t, ctx) = home();
+        let lp = t.path().join(".local/share/lutris");
+        fs::create_dir_all(lp.join("games")).unwrap();
+        fs::create_dir_all(lp.join("coverart")).unwrap();
+        fs::write(lp.join("coverart/witcher.jpg"), "x").unwrap();
+        let pfx = t.path().join("Games/witcher");
+        fs::create_dir_all(pfx.join("drive_c/GOG/Witcher")).unwrap();
+        fs::write(pfx.join("drive_c/GOG/Witcher/witcher.exe"), "").unwrap();
+        let c = rusqlite::Connection::open(lp.join("pga.db")).unwrap();
+        c.execute_batch(
+            "CREATE TABLE games (id INTEGER PRIMARY KEY, name TEXT, slug TEXT, runner TEXT, directory TEXT, installed INTEGER, configpath TEXT);
+             INSERT INTO games VALUES (1, 'The Witcher', 'witcher', 'wine', '', 1, 'witcher-1700000000');
+             INSERT INTO games VALUES (2, 'Native', 'native', 'linux', '/x', 1, 'native-1');
+             INSERT INTO games VALUES (3, 'Gone', 'gone', 'wine', '', 0, 'gone-1');",
+        )
+        .unwrap();
+        drop(c);
+        let yml = format!(
+            "game:\n  exe: drive_c/GOG/Witcher/witcher.exe\n  prefix: {}\n  args: -skipintro\nsystem:\n  env:\n    DXVK_ASYNC: 1\n    MANGOHUD: 1\n  gamemode: true\nwine:\n  version: Proton-CachyOS Latest\n",
+            pfx.display()
+        );
+        fs::write(lp.join("games/witcher-1700000000.yml"), &yml).unwrap();
+        let found = lutris(&ctx, &HashSet::new());
+        assert_eq!(found.len(), 1, "{found:?}");
+        let w = &found[0];
+        assert_eq!(w.name, "The Witcher");
+        assert!(w.exe.ends_with("Games/witcher/drive_c/GOG/Witcher/witcher.exe"));
+        assert_eq!(w.args, "-skipintro");
+        assert!(w.prefix_exists && w.gamemode && !w.mangohud);
+        assert_eq!(w.env, vec![("DXVK_ASYNC".to_string(), "1".to_string())]);
+        assert!(w.proton_dir.ends_with("Proton-CachyOS Latest"));
+        assert!(w.cover.ends_with("witcher.jpg"));
+        assert_eq!((w.playtime, w.last_played), (0, 0), "a database without play time columns still lists its games");
+        let c = rusqlite::Connection::open(lp.join("pga.db")).unwrap();
+        c.execute_batch("ALTER TABLE games ADD COLUMN playtime REAL; ALTER TABLE games ADD COLUMN lastplayed INTEGER; UPDATE games SET playtime = 2.5, lastplayed = 1765000000 WHERE id = 1;").unwrap();
+        drop(c);
+        let w = &lutris(&ctx, &HashSet::new())[0];
+        assert_eq!((w.playtime, w.last_played), (9000, 1765000000));
+
+        let to = t.path().join("Prefixes/The Witcher");
+        lutris_set_prefix(&ctx, "witcher-1700000000", &to).unwrap();
+        let back = YamlLoader::load_from_str(&fs::read_to_string(lp.join("games/witcher-1700000000.yml")).unwrap()).unwrap();
+        assert_eq!(back[0]["game"]["prefix"].as_str(), Some(to.to_str().unwrap()));
+        assert_eq!(back[0]["system"]["gamemode"].as_bool(), Some(true));
+    }
+
+    #[test]
+    fn faugus_windows_games() {
+        let (t, ctx) = home();
+        let fd = t.path().join(".config/faugus-launcher");
+        fs::create_dir_all(&fd).unwrap();
+        let pfx = t.path().join("Faugus/hades");
+        fs::create_dir_all(pfx.join("drive_c")).unwrap();
+        let games = serde_json::json!([
+            {"gameid": "hades", "title": "Hades", "path": "/games/Hades/Hades.exe", "prefix": pfx, "launch_arguments": "PROTON_ENABLE_WAYLAND=1 gamescope -f --", "game_arguments": "-vk", "mangohud": "MANGOHUD=1", "gamemode": "", "runner": "GE-Proton", "playtime": 5400, "last_played": "2026-12-01T18:30:00.250000"},
+            {"gameid": "celeste", "title": "Celeste", "path": "/games/celeste", "prefix": "", "runner": "Linux-Native"},
+            {"gameid": "other", "title": "Other", "path": "/games/o.exe", "prefix": pfx, "runner": "Proton-CachyOS Latest"}
+        ]);
+        fs::write(fd.join("games.json"), games.to_string()).unwrap();
+        let found = faugus(&ctx, &HashSet::from(["other".to_string()]));
+        assert_eq!(found.len(), 2);
+        let h = &found[0];
+        assert_eq!((h.name.as_str(), h.args.as_str(), h.dir.as_str()), ("Hades", "-vk", "/games/Hades"));
+        assert_eq!(h.env, vec![("PROTON_ENABLE_WAYLAND".to_string(), "1".to_string())]);
+        assert!(h.mangohud && !h.gamemode && h.prefix_exists);
+        assert!(h.proton_dir.ends_with("Proton-GE Latest"), "{}", h.proton_dir);
+        assert!(proton_named(&ctx, "ge-proton10-3").ends_with("GE-Proton10-3"));
+        assert!(proton_named(&ctx, "proton-cachyos").ends_with("Proton-CachyOS Latest"));
+        assert_eq!(proton_named(&ctx, "wine-ge-8-26"), "");
+        assert_eq!(h.shared_with, vec!["Other".to_string()]);
+        assert!(found[1].imported);
+        assert_eq!(h.playtime, 5400);
+        assert_eq!(h.last_played, crate::ctx::iso_time("2026-12-01T18:30:00").unwrap());
+        assert_eq!((found[1].playtime, found[1].last_played), (0, 0));
+
+        faugus_set_prefix(&ctx, "hades", Path::new("/new/place")).unwrap();
+        let v: Value = serde_json::from_str(&fs::read_to_string(fd.join("games.json")).unwrap()).unwrap();
+        assert_eq!(v[0]["prefix"], "/new/place");
+        assert_eq!(v[1]["prefix"], "");
+    }
+}

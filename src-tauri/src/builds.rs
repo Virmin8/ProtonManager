@@ -1,13 +1,12 @@
 //! Installed Proton builds: where they are, their version, the defaults built into them, your own
 //! defaults (user_settings.py), and the Proton-Wineland fix for SCSKiller.
 
-use crate::ctx::{read_lossy, subdirs, write_atomic, Ctx, Settings};
-use anyhow::{bail, Result};
+use crate::ctx::{Ctx, Settings, read_lossy, subdirs, write_atomic};
+use anyhow::{Result, bail};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -38,9 +37,7 @@ pub fn wine_inf(dir: &Path) -> Option<PathBuf> {
 }
 
 pub fn version(dir: &Path) -> String {
-    read_lossy(&dir.join("version"))
-        .and_then(|t| t.split_whitespace().nth(1).map(str::to_string))
-        .unwrap_or_default()
+    read_lossy(&dir.join("version")).and_then(|t| t.split_whitespace().nth(1).map(str::to_string)).unwrap_or_default()
 }
 
 fn display_name(dir: &Path) -> (Option<String>, String) {
@@ -74,15 +71,17 @@ pub fn list(ctx: &Ctx) -> Vec<Build> {
         }
     };
     add(ctx.steam.join("compatibilitytools.d"), "steam");
-    add(ctx.heroic.join("tools/proton"), "heroic");
+    // A folder Heroic left behind when it was uninstalled isn't shown.
+    if ctx.installed("heroic") {
+        add(ctx.heroic.join("tools/proton"), "heroic");
+    }
     for s in &ctx.sys_tools {
         add(s.clone(), "system");
     }
     out
 }
 
-static SETDEFAULT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"setdefault\(\s*"([A-Z][A-Z0-9_]*)"\s*,\s*"([^"]*)"\s*\)"#).unwrap());
+static SETDEFAULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"setdefault\(\s*"([A-Z][A-Z0-9_]*)"\s*,\s*"([^"]*)"\s*\)"#).unwrap());
 static DEBUGISH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"LOG|DEBUG|TRACE|^WINEDEBUG$|^GST_").unwrap());
 
 /// Variables the build sets itself unless something else has (a static scan of its Python files).
@@ -90,8 +89,7 @@ pub fn builtin_defaults(dir: &Path) -> Vec<BuiltinDefault> {
     let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut files = vec![dir.join("proton")];
     if let Ok(rd) = fs::read_dir(dir) {
-        let mut py: Vec<PathBuf> =
-            rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x == "py").unwrap_or(false)).collect();
+        let mut py: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x == "py").unwrap_or(false)).collect();
         py.sort();
         files.extend(py.into_iter().filter(|p| !p.ends_with("user_settings.py")));
     }
@@ -108,12 +106,8 @@ pub fn builtin_defaults(dir: &Path) -> Vec<BuiltinDefault> {
             }
         }
     }
-    found
-        .into_iter()
-        .map(|(key, values)| BuiltinDefault { debug: DEBUGISH.is_match(&key), key, values })
-        .collect()
+    found.into_iter().map(|(key, values)| BuiltinDefault { debug: DEBUGISH.is_match(&key), key, values }).collect()
 }
-
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BuildOption {
@@ -136,17 +130,47 @@ static READS: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-
 /// Set by Steam, the launcher or the desktop, or Proton's own wiring: never a launch setting.
 fn plumbing(k: &str) -> bool {
     const EXACT: &[&str] = &[
-        "PATH", "HOME", "DISPLAY", "WAYLAND_DISPLAY", "KDE_FULL_SESSION", "QT_QPA_PLATFORM", "UMU_ID", "STORE",
-        "HOST_LC_ALL", "WINEARCH", "WINEDLLPATH", "WINEPREFIX", "XLOCALEDIR", "PRESSURE_VESSEL_RUNTIME_BASE",
-        "WINELOADERNOEXEC", "WINEDLLOVERRIDES", "WINE_LD_PRELOAD", "PROTON_ADD_CONFIG", "PROTON_DLL_COPY",
-        "PROTON_REMOTE_DEBUG_CMD", "PROTON_PIPEWIRE_ALSA_PLUGIN", "UMU_USE_STEAM", "PROTON_VERB", "DEBUG", "OLDPWD",
-        "GTK_CSD", "LS_COLORS", "WINE", "WINELOADER", "WINESERVER", "WINETRICKS_LATEST_VERSION_CHECK", "UMU_STORE", "CODENAME", "EXE", "PWD",
+        "PATH",
+        "HOME",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "KDE_FULL_SESSION",
+        "QT_QPA_PLATFORM",
+        "UMU_ID",
+        "STORE",
+        "HOST_LC_ALL",
+        "WINEARCH",
+        "WINEDLLPATH",
+        "WINEPREFIX",
+        "XLOCALEDIR",
+        "PRESSURE_VESSEL_RUNTIME_BASE",
+        "WINELOADERNOEXEC",
+        "WINEDLLOVERRIDES",
+        "WINE_LD_PRELOAD",
+        "PROTON_ADD_CONFIG",
+        "PROTON_DLL_COPY",
+        "PROTON_REMOTE_DEBUG_CMD",
+        "PROTON_PIPEWIRE_ALSA_PLUGIN",
+        "UMU_USE_STEAM",
+        "PROTON_VERB",
+        "DEBUG",
+        "OLDPWD",
+        "GTK_CSD",
+        "LS_COLORS",
+        "WINE",
+        "WINELOADER",
+        "WINESERVER",
+        "WINETRICKS_LATEST_VERSION_CHECK",
+        "UMU_STORE",
+        "CODENAME",
+        "EXE",
+        "PWD",
         // set by the build for itself
-        "WINE_UPSCALER_REPLACE", "PROTON_WAYLAND_VULKAN_LAYER_ORDER",
+        "WINE_UPSCALER_REPLACE",
+        "PROTON_WAYLAND_VULKAN_LAYER_ORDER",
     ];
     const PREFIX: &[&str] = &["STEAM_", "VR_", "XDG_", "LC_", "LD_", "VK_", "SDL_GAMECONTROLLER_", "MEDIACONV_", "PYROVEIL_"];
     EXACT.contains(&k) || PREFIX.iter().any(|p| k.starts_with(p))
@@ -196,11 +220,7 @@ pub fn options(dir: &Path) -> Vec<BuildOption> {
             }
         }
     }
-    found
-        .into_iter()
-        .filter(|(k, (read, _, _))| *read && !plumbing(k))
-        .map(|(key, (_, toggle, assigned))| BuildOption { key, toggle, assigned })
-        .collect()
+    found.into_iter().filter(|(k, (read, _, _))| *read && !plumbing(k)).map(|(key, (_, toggle, assigned))| BuildOption { key, toggle, assigned }).collect()
 }
 
 static USER_SETTING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\s*"([^"]+)"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,?\s*$"#).unwrap());
@@ -267,12 +287,7 @@ pub fn globals_for(dir: &Path, settings: &Settings) -> BTreeMap<String, String> 
         return BTreeMap::new();
     }
     let opts = options(dir);
-    settings
-        .global_options
-        .iter()
-        .filter(|(k, g)| g.any || opts.iter().any(|o| &o.key == *k))
-        .map(|(k, g)| (k.clone(), g.value.clone()))
-        .collect()
+    settings.global_options.iter().filter(|(k, g)| g.any || opts.iter().any(|o| &o.key == *k)).map(|(k, g)| (k.clone(), g.value.clone())).collect()
 }
 
 /// What the build's user_settings.py should hold: the global options it understands, then its own
@@ -291,11 +306,12 @@ pub fn write_effective(ctx: &Ctx, b: &Build, settings: &mut Settings) -> Result<
     if b.location == "system" {
         return Ok(false); // not ours to write (owned by a package)
     }
-    if !ours(&b.dir) && !settings.build_defaults.contains_key(&b.name) {
-        if let Some(vars) = user_settings(&b.dir).filter(|v| !v.is_empty()) {
-            settings.build_defaults.insert(b.name.clone(), vars);
-            settings.save(ctx)?;
-        }
+    if !ours(&b.dir)
+        && !settings.build_defaults.contains_key(&b.name)
+        && let Some(vars) = user_settings(&b.dir).filter(|v| !v.is_empty())
+    {
+        settings.build_defaults.insert(b.name.clone(), vars);
+        settings.save(ctx)?;
     }
     let want = effective(b, settings);
     let path = b.dir.join("user_settings.py");
@@ -327,15 +343,13 @@ pub fn reapply_defaults(ctx: &Ctx, settings: &Settings) -> Vec<String> {
     log
 }
 
-
 // --- Proton-Wineland patch for SCSKiller ------------------------------------------------------
 // Proton-Wineland reads Steam's folder as os.environ.get(..., ""), a form SCSKiller doesn't read, so it refuses to
 // compile any game on it. Rewrite that one line into the form it reads, keeping the same behaviour when the
 // variable is missing. Reapplied on every run, since each Wineland update brings the original back.
 
 const WINELAND_OLD: &str = r#"steamdir = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")"#;
-static WINELAND_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"(?m)^([ \t]*){}[ \t]*$", regex::escape(WINELAND_OLD))).unwrap());
+static WINELAND_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?m)^([ \t]*){}[ \t]*$", regex::escape(WINELAND_OLD))).unwrap());
 
 pub fn wineland_scripts(ctx: &Ctx) -> Vec<PathBuf> {
     let mut found = Vec::new();
@@ -357,7 +371,14 @@ pub fn patch_wineland(ctx: &Ctx, dry_run: bool, log: &mut dyn FnMut(String)) -> 
             log(format!("would patch {}", script.display()));
             continue;
         }
-        let text = read_lossy(&script).unwrap_or_default();
+        // Read exactly: the script is written back whole.
+        let text = match fs::read_to_string(&script) {
+            Ok(t) => t,
+            Err(e) => {
+                log(format!("could not patch {}: {e}", script.display()));
+                continue;
+            }
+        };
         let new = WINELAND_RE
             .replace(&text, |c: &regex::Captures| {
                 format!(
@@ -366,14 +387,9 @@ pub fn patch_wineland(ctx: &Ctx, dry_run: bool, log: &mut dyn FnMut(String)) -> 
                 )
             })
             .into_owned();
-        let mode = fs::metadata(&script).map(|m| m.permissions().mode()).unwrap_or(0o755);
-        let res = (|| -> Result<()> {
-            fs::set_permissions(&script, fs::Permissions::from_mode(mode | 0o200))?;
-            fs::write(&script, new.as_bytes())?;
-            Ok(())
-        })();
-        let _ = fs::set_permissions(&script, fs::Permissions::from_mode(mode));
-        match res {
+        // Written beside it and renamed over it (keeping its permissions), so an interrupted
+        // write can't leave the build with half a launcher script.
+        match write_atomic(&script, new.as_bytes()) {
             Ok(()) => {
                 log(format!("patched {} for SCSKiller", script.display()));
                 patched.push(script);

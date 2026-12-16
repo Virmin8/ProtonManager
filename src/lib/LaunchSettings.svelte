@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, key, KNOWN_VARS, type Game, type LaunchChange } from "./api";
+  import { api, key, KNOWN_VARS, type Game, type LaunchChange, launcherName } from "./api";
   import { app } from "./state.svelte";
   import { VARS } from "./vars";
 
@@ -154,7 +154,7 @@
 
 <div class="page">
   <div class="row">
-    <button class="btn" onclick={() => (app.view = { name: "games" })}>← Games</button>
+    <button class="btn" onclick={() => (app.view = { name: "games" })}>← Game settings</button>
     <h1 class="title">Launch settings · {games.length} game{games.length === 1 ? "" : "s"}</h1>
     <span class="grow"></span>
     <button class="btn primary" disabled={!pending || app.busy} onclick={apply}>
@@ -163,7 +163,7 @@
   </div>
 
   {#if !games.length}
-    <div class="card pad muted">Select games on the Games list first, then open Launch settings.</div>
+    <div class="card pad muted">Select games on the Game settings page first, then open Launch settings.</div>
   {:else}
     <section class="card presets" aria-label="Presets">
       <strong class="small">Presets</strong>
@@ -184,7 +184,7 @@
       <section class="card main" aria-labelledby="env-h">
         <div class="card-head">
           <h2 id="env-h">Environment variables</h2>
-          <span class="small muted">From Steam launch options and Heroic game settings</span>
+          <span class="small muted">From {[app.has("steam") && "Steam launch options", app.has("heroic") && "Heroic game settings", app.lib?.games.length && "Proton Manager's own"].filter(Boolean).join(", ") || "each game's settings"}</span>
           <span class="grow"></span>
           <button class="btn sm ghost" onclick={() => (app.view = { name: "guide" })}>Browse Proton options →</button>
         </div>
@@ -195,7 +195,7 @@
                 <th scope="col" style="min-width:200px">Variable</th>
                 <th scope="col" style="min-width:70px">Value</th>
                 {#each games as g (key(g))}
-                  <th scope="col" class="c gcol" title={`${g.name} (${g.src === "steam" ? "Steam" : "Heroic"})`}>{short(g.name)}</th>
+                  <th scope="col" class="c gcol" title={`${g.name} (${launcherName(g.src)})`}>{short(g.name)}</th>
                 {/each}
                 <th scope="col"><span class="sr">Actions</span></th>
               </tr>
@@ -273,7 +273,7 @@
             </label>
           {/each}
           {#if count((g) => g.gamescope)}<div class="small muted">{count((g) => g.gamescope)} use gamescope: change its options in the launcher for now.</div>{/if}
-          <div class="small muted">Steam: written as <span class="mono">gamemoderun</span> / <span class="mono">mangohud</span> before %command%. Heroic: its own switches.</div>
+          <div class="small muted">{#if app.has("steam")}Steam: written as <span class="mono">gamemoderun</span> / <span class="mono">mangohud</span> before %command%.{" "}{/if}{#if app.has("heroic")}Heroic: its own switches.{" "}{/if}Proton Manager: its own switches.</div>
         </section>
 
         {#if steamGames.length}

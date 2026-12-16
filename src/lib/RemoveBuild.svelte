@@ -2,20 +2,25 @@
   import { api, key, type Build, type Target } from "./api";
   import { app } from "./state.svelte";
 
-  /** One launcher's copy, or every copy of a build. */
-  let { builds }: { builds: Build[] } = $props();
+  /** One launcher's copy, or every copy of a build (then you pick which go). */
+  let { builds: all }: { builds: Build[] } = $props();
 
   let dialog = $state<HTMLDialogElement>();
   let choice = $state("");
+  /** Copies you've unticked: they stay. */
+  let keep = $state(new Set<string>());
+  const builds = $derived(all.filter((b) => !keep.has(b.dir)));
 
   const dirs = $derived(new Set(builds.map((b) => b.dir)));
   const label = $derived(builds[0]?.display_name ?? "");
   const steamDefault = $derived(builds.some((b) => b.steam_default));
   const users = $derived(app.games.filter((g) => dirs.has(g.proton_dir)));
   /** Games set to it themselves (Steam games following Steam's default move with the default). */
-  const own = $derived(users.filter((g) => g.src === "heroic" || g.own_setting));
+  const own = $derived(users.filter((g) => g.src === "heroic" || g.src === "pm" || g.own_setting));
   const needSteam = $derived(steamDefault || own.some((g) => g.src === "steam"));
   const needHeroic = $derived(own.some((g) => g.src === "heroic"));
+  /** Proton Manager's own games can move to either launcher's copy (Steam's first). */
+  const needPm = $derived(own.some((g) => g.src === "pm"));
   const forWhom = $derived(builds.length === 1 ? ` for ${app.launcherApps(builds[0].location)}` : "");
 
   /** Replacements: another build with a copy for every launcher that needs one (system builds for Steam only). */
@@ -27,16 +32,24 @@
       const heroic = app.copyFor(g, "heroic");
       const s = steam && !dirs.has(steam.dir) ? steam : undefined;
       const h = heroic && !dirs.has(heroic.dir) ? heroic : undefined;
-      if ((needSteam && !s) || (needHeroic && !h)) continue;
-      if (!needSteam && !needHeroic) continue;
+      if ((needSteam && !s) || (needHeroic && !h) || (needPm && !s && !h)) continue;
+      if (!needSteam && !needHeroic && !needPm) continue;
       out.push({ key: `g:${g.name}`, label: `${g.label} · ${(s ?? h)!.version}`, steam: s?.dir, heroic: h?.dir });
     }
-    if (needSteam && !needHeroic) {
+    if (needSteam && !needHeroic && !needPm) {
       for (const b of app.systemBuilds) out.push({ key: `s:${b.dir}`, label: `${b.display_name} (system) · ${b.version}`, steam: b.dir });
     }
     return out;
   });
   const mustMove = $derived(own.length > 0 || steamDefault);
+  /** Why games have to move first, as one sentence. */
+  const why = $derived.by(() => {
+    const parts: string[] = [];
+    if (own.length) parts.push(`${own.length} game${own.length === 1 ? " uses" : "s use"} it`);
+    const followers = users.length - own.length;
+    if (steamDefault) parts.push(followers ? `it is Steam’s default for ${followers} game${followers === 1 ? "" : "s"} without their own setting` : "it is Steam’s default");
+    return parts.join(", and ") + ".";
+  });
   const picked = $derived(choices.find((c) => c.key === choice));
 
   $effect(() => {
@@ -60,6 +73,7 @@
     if (mustMove && !picked) return;
     const steamT: Target[] = own.filter((g) => g.src === "steam").map((g) => ({ src: g.src, id: g.id }));
     const heroicT: Target[] = own.filter((g) => g.src === "heroic").map((g) => ({ src: g.src, id: g.id }));
+    const pmT: Target[] = own.filter((g) => g.src === "pm").map((g) => ({ src: g.src, id: g.id }));
     const write: Target[] = [...steamT, ...heroicT, ...(steamDefault ? [{ src: "steam" as const, id: "0" }] : [])];
     // Heroic has to be fully quit while one of its builds goes, so it rescans afterwards.
     if (builds.some((b) => b.location === "heroic") && !heroicT.length) write.push({ src: "heroic", id: "" });
@@ -68,6 +82,7 @@
       app.busy = true;
       if (steamT.length) await api.setProton(steamT, picked!.steam!);
       if (heroicT.length) await api.setProton(heroicT, picked!.heroic!);
+      if (pmT.length) await api.setProton(pmT, (picked!.steam ?? picked!.heroic)!);
       if (own.length) app.note(`${own.length} game${own.length === 1 ? "" : "s"} moved from ${label} to ${picked?.label.split(" · ")[0]}`, "ok");
       if (steamDefault) {
         await api.setSteamDefault(picked!.steam!);
@@ -94,17 +109,28 @@
 
 <dialog bind:this={dialog} oncancel={(e) => { e.preventDefault(); close(); }} aria-labelledby="rm-h">
   <h2 id="rm-h">Uninstall {label}{forWhom}?</h2>
-  <ul class="paths">
-    {#each builds as b (b.dir)}<li class="mono small">{b.dir}</li>{/each}
-  </ul>
+  {#if all.length > 1}
+    <fieldset class="which">
+      <legend class="small muted">Uninstall it for</legend>
+      {#each all as b (b.dir)}
+        <label class="pick">
+          <input type="checkbox" checked={!keep.has(b.dir)} onchange={(e) => { const k = new Set(keep); if (e.currentTarget.checked) k.delete(b.dir); else k.add(b.dir); keep = k; }} />
+          <span class="col" style="gap:1px"><span>{app.launcherApps(b.location)}</span><span class="mono small muted">{b.dir}</span></span>
+        </label>
+      {/each}
+    </fieldset>
+  {:else}
+    <ul class="paths">
+      {#each builds as b (b.dir)}<li class="mono small">{b.dir}</li>{/each}
+    </ul>
+  {/if}
   {#if builds.some((b) => b.installed.latest)}
     <p>This is an auto-updated Latest build. Removing it stops its updates too.</p>
   {/if}
 
   {#if mustMove}
     <p>
-      {#if own.length}{own.length} game{own.length === 1 ? " uses" : "s use"} it{/if}{#if own.length && steamDefault} and {/if}{#if steamDefault}it's Steam's default for {users.length - own.length} game{users.length - own.length === 1 ? "" : "s"} without their own setting{/if}.
-      Move them to:
+      {why} Move them to:
     </p>
     {#if own.length}
       <div class="tags">{#each own as g (key(g))}<span class="tag wrap">{g.name}</span>{/each}</div>
@@ -119,13 +145,13 @@
     {:else}
       <p class="err">No other build is installed for {needSteam && needHeroic ? "both Steam and Heroic" : needHeroic ? "Heroic" : "Steam"}. Add one first.</p>
     {/if}
-  {:else}
-    <p>No games use it.</p>
+  {:else if builds.length}
+    <p>No games use {builds.length === 1 && all.length > 1 ? "that copy" : "it"}.</p>
   {/if}
 
   <div class="row" style="justify-content:flex-end">
     <button class="btn" onclick={close}>Cancel</button>
-    <button class="btn danger" disabled={app.busy || (mustMove && !picked)} onclick={remove}>
+    <button class="btn danger" disabled={app.busy || !builds.length || (mustMove && !picked)} onclick={remove}>
       {mustMove ? "Move games and uninstall" : "Uninstall"}
     </button>
   </div>
@@ -139,4 +165,8 @@
   .paths { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; color: var(--muted); }
   .tags { display: flex; flex-wrap: wrap; gap: 4px; max-height: 120px; overflow: auto; }
   .err { color: var(--bad); }
+  .which { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .which legend { padding: 0; margin-bottom: 4px; }
+  .pick { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 8px; background: #f6f7f9; cursor: pointer; overflow-wrap: anywhere; }
+  .pick input { margin-top: 3px; }
 </style>

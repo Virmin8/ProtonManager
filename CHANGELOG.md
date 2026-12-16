@@ -1,5 +1,67 @@
 # Changelog
 
+## [1.5.0] - 2026-12-16 — Play your games in Proton Manager
+
+### Games (new)
+- A new **Games** tab: your library as a grid of covers or a list. Steam games start through
+  Steam; every other game runs in Proton Manager itself (through umu-run), each with a prefix
+  of its own. The old Games page is now **Game settings**.
+- **Import games** from Heroic (games you added yourself), Lutris and Faugus Launcher: their
+  program, arguments, prefix, variables, MangoHud/GameMode and Proton come along. Each prefix
+  can be kept where it is (the default), moved, copied, or started fresh. Moving a prefix
+  points the other launcher at its new place too. The play time they counted comes along.
+- **Add a game** you already have: pick its program, and it gets a new prefix, one you have, or
+  one restored from a backup. Steam's box art is fetched for it once it's matched to Steam.
+- **Run an installer** of yours (setup.exe or .msi) from the Add a game menu: it just runs, with
+  your default Proton. Install the game wherever you like, then add it.
+- **Stop** a running game and everything it started. A game still running when Proton
+  Manager restarts is picked up again: Stop still works and its play time still counts.
+- **Back up a game's prefix** to one file, and **restore** it if a new Proton build or a mod
+  breaks the game. Backups sit beside your prefixes, in a .backups folder.
+- **Scheduled backups** (Settings, Prefix backups): every game's prefix daily, weekly or monthly,
+  with Proton Manager closed too, into a folder you choose (another drive, say), keeping the
+  newest few of each. Games unchanged since their last backup are skipped. **Back up all** does
+  the same at once, and can be cancelled.
+- **Removing a game** can also delete its prefix (unless another game or launcher uses it) and
+  its backups. Keep the backups, and when you add the game again its prefix can be **restored
+  from one**, saves and settings included, or from a backup file kept anywhere else. Its backups
+  are found by its program, its game folder, the program's file name, its Steam game or its
+  name, so it's found even under another name or installed somewhere else.
+- Per-game panel: Proton, MangoHud/GameMode/OptiScaler, launch options, program, arguments,
+  and **cover art** to choose from (Steam, SteamGridDB, Heroic's, or a picture of your own;
+  add a free SteamGridDB key in Settings for many more).
+- **ProtonDB ratings** on every game. Each game is matched to its Steam store page (you can
+  change the match, mark it as not on Steam, or rename the game to its Steam name).
+- Play time and last played, sorting by name or last played, and search.
+
+### Game settings
+- **Sort by** name, launcher, Proton, what needs attention, or how many launch settings a game has.
+- Games you added show their cover where they had no icon.
+
+### System tray and startup
+- **Show in the system tray**: open Proton Manager, play a recent game, stop a running one, or
+  quit, from the tray. Closing the window can keep it running there.
+- **Start when I log in**, opening the window, minimized, or **only in the system tray**.
+- Opening Proton Manager while it's already running brings its window back.
+
+### Proton builds
+- Proton Manager's games use Steam's copy of each build, shown on the build's card
+  ("Proton Manager · 11"), with its own pick under **New games use**.
+- **Uninstall…** lets you choose which copies to remove (just Heroic's, say). Games still on
+  them, Proton Manager's included, are moved to the build you pick.
+
+### Everywhere
+- Launchers that aren't installed aren't mentioned anywhere, even if their settings folder was
+  left behind. With only Steam, the Games page says what Add a game is for.
+- A change made anywhere shows on every screen straight away: in Proton Manager, in Steam or
+  Heroic, from the tray, or by the background service.
+- Proton Manager tidies up after itself: pictures and logs of games you removed, downloads an
+  interrupted install left, and cache entries nothing asks for any more.
+- ProtonDB ratings that couldn't be fetched (offline, say) are tried again next time instead of
+  showing "No rating" for days.
+- Changes saved at the same moment from two places no longer overwrite each other, and Steam's
+  settings files are never rewritten unless they were read exactly.
+
 ## [1.4.1] - 2026-12-16 — Games table fills wide screens
 
 ### Games

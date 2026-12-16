@@ -18,6 +18,8 @@ pub struct Ctx {
     pub sys_tools: Vec<PathBuf>,
     /// Refuse to edit Steam/Heroic files while they run. Off in tests.
     pub check_running: bool,
+    /// Only count a launcher whose program is installed (not just its leftover settings). Off in tests.
+    pub check_installed: bool,
     /// Where the pacman package installs the app (/usr/bin/proton-manager).
     pub package_bin: PathBuf,
 }
@@ -33,6 +35,7 @@ impl Ctx {
             runtime_dir,
             sys_tools: vec!["/usr/share/steam/compatibilitytools.d".into()],
             check_running: true,
+            check_installed: true,
             package_bin: "/usr/bin/proton-manager".into(),
             home,
         }
@@ -47,9 +50,110 @@ impl Ctx {
         self.home.join(".config/proton-prefix-sync/settings.json")
     }
 
+    /// Is this launcher (steam, heroic, lutris or faugus) installed: its program, natively or as a
+    /// Flatpak, and its data folder? A launcher that was uninstalled often leaves its folder behind.
+    pub fn installed(&self, launcher: &str) -> bool {
+        let (data, bins, flatpak): (PathBuf, &[&str], &str) = match launcher {
+            "steam" => (self.steam.clone(), &["steam"], "com.valvesoftware.Steam"),
+            "heroic" => (self.heroic.clone(), &["heroic"], "com.heroicgameslauncher.hgl"),
+            "lutris" => (self.home.join(".local/share/lutris"), &["lutris"], "net.lutris.Lutris"),
+            "faugus" => (self.home.join(".config/faugus-launcher"), &["faugus-launcher"], "io.github.Faugus.faugus-launcher"),
+            _ => return false,
+        };
+        if !self.check_installed {
+            return data.is_dir();
+        }
+        let program = bins.iter().any(|b| which(b).is_some())
+            || [PathBuf::from("/var/lib/flatpak/app"), self.home.join(".local/share/flatpak/app")].iter().any(|d| d.join(flatpak).is_dir())
+            || self.desktop_entry(launcher);
+        // Lutris and Faugus make their folders on first start; their games live there.
+        program && (data.is_dir() || launcher == "lutris" || launcher == "faugus")
+    }
+
+    /// A menu entry for the launcher: how AppImages (Heroic's, often) show they're installed.
+    fn desktop_entry(&self, launcher: &str) -> bool {
+        let dirs = [self.home.join(".local/share/applications"), PathBuf::from("/usr/share/applications")];
+        dirs.iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().filter_map(|e| e.ok())).any(|e| {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            n.ends_with(".desktop")
+                && match launcher {
+                    // Heroic names its game shortcuts after the games, so any "heroic" entry is Heroic itself.
+                    "heroic" => n.contains("heroic"),
+                    "steam" => n == "steam.desktop",
+                    "lutris" => n == "net.lutris.lutris.desktop" || n == "lutris.desktop",
+                    "faugus" => n == "faugus-launcher.desktop" || n.contains("faugus.faugus-launcher"),
+                    _ => false,
+                }
+        })
+    }
+
     pub fn state_dir(&self) -> PathBuf {
         self.home.join(".local/state/proton-manager")
     }
+}
+
+/// Days since 1970-01-01 of a calendar date (proleptic Gregorian).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+
+/// Unix seconds of an ISO 8601 time: "2026-08-23T07:14:40.432Z", "…+02:00", or without a zone
+/// ("2026-12-16T20:00:00.123456", as Python writes it), which is local time.
+pub fn iso_time(s: &str) -> Option<u64> {
+    let (date, time) = s.trim().split_once(['T', ' '])?;
+    let mut d = date.split('-');
+    let (y, mo, da): (i64, i64, i64) = (d.next()?.parse().ok()?, d.next()?.parse().ok()?, d.next()?.parse().ok()?);
+    if d.next().is_some() {
+        return None;
+    }
+    let (clock, offset) = if let Some(c) = time.strip_suffix(['Z', 'z']) {
+        (c, Some(0))
+    } else if let Some(i) = time.rfind(['+', '-']) {
+        let (h, m) = match time[i + 1..].split_once(':') {
+            Some((h, m)) => (h, m),
+            None if time.len() - i - 1 == 4 => time[i + 1..].split_at(2),
+            None => (&time[i + 1..], "0"),
+        };
+        let off = h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60;
+        (&time[..i], Some(if &time[i..=i] == "-" { -off } else { off }))
+    } else {
+        (time, None)
+    };
+    let mut t = clock.split('.').next()?.split(':');
+    let (h, mi): (i64, i64) = (t.next()?.parse().ok()?, t.next()?.parse().ok()?);
+    let sec: i64 = t.next().map_or(Some(0), |s| s.parse().ok())?;
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&da) || !(0..24).contains(&h) || !(0..60).contains(&mi) || !(0..=60).contains(&sec) {
+        return None;
+    }
+    let secs = match offset {
+        Some(o) => days_from_civil(y, mo, da) * 86_400 + h * 3600 + mi * 60 + sec - o,
+        None => {
+            // SAFETY: tm is plain data; mktime only reads and normalises it.
+            let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+            tm.tm_year = (y - 1900) as i32;
+            tm.tm_mon = (mo - 1) as i32;
+            tm.tm_mday = da as i32;
+            tm.tm_hour = h as i32;
+            tm.tm_min = mi as i32;
+            tm.tm_sec = sec as i32;
+            tm.tm_isdst = -1;
+            (unsafe { libc::mktime(&mut tm) }) as i64
+        }
+    };
+    u64::try_from(secs).ok()
+}
+
+/// A Unix time as local "2026-12-16 20.31.05" (fit for a file name).
+pub fn local_stamp(t: u64) -> String {
+    let tt = t as libc::time_t;
+    // SAFETY: localtime_r fills the tm we own.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&tt, &mut tm) };
+    format!("{:04}-{:02}-{:02} {:02}.{:02}.{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
 
 /// One Proton option turned on for every game.
@@ -107,10 +211,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load(ctx: &Ctx) -> Settings {
-        fs::read_to_string(ctx.settings_path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        fs::read_to_string(ctx.settings_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
     pub fn save(&self, ctx: &Ctx) -> Result<()> {
@@ -124,20 +225,29 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
+    // A temp name of its own per write, so two writes of one file at once can't mix.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp = path.with_file_name(format!(
-        "{}.tmp-ppm",
-        path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        "{}.tmp-ppm-{}-{}",
+        path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    {
+    let r = (|| -> Result<()> {
         let mut f = fs::File::create(&tmp).with_context(|| format!("writing {}", tmp.display()))?;
-        f.write_all(data)?;
+        f.write_all(data).with_context(|| format!("writing {}", tmp.display()))?;
         f.sync_all()?;
+        drop(f);
+        if let Ok(meta) = fs::metadata(path) {
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(meta.permissions().mode()))?;
+        }
+        fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))
+    })();
+    if r.is_err() {
+        // a full disk, say: don't leave the half-written copy behind
+        let _ = fs::remove_file(&tmp);
     }
-    if let Ok(meta) = fs::metadata(path) {
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(meta.permissions().mode()))?;
-    }
-    fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
-    Ok(())
+    r
 }
 
 /// Keep one copy of a file from before Proton Manager's first change to it.
@@ -155,18 +265,14 @@ pub fn read_lossy(path: &Path) -> Option<String> {
 
 /// Sorted subdirectories of a folder (missing folder: none).
 pub fn subdirs(dir: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = fs::read_dir(dir)
-        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect())
-        .unwrap_or_default();
+    let mut v: Vec<PathBuf> = fs::read_dir(dir).map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
     v.sort();
     v
 }
 
 pub fn which(cmd: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(cmd)).find(|p| {
-        fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
-    })
+    std::env::split_paths(&path).map(|d| d.join(cmd)).find(|p| fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false))
 }
 
 /// (pid, comm, argv0 basename) of running processes.
@@ -209,4 +315,24 @@ pub fn spawn_detached(prog: &Path, args: &[&str]) -> std::io::Result<()> {
         });
     }
     cmd.spawn().map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iso_times() {
+        assert_eq!(iso_time("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(iso_time("2026-08-23T07:14:40.432Z"), Some(1787469280));
+        assert_eq!(iso_time("2026-12-16T20:00:00+02:00"), Some(1797444000));
+        assert_eq!(iso_time("2000-02-29T12:00:00-0530"), Some(951845400));
+        assert_eq!(iso_time("2024-03-01 00:00:00Z"), Some(1709251200));
+        for bad in ["", "2026-13-01T00:00:00Z", "2026-12-16", "yesterday", "2026-12-16T25:00:00Z"] {
+            assert_eq!(iso_time(bad), None, "{bad}");
+        }
+        // Without a zone it's local time: the same instant local_stamp shows.
+        let t = iso_time("2026-12-01T18:30:00.250000").unwrap();
+        assert_eq!(local_stamp(t), "2026-12-01 18.30.00");
+    }
 }

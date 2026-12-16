@@ -1,4 +1,5 @@
-import { api, key, type Build, type Found, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
+import { open as openFile } from "@tauri-apps/plugin-dialog";
+import { type BackupProgress, bytes, type InstallerExit, api, key, type LibraryInfo, type Rating, type GameExit, type PrefixEvent, type Build, type Found, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
 
 /** One Proton build, with each launcher's own copy of it (same folder name). */
 export interface Group {
@@ -7,7 +8,7 @@ export interface Group {
   copies: Build[];
 }
 
-export type View = { name: "games" } | { name: "builds" } | { name: "launch" } | { name: "build"; dir: string } | { name: "settings" } | { name: "guide"; build?: string } | { name: "install"; source?: string };
+export type View = { name: "library" } | { name: "games" } | { name: "builds" } | { name: "launch" } | { name: "build"; dir: string } | { name: "settings" } | { name: "guide"; build?: string } | { name: "install"; source?: string };
 
 export type Wrap = "mangohud" | "gamemode" | "optiscaler" | "mlfg";
 export const WRAP_NAMES: Record<Wrap, string> = { mangohud: "MangoHud", gamemode: "GameMode", optiscaler: "OptiScaler", mlfg: "ML frame generation" };
@@ -15,10 +16,20 @@ const WRAPS: Wrap[] = ["mangohud", "gamemode", "optiscaler", "mlfg"];
 /** optiscaler holds the value to write (or false to take it off). */
 export interface PendingWrap { target: Target; name: string; mangohud?: boolean; gamemode?: boolean; optiscaler?: string | false; mlfg?: boolean }
 
+/** A checkbox in a confirm dialog (see choose()). */
+export interface AskOption {
+  id: string;
+  label: string;
+  hint?: string;
+  checked: boolean;
+  disabled?: boolean;
+}
+
 export interface Ask {
   title: string;
   body: string;
   confirm: string;
+  options?: AskOption[];
   resolve: (ok: boolean) => void;
 }
 
@@ -27,7 +38,16 @@ class AppState {
   /** A setting to add in Launch settings when it opens (from the guide). */
   stageVar = $state<{ key: string; value: string } | null>(null);
   loading = $state(true);
-  view = $state<View>({ name: "games" });
+  view = $state<View>({ name: "library" });
+  /** Proton Manager's own library, its import candidates and what's running. */
+  lib = $state<LibraryInfo | null>(null);
+  running = $derived(new Set(this.lib?.running ?? []));
+  /** The library as covers or a list (remembered). */
+  libView = $state<"grid" | "list">(localStorage.getItem("pm.libView") === "list" ? "list" : "grid");
+  /** The game whose settings are open beside the library. */
+  libOpen = $state<string | null>(null);
+  /** Library games whose new prefix is being created. */
+  creating = $state<Set<string>>(new Set());
   activityOpen = $state(false);
   selected = $state<Set<string>>(new Set());
   syncing = $state(false);
@@ -36,13 +56,13 @@ class AppState {
   /** While syncing: how many prefixes it set out to update, and the game being updated now. */
   syncTotal = $state(0);
   syncCurrent = $state("");
+  /** Per-game live sync state ("updating" | "updated" | "failed"), by key(). */
   live = $state<Record<string, string>>({});
   /** Prefix updates finished in this run, and how many it has (the list may have been slightly out of date when it started). */
   syncDone = $derived(Object.values(this.live).filter((s) => s === "updated" || s === "failed").length);
   syncOf = $derived(Math.max(this.syncTotal, Object.keys(this.live).length));
   /** What the "Working…" badge says. */
   busyText = $state("");
-  /** Per-game live sync state ("updating" | "updated" | "failed"), by key(). */
   log = $state<{ at: Date; text: string; tone: "ok" | "bad" | "info" }[]>([]);
   toast = $state<{ text: string; tone: "ok" | "bad" } | null>(null);
   ask = $state<Ask | null>(null);
@@ -50,7 +70,6 @@ class AppState {
   /** Running or finished installs, newest first. */
   installs = $state<InstallEvent[]>([]);
   updates = $state<UpdateInfo[]>([]);
-  /** The build the uninstall dialog is open for. */
   /** The build (all its copies, or one) the uninstall dialog is open for. */
   removing = $state<Build[] | null>(null);
 
@@ -110,16 +129,161 @@ class AppState {
     }
   }
 
-  async refresh() {
+  #libSeq = 0;
+  async loadLibrary() {
+    // Loads can overlap: only the newest one's answer is used, so an older one can't undo a change.
+    const seq = ++this.#libSeq;
     try {
-      this.ov = await api.overview();
+      const lib = await api.libraryInfo();
+      if (seq === this.#libSeq) this.lib = lib;
+    } catch (e) {
+      if (seq === this.#libSeq) this.fail(e);
+    }
+    void this.loadRatings();
+  }
+
+  /** ProtonDB ratings for the library's games, by key (cached on disk for a few days). */
+  ratings = $state<Record<string, Rating>>({});
+  #rating = false;
+  async loadRatings() {
+    if (this.#rating) return;
+    const games = this.games.filter((g) => g.src === "steam" || g.src === "pm");
+    if (!games.length) return;
+    this.#rating = true;
+    try {
+      const appid = (g: Game) => (g.src === "steam" ? g.id : this.lib?.games.find((x) => x.id === g.id)?.steam_appid || undefined);
+      this.ratings = await api.protondbRatings(games.map((g) => ({ key: key(g), name: g.name, appid: appid(g) })));
+      // Steam matches found just now were saved with the game: pick them up.
+      if (this.lib?.games.some((x) => !x.steam_appid && this.ratings[`pm:${x.id}`]?.appid)) this.lib = await api.libraryInfo();
+    } catch {
+      // Ratings are a nicety; no network just means no tags.
+    } finally {
+      this.#rating = false;
+    }
+  }
+
+  /** Start a game: Steam's through Steam, Proton Manager's in-house. */
+  async play(g: Game) {
+    try {
+      await api.play(g.src, g.id);
+      this.flash(g.src === "steam" ? `Starting ${g.name} through Steam…` : `Starting ${g.name}…`);
+      this.note(`Started ${g.name}${g.src === "steam" ? " (through Steam)" : ""}`, "ok");
+      if (g.src === "pm" && this.lib) this.lib = { ...this.lib, running: [...this.lib.running, g.id] };
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  /** Stop a game Proton Manager started (and everything it started). */
+  async stop(g: { id: string; name: string }) {
+    try {
+      await api.stopGame(g.id);
+      this.note(`Stopped ${g.name}`, "ok");
+    } catch (e) {
+      this.fail(e);
+    }
+    void this.loadLibrary();
+  }
+
+  /** Is this launcher (steam, heroic, lutris, faugus) installed? Others aren't mentioned anywhere. */
+  has(launcher: string): boolean {
+    return this.ov?.installed?.includes(launcher) ?? false;
+  }
+
+  /** A prefix backup or restore under way (it carries on when its panel closes): the game, and the backup restored ("" while backing up). */
+  prefixJob = $state<{ id: string; file: string } | null>(null);
+
+  /** For testing (PM_START): a library dialog to open: import, add or install. */
+  libDialog = $state("");
+
+  /** Pick an installer of yours (setup.exe, .msi) and run it, and nothing more: you install the
+   *  game wherever you like, then add it as a game you have. */
+  async runInstaller() {
+    const last = localStorage.getItem("pm.installerDir") ?? undefined;
+    const file = await openFile({ title: "Run an installer", defaultPath: last, filters: [{ name: "Installers", extensions: ["exe", "msi"] }, { name: "All files", extensions: ["*"] }] });
+    if (typeof file !== "string") return;
+    localStorage.setItem("pm.installerDir", file.slice(0, file.lastIndexOf("/")) || "/");
+    try {
+      await api.runInstaller(file);
+      this.note(`Running ${file.split("/").pop()}: install the game wherever you like, then add it with Add a game`, "ok");
+      this.flash("Installer started");
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  onInstallerExit(e: InstallerExit) {
+    this.note(`${e.file.split("/").pop()} has closed. To play what it installed, add it with Add a game.`, "ok");
+  }
+
+  onGameExit(e: GameExit) {
+    const name = this.lib?.games.find((g) => g.id === e.id)?.name ?? e.id;
+    const mins = Math.round(e.seconds / 60);
+    this.note(`${name} closed after ${mins < 1 ? "less than a minute" : `${mins} min`}${e.code ? ` (exit code ${e.code})` : ""}`, e.code ? "bad" : "info");
+    void this.loadLibrary();
+  }
+
+  onPrefixCreated(e: PrefixEvent) {
+    const s = new Set(this.creating);
+    s.delete(e.id);
+    this.creating = s;
+    if (e.ok) this.note(`Created the prefix for ${e.name}`, "ok");
+    else this.fail(`Creating the prefix for ${e.name} failed: ${e.error}`);
+    void this.refresh();
+  }
+
+  /** The folder of a build for Proton Manager's games: any copy works, so the first there is. */
+  dirForLibrary(g: Group): string | undefined {
+    return (this.copyFor(g, "steam") ?? this.copyFor(g, "heroic") ?? g.copies[0])?.dir;
+  }
+
+  /** What changes_stamp said at the last refresh: when it moves, something changed on disk. */
+  stamp = $state(0);
+  #seq = 0;
+  #soon: ReturnType<typeof setTimeout> | null = null;
+
+  /** Refresh shortly (changes made one after another are picked up together). */
+  refreshSoon() {
+    if (this.#soon) clearTimeout(this.#soon);
+    this.#soon = setTimeout(() => {
+      this.#soon = null;
+      void this.refresh();
+    }, 250);
+  }
+
+  /** Check whether anything changed on disk since the last refresh, and refresh if so. */
+  async checkChanged() {
+    try {
+      const s = await api.changesStamp();
+      if (s !== this.stamp) await this.refresh();
+    } catch {
+      // only a check
+    }
+  }
+
+  async refresh() {
+    if (this.#soon) {
+      clearTimeout(this.#soon);
+      this.#soon = null;
+    }
+    const seq = ++this.#seq;
+    void this.loadLibrary();
+    try {
+      // Taken first: anything changing while this reads is seen by the next check.
+      const stamp = await api.changesStamp().catch(() => 0);
+      const ov = await api.overview();
+      // An older refresh finishing after a newer one mustn't put its older picture back.
+      if (seq !== this.#seq) return;
+      this.stamp = stamp;
+      this.ov = ov;
+      void this.loadRatings();
       // builds may have changed (installed, copied, removed, switched variant): re-check which need updating,
       // from the cached release lists (GitHub is asked at most every 20 minutes)
       void this.checkUpdates(false, true);
       const keys = new Set(this.games.map(key));
       this.selected = new Set([...this.selected].filter((k) => keys.has(k)));
     } catch (e) {
-      this.fail(e);
+      if (seq === this.#seq) this.fail(e);
     } finally {
       this.loading = false;
     }
@@ -160,7 +324,54 @@ class AppState {
     });
   }
 
-  /** Before writing launcher files: Steam must be closed for Steam games, Heroic for Heroic games. */
+  /** A confirm dialog with checkboxes: which were ticked (by id), or null if cancelled. */
+  choose(title: string, body: string, confirm: string, options: AskOption[]): Promise<Record<string, boolean> | null> {
+    return new Promise((resolve) => {
+      this.ask = {
+        title,
+        body,
+        confirm,
+        options,
+        resolve: (ok) => resolve(ok ? Object.fromEntries((this.ask?.options ?? options).map((o) => [o.id, o.checked && !o.disabled])) : null),
+      };
+    });
+  }
+
+  /** Back up all under way: how far along (null when none is). */
+  backupProgress = $state<BackupProgress | null>(null);
+  /** Moves on whenever backups were made, restored or deleted, so lists of them reload. */
+  backupsChanged = $state(0);
+
+  /** Back up every game's prefix now, as the schedule does. */
+  async backupAllNow() {
+    if (this.backupProgress) return;
+    this.backupProgress = { done: 0, total: 0, name: "" };
+    try {
+      const r = await api.backupAll();
+      if (r.error) this.fail(r.error);
+      else {
+        const parts = [`${r.made} backed up${r.made ? ` (${bytes(r.size)})` : ""}`];
+        if (r.unchanged) parts.push(`${r.unchanged} unchanged since their last backup`);
+        if (r.failed.length) parts.push(`${r.failed.length} failed`);
+        if (r.skipped.length) parts.push(`${r.skipped.length} skipped`);
+        const text = `${r.cancelled ? "Backups cancelled" : "Prefix backups"}: ${parts.join(", ")}`;
+        this.flash(text, r.failed.length ? "bad" : "ok");
+        this.note(text, r.failed.length ? "bad" : "ok");
+        for (const f of r.failed) this.note(`Backup failed: ${f}`, "bad");
+        for (const s of r.skipped) this.note(`Not backed up: ${s}`);
+      }
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.backupProgress = null;
+      this.backupsChanged++;
+    }
+  }
+
+  onBackupProgress(p: BackupProgress) {
+    if (this.backupProgress) this.backupProgress = p;
+  }
+
   /** MangoHud / GameMode toggles waiting for Steam or Heroic to close, by game key. */
   pendingWraps = $state<Record<string, PendingWrap>>({});
   pendingWrapCount = $derived(Object.values(this.pendingWraps).reduce((n, p) => n + WRAPS.filter((w) => p[w] !== undefined).length, 0));
@@ -230,7 +441,8 @@ class AppState {
   /** Flip MangoHud or GameMode for one game: at once if its launcher is closed, otherwise queued. */
   async toggleWrap(g: Game, w: Wrap) {
     const on = !this.wrapOn(g, w);
-    const running = g.src === "steam" ? this.ov?.steam_running : this.ov?.heroic_running;
+    // Proton Manager's own games are written straight away: no launcher to close
+    const running = g.src === "steam" ? this.ov?.steam_running : g.src === "heroic" ? this.ov?.heroic_running : false;
     if (running || this.pendingWraps[key(g)]) {
       this.queueWrap(g, w, on);
       return;

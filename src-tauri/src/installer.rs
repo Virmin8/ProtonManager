@@ -1,8 +1,8 @@
 //! Installing, updating and removing Proton builds, straight from each project's releases
 //! (no ProtonPlus / ProtonUp-Qt). Builds go to Steam's compatibilitytools.d, which Heroic reads too.
 
-use crate::ctx::{read_lossy, subdirs, write_atomic, Ctx};
-use anyhow::{anyhow, bail, Context, Result};
+use crate::ctx::{Ctx, read_lossy, subdirs, write_atomic};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, Sha512};
 use std::fs::{self, File};
@@ -161,10 +161,7 @@ impl Release {
     /// The archive for a variant (None when this release doesn't have it).
     pub fn archive(&self, src: &Source, variant: &str) -> Option<&Asset> {
         let v = src.variants.iter().find(|v| v.id == variant)?;
-        v.assets
-            .iter()
-            .map(|t| t.replace("{tag}", &self.tag_name))
-            .find_map(|n| self.assets.iter().find(|a| a.name == n))
+        v.assets.iter().map(|t| t.replace("{tag}", &self.tag_name)).find_map(|n| self.assets.iter().find(|a| a.name == n))
     }
 
     /// The checksum file published next to an archive, if any.
@@ -180,12 +177,14 @@ impl Release {
     pub fn bad(&self) -> bool {
         let title = self.name.as_deref().unwrap_or("");
         let first = self.body.as_deref().unwrap_or("").lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
-        let re = regex::Regex::new(r"(?i)\b(bugged|do not use|don'?t use|revoked|retracted|withdrawn|pulled)\b").unwrap();
-        re.is_match(title) || re.is_match(first)
+        static BAD: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\b(bugged|do not use|don'?t use|revoked|retracted|withdrawn|pulled)\b").unwrap());
+        BAD.is_match(title) || BAD.is_match(first)
     }
 
     pub fn usable(&self, src: &Source) -> bool {
-        !src.exclude.iter().any(|x| self.tag_name.to_lowercase().contains(x)) && self.archive(src, X86).or_else(|| src.variants.iter().find_map(|v| self.archive(src, v.id))).is_some()
+        !src.exclude.iter().any(|x| self.tag_name.to_lowercase().contains(x))
+            && self.archive(src, X86).or_else(|| src.variants.iter().find_map(|v| self.archive(src, v.id))).is_some()
     }
 }
 
@@ -204,21 +203,18 @@ pub(crate) fn cache_dir(ctx: &Ctx) -> PathBuf {
 }
 
 pub(crate) fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(20)))
-        .timeout_recv_response(Some(Duration::from_secs(60)))
-        .build()
-        .into()
+    ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(20))).timeout_recv_response(Some(Duration::from_secs(60))).build().into()
 }
 
 /// A source's releases, newest first; cached for 20 minutes (GitHub allows 60 requests an hour).
 pub fn releases(ctx: &Ctx, src: &Source, force: bool) -> Result<Vec<Release>> {
     let cache = cache_dir(ctx).join("releases").join(format!("{}.json", src.id));
     let cached: Option<Cached> = read_lossy(&cache).and_then(|t| serde_json::from_str(&t).ok());
-    if let Some(c) = &cached {
-        if !force && now().saturating_sub(c.fetched) < 20 * 60 {
-            return Ok(c.releases.clone());
-        }
+    if let Some(c) = &cached
+        && !force
+        && now().saturating_sub(c.fetched) < 20 * 60
+    {
+        return Ok(c.releases.clone());
     }
     let url = format!("https://api.github.com/repos/{}/releases?per_page=40", src.repo);
     let fetched: Result<Vec<Release>> = (|| {
@@ -325,15 +321,15 @@ pub fn in_use(dir: &Path) -> bool {
             continue;
         }
         let p = e.path();
-        if let Ok(exe) = fs::read_link(p.join("exe")) {
-            if exe.starts_with(dir) {
-                return true;
-            }
+        if let Ok(exe) = fs::read_link(p.join("exe"))
+            && exe.starts_with(dir)
+        {
+            return true;
         }
-        if let Ok(cmd) = fs::read(p.join("cmdline")) {
-            if cmd.split(|b| *b == 0).any(|a| String::from_utf8_lossy(a).starts_with(&inside)) {
-                return true;
-            }
+        if let Ok(cmd) = fs::read(p.join("cmdline"))
+            && cmd.split(|b| *b == 0).any(|a| String::from_utf8_lossy(a).starts_with(&inside))
+        {
+            return true;
         }
     }
     false
@@ -410,12 +406,7 @@ fn download(url: &str, to: &Path, size: u64, progress: &mut dyn FnMut(Progress))
         .build()
         .call()
         .with_context(|| format!("downloading {url}"))?;
-    let total = resp
-        .headers()
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(size);
+    let total = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(size);
     let reader = resp.into_body().into_with_config().limit(u64::MAX).reader();
     save_stream(reader, to, total, progress)
 }
@@ -448,10 +439,7 @@ pub fn unpack(archive: &Path, into: &Path, progress: &mut dyn FnMut(Progress)) -
     if into.join("proton").is_file() {
         return Ok(into.to_path_buf());
     }
-    subdirs(into)
-        .into_iter()
-        .find(|d| d.join("proton").is_file())
-        .ok_or_else(|| anyhow!("the archive doesn't contain a Proton build"))
+    subdirs(into).into_iter().find(|d| d.join("proton").is_file()).ok_or_else(|| anyhow!("the archive doesn't contain a Proton build"))
 }
 
 fn steam_vdf(name: &str) -> String {
@@ -539,7 +527,8 @@ pub fn install(ctx: &Ctx, req: &InstallRequest, progress: &mut dyn FnMut(Progres
     let dests = dests(ctx, req)?;
     let first = &dests[0];
     fs::create_dir_all(first)?;
-    let dl = cache_dir(ctx).join("downloads").join(&asset.name);
+    // Named per process: the app and the hourly updater may fetch the same release at once.
+    let dl = cache_dir(ctx).join("downloads").join(format!("{}-{}", std::process::id(), asset.name));
     let tmp = first.join(format!(".pm-tmp-{}-{}", std::process::id(), now()));
     let meta = Meta { source: src.id.into(), tag: rel.tag_name.clone(), variant: req.variant.clone(), latest: req.latest, installed_at: now() };
     let result = (|| -> Result<PathBuf> {
@@ -603,13 +592,7 @@ pub fn add_to_launcher(ctx: &Ctx, dir: &Path, launcher: &str) -> Result<PathBuf>
         bail!("{} already has {}", launcher, name.to_string_lossy());
     }
     let id = identify(dir);
-    let meta = Meta {
-        source: id.source.unwrap_or_default(),
-        tag: id.tag,
-        variant: id.variant,
-        latest: id.latest,
-        installed_at: now(),
-    };
+    let meta = Meta { source: id.source.unwrap_or_default(), tag: id.tag, variant: id.variant, latest: id.latest, installed_at: now() };
     copy_into(dir, &target, id.latest, &meta)?;
     Ok(target)
 }
@@ -685,8 +668,7 @@ pub fn updates(ctx: &Ctx, force: bool) -> (Vec<UpdateInfo>, Vec<String>) {
                 let current = rels.iter().find(|r| r.tag_name == id.tag);
                 let current_bad = current.is_some_and(Release::bad);
                 // Never step back to an older release unless the installed one is marked broken.
-                let current_newer = current.is_some()
-                    && rels.iter().position(|r| r.tag_name == id.tag) < rels.iter().position(|r| r.tag_name == n.tag_name);
+                let current_newer = current.is_some() && rels.iter().position(|r| r.tag_name == id.tag) < rels.iter().position(|r| r.tag_name == n.tag_name);
                 let tag_change = n.tag_name != id.tag && (current_bad || !current_newer);
                 if !tag_change && !variant_change {
                     continue;
@@ -783,7 +765,16 @@ mod tests {
     #[test]
     fn picks_assets() {
         let ge = source("ge").unwrap();
-        let r = rel("GE-Proton11-18", &["GE-Proton11-18-aarch64.tar.gz", "GE-Proton11-18-x86_64.tar.gz", "GE-Proton11-18-x86_64.sha512sum", "GE-Proton11-18.tar.gz", "GE-Proton11-18.sha512sum"]);
+        let r = rel(
+            "GE-Proton11-18",
+            &[
+                "GE-Proton11-18-aarch64.tar.gz",
+                "GE-Proton11-18-x86_64.tar.gz",
+                "GE-Proton11-18-x86_64.sha512sum",
+                "GE-Proton11-18.tar.gz",
+                "GE-Proton11-18.sha512sum",
+            ],
+        );
         let a = r.archive(ge, X86).unwrap();
         assert_eq!(a.name, "GE-Proton11-18-x86_64.tar.gz");
         assert_eq!(r.checksum_for(&a.name).unwrap().name, "GE-Proton11-18-x86_64.sha512sum");
@@ -791,7 +782,14 @@ mod tests {
         assert_eq!(old.archive(ge, X86).unwrap().name, "GE-Proton9-1.tar.gz");
 
         let wl = source("wineland").unwrap();
-        let r = rel("wineland-11.0-20261211-hf1", &["proton-wineland-11.0-20261211-hf1-x86_64.tar.xz", "proton-wineland-11.0-20261211-hf1-x86_64.sha512sum", "proton-wineland-11.0-20261211-hf1-x86_64_wow64.tar.xz"]);
+        let r = rel(
+            "wineland-11.0-20261211-hf1",
+            &[
+                "proton-wineland-11.0-20261211-hf1-x86_64.tar.xz",
+                "proton-wineland-11.0-20261211-hf1-x86_64.sha512sum",
+                "proton-wineland-11.0-20261211-hf1-x86_64_wow64.tar.xz",
+            ],
+        );
         assert_eq!(r.archive(wl, "x86_64_wow64").unwrap().name, "proton-wineland-11.0-20261211-hf1-x86_64_wow64.tar.xz");
         assert!(r.archive(wl, "x86_64_v3").is_none());
         assert!(!rel("wineland-12-beta1", &["proton-wineland-12-beta1-x86_64.tar.xz"]).usable(wl));

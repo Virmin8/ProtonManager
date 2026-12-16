@@ -197,7 +197,7 @@
         <section class="card pad col" aria-labelledby="wins-h">
           <h2 id="wins-h">Which setting wins</h2>
           <ol class="wins">
-            <li>The game's own variables <span class="muted">(Steam launch options, Heroic settings)</span></li>
+            <li>The game's own variables <span class="muted">({[app.has("steam") && "Steam launch options", app.has("heroic") && "Heroic settings", "Proton Manager's game settings"].filter(Boolean).join(", ")})</span></li>
             {#if /wineland/i.test(b.name)}<li>Wineland's ~/.config/proton/config.ini <span class="muted">(per game, then global)</span></li>{/if}
             <li>Your defaults for this build</li>
             <li>Built into the build</li>

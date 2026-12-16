@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { api, key, type Game } from "./api";
+  import { api, key, launcherName, type Game } from "./api";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { app, WRAP_NAMES, type Group, type Wrap } from "./state.svelte";
   import { chips as upChips, fgChips, mlfgBlocker, optiscalerReason, rrChips, upgradePlan } from "./upscale";
 
   let search = $state("");
-  let launcher = $state<"all" | "steam" | "heroic">("all");
+  let launcher = $state<"all" | "steam" | "heroic" | "pm">("all");
   let onlyAttention = $state(false);
   let protonChoice = $state("__none");
   let updateAfter = $state(true);
@@ -14,24 +14,50 @@
   /** Groups opened or closed by hand (remembered); others open only when something needs attention. */
   let opened = $state<Record<string, boolean>>(JSON.parse(localStorage.getItem("pm.opened") ?? "{}"));
   $effect(() => localStorage.setItem("pm.groupBy", groupBy));
+  /** How games are ordered, within each group (remembered). */
+  type SortBy = "name" | "name-desc" | "launcher" | "proton" | "attention" | "settings";
+  const SORTS: Record<SortBy, string> = { name: "Name, A to Z", "name-desc": "Name, Z to A", launcher: "Launcher", proton: "Proton", attention: "Needs attention first", settings: "Most launch settings" };
+  let sortBy = $state<SortBy>(((s) => (s && s in SORTS ? s : "name"))(localStorage.getItem("pm.gamesSort")) as SortBy);
+  $effect(() => localStorage.setItem("pm.gamesSort", sortBy));
   $effect(() => localStorage.setItem("pm.opened", JSON.stringify(opened)));
 
   const stateOf = (g: Game) => app.live[key(g)] ?? g.state;
   const attention = (g: Game) => !["ok", "not-custom", "no-prefix", "updated"].includes(stateOf(g));
 
+  const byName = (a: Game, b: Game) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+  const LAUNCHERS: Game["src"][] = ["steam", "heroic", "pm"];
+  function order(a: Game, b: Game): number {
+    switch (sortBy) {
+      case "name-desc":
+        return byName(b, a);
+      case "launcher":
+        return LAUNCHERS.indexOf(a.src) - LAUNCHERS.indexOf(b.src) || byName(a, b);
+      case "proton":
+        return (a.tool_label || "~").localeCompare(b.tool_label || "~", undefined, { numeric: true }) || byName(a, b);
+      case "attention":
+        return Number(attention(b)) - Number(attention(a)) || byName(a, b);
+      case "settings":
+        return chips(b).count - chips(a).count || byName(a, b);
+      default:
+        return byName(a, b);
+    }
+  }
   const filtered = $derived(
-    app.games.filter((g) => {
-      if (launcher !== "all" && g.src !== launcher) return false;
-      if (onlyAttention && !attention(g)) return false;
-      const q = search.trim().toLowerCase();
-      return !q || g.name.toLowerCase().includes(q) || g.tool_label.toLowerCase().includes(q) || g.env.some(([k]) => k.toLowerCase().includes(q));
-    }),
+    app.games
+      .filter((g) => {
+        if (launcher !== "all" && g.src !== launcher) return false;
+        if (onlyAttention && !attention(g)) return false;
+        const q = search.trim().toLowerCase();
+        return !q || g.name.toLowerCase().includes(q) || g.tool_label.toLowerCase().includes(q) || g.env.some(([k]) => k.toLowerCase().includes(q));
+      })
+      .sort(order),
   );
   const allShownSelected = $derived(filtered.length > 0 && filtered.every((g) => app.selected.has(key(g))));
   const counts = $derived({
     all: app.games.length,
     steam: app.games.filter((g) => g.src === "steam").length,
     heroic: app.games.filter((g) => g.src === "heroic").length,
+    pm: app.games.filter((g) => g.src === "pm").length,
     attention: app.games.filter(attention).length,
   });
 
@@ -46,8 +72,10 @@
     return [...m.entries()]
       .map(([k, games]) => {
         const steam = games.filter((g) => g.src === "steam").length;
-        const sub = groupBy === "proton" ? [steam && `Steam ${steam}`, games.length - steam && `Heroic ${games.length - steam}`].filter(Boolean).join(" · ") : "";
-        return { id: `${groupBy}:${k}`, title: groupBy === "launcher" ? (k === "steam" ? "Steam" : "Heroic") : k, sub, games };
+        const heroic = games.filter((g) => g.src === "heroic").length;
+        const pm = games.length - steam - heroic;
+        const sub = groupBy === "proton" ? [steam && `Steam ${steam}`, heroic && `Heroic ${heroic}`, pm && `Proton Manager ${pm}`].filter(Boolean).join(" · ") : "";
+        return { id: `${groupBy}:${k}`, title: groupBy === "launcher" ? launcherName(k as Game["src"]) : k, sub, games };
       })
       .sort((a, b) => b.games.length - a.games.length);
   });
@@ -72,17 +100,17 @@
     try {
       await api.disableGlobalMangohud();
       app.note("MangoHud is no longer on for every game: each game's toggle decides", "ok");
-      app.flash("Done. Log out and back in (or restart) so Steam and Heroic start without it.");
+      app.flash(`Done. Log out and back in (or restart) so ${[app.has("steam") && "Steam", app.has("heroic") && "Heroic"].filter(Boolean).join(" and ") || "your games"} start without it.`);
       await app.refresh();
     } catch (e) {
       app.fail(e);
     }
   }
 
-  /** Launch settings as short chips: the first two, then "+N". MangoHud and GameMode have their own toggles. */
   /** Icons that failed to load: show the letter instead. */
   let broken = $state(new Set<string>());
-  /** Columns after the checkbox. */
+  /** A game's small picture: its icon, else its cover (games you add get only a cover). */
+  const thumb = (g: Game) => g.icon || g.cover;
   /** What the updaters on for this game replace its upscalers with: its own options over its build's. */
   function planOf(g: Game) {
     const b = app.builds.find((x) => x.dir === g.proton_dir);
@@ -98,6 +126,7 @@
 
   const buildByDir = $derived(new Map(app.builds.map((b) => [b.dir, b])));
 
+  /** A game's launch settings: how many, and a tooltip listing them. MangoHud and GameMode have their own toggles. */
   function chips(g: Game) {
     // Options on for all games that this game gets from its build (its own value wins).
     const global = Object.entries(buildByDir.get(g.proton_dir)?.global ?? {}).filter(([k]) => !g.env.some(([gk]) => gk === k));
@@ -144,17 +173,21 @@
     if (protonChoice === "__none" || !targets.length) return;
     const steamT = targets.filter((t) => t.src === "steam");
     const heroicT = targets.filter((t) => t.src === "heroic");
+    const pmT = targets.filter((t) => t.src === "pm");
+    let pmDir: string | null = null;
     // Which folder each launcher's games go to.
     let steamDir: string | null = null;
     let heroicDir: string | null = null;
     let label = "Steam's default";
     if (protonChoice.startsWith("s:")) {
       steamDir = protonChoice.slice(2);
+      pmDir = steamDir;
       label = app.builds.find((b) => b.dir === steamDir)?.display_name ?? steamDir;
     } else if (protonChoice.startsWith("g:")) {
       let g = app.groups.find((x) => x.name === protonChoice.slice(2));
       if (!g) return;
       label = g.label;
+      pmDir = app.dirForLibrary(g) ?? null;
       for (const [ts, id] of [[steamT, "steam"], [heroicT, "heroic"]] as const) {
         if (!ts.length) continue;
         const c = await app.ensureCopy(g, id);
@@ -171,6 +204,7 @@
       let n = 0;
       if (steamT.length) n += await api.setProton(steamT, steamDir);
       if (heroicT.length && !skipHeroic) n += await api.setProton(heroicT, heroicDir);
+      if (pmT.length && pmDir) n += await api.setProton(pmT, pmDir);
       app.note(`${n} game${n === 1 ? "" : "s"} switched to ${label}`, "ok");
       app.flash(`${n} game${n === 1 ? "" : "s"} switched to ${label}` + (skipHeroic && heroicT.length ? ` (${heroicT.length} Heroic skipped)` : ""));
       protonChoice = "__none";
@@ -188,14 +222,15 @@
 
 <div class="page">
   <header class="phead">
-    <div><h1 class="title">Games</h1><div class="small muted">Select games to switch their Proton, change launch settings or update prefixes, all at once.</div></div>
+    <div><h1 class="title">Game settings</h1><div class="small muted">Select games to switch their Proton, change launch settings or update prefixes, all at once.</div></div>
   </header>
       <section class="card games" aria-label="Games">
         <div class="card-head">
           <div class="seg" role="group" aria-label="Show">
             <button class:on={launcher === "all" && !onlyAttention} onclick={() => { launcher = "all"; onlyAttention = false; }}>All <span>{counts.all}</span></button>
             <button class:on={launcher === "steam" && !onlyAttention} onclick={() => { launcher = "steam"; onlyAttention = false; }}>Steam <span>{counts.steam}</span></button>
-            <button class:on={launcher === "heroic" && !onlyAttention} onclick={() => { launcher = "heroic"; onlyAttention = false; }}>Heroic <span>{counts.heroic}</span></button>
+            {#if counts.heroic}<button class:on={launcher === "heroic" && !onlyAttention} onclick={() => { launcher = "heroic"; onlyAttention = false; }}>Heroic <span>{counts.heroic}</span></button>{/if}
+            {#if counts.pm}<button class:on={launcher === "pm" && !onlyAttention} onclick={() => { launcher = "pm"; onlyAttention = false; }}>Proton Manager <span>{counts.pm}</span></button>{/if}
             {#if counts.attention}
               <button class="att" class:on={onlyAttention} onclick={() => { onlyAttention = !onlyAttention; launcher = "all"; }}>Needs attention <span>{counts.attention}</span></button>
             {/if}
@@ -210,6 +245,11 @@
               <option value="proton">Proton</option>
               <option value="launcher">Launcher</option>
               <option value="none">Nothing</option>
+            </select>
+          </label>
+          <label class="row small" style="gap:6px"><span class="muted">Sort by</span>
+            <select class="field sm" bind:value={sortBy}>
+              {#each Object.entries(SORTS) as [v, label] (v)}<option value={v}>{label}</option>{/each}
             </select>
           </label>
         </div>
@@ -261,7 +301,7 @@
           {@const waiting = app.pendingWraps[key(g)]?.[w] !== undefined}
           <input type="checkbox" class="switch sm" class:waiting
             aria-label={`${WRAP_NAMES[w]} for ${g.name}`}
-            title={waiting ? `Waiting for ${g.src === "steam" ? "Steam" : "Heroic"} to close` : `${WRAP_NAMES[w]} ${g[w] ? "on" : "off"}${hint ? `\n${hint}` : ""}`}
+            title={waiting ? `Waiting for ${launcherName(g.src)} to close` : `${WRAP_NAMES[w]} ${g[w] ? "on" : "off"}${hint ? `\n${hint}` : ""}`}
             checked={app.wrapOn(g, w)} disabled={app.busy}
             onchange={() => app.toggleWrap(g, w)} />
         {/snippet}
@@ -317,15 +357,15 @@
                       <td class="ck pin0"><input type="checkbox" aria-label={`Select ${g.name}`} checked={app.selected.has(key(g))} onchange={() => app.toggle(key(g))} /></td>
                       <th scope="row" class="name pin1">
                         <span class="ncell">
-                          {#if g.icon && !broken.has(g.icon)}
-                            <img class="gicon" src={convertFileSrc(g.icon)} alt="" loading="lazy" onerror={() => (broken = new Set([...broken, g.icon]))} />
+                          {#if thumb(g) && !broken.has(thumb(g))}
+                            <img class="gicon" src={convertFileSrc(thumb(g))} alt="" loading="lazy" onerror={() => (broken = new Set([...broken, thumb(g)]))} />
                           {:else}<span class="gicon none" aria-hidden="true">{g.name.slice(0, 1)}</span>{/if}
                           <span class="gname" title={g.name}>{g.name}</span>
                           {#if groupBy === "proton" && g.src === "steam" && !g.own_setting}<span class="small muted" title="Follows Steam's default Proton">default</span>{/if}
                         </span>
                       </th>
                       {#if groupBy !== "launcher"}
-                        <td class="c"><span class="src" class:heroic={g.src === "heroic"}>{g.src === "steam" ? "Steam" : "Heroic"}</span></td>
+                        <td class="c"><span class="src" class:heroic={g.src === "heroic"} class:pm={g.src === "pm"}>{g.src === "pm" ? "In-house" : launcherName(g.src)}</span></td>
                       {/if}
                       {#if groupBy !== "proton"}
                         <td class="nowrap" title={g.tool_label}>{g.tool_label || "—"}{#if g.src === "steam" && !g.own_setting}<span class="small muted"> · default</span>{/if}</td>
@@ -450,6 +490,7 @@
   .clr { margin-left: -8px; color: var(--accent-ink); text-decoration: underline; }
   .src { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: #eef1f6; color: var(--muted); }
   .src.heroic { background: #f3eefe; color: #5b3fa8; }
+  .src.pm { background: #e6f4ee; color: #1d6b48; }
   .okst { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ok); }
   tbody tr { cursor: default; }
 </style>

@@ -1,9 +1,9 @@
 //! Heroic: installed games, their Wine/Proton, environment variables and wrapper switches,
 //! all kept in GamesConfig/<app>.json (written by Heroic as JSON with 2-space indent).
 
-use crate::ctx::{backup_once, processes, read_lossy, subdirs, write_atomic, Ctx};
-use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Map, Value};
+use crate::ctx::{Ctx, backup_once, processes, read_lossy, subdirs, write_atomic};
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,10 +38,10 @@ pub fn installed(ctx: &Ctx) -> HashSet<String> {
     let mut ids = HashSet::new();
     if let Some(lib) = load(&h.join("sideload_apps/library.json")) {
         for g in lib["games"].as_array().into_iter().flatten() {
-            if g["is_installed"].as_bool() == Some(true) {
-                if let Some(a) = g["app_name"].as_str() {
-                    ids.insert(a.to_string());
-                }
+            if g["is_installed"].as_bool() == Some(true)
+                && let Some(a) = g["app_name"].as_str()
+            {
+                ids.insert(a.to_string());
             }
         }
     }
@@ -101,8 +101,18 @@ pub fn install_dirs(ctx: &Ctx) -> HashMap<String, PathBuf> {
     out
 }
 
-/// Each game's art in Heroic's image cache (named by the SHA-256 of its address), by app name.
+/// Each game's icon in Heroic's image cache (named by the SHA-256 of its address), by app name.
 pub fn icons(ctx: &Ctx) -> HashMap<String, PathBuf> {
+    art(ctx, &["art_icon", "art_square", "art_cover"])
+}
+
+/// Each game's cover (portrait box art where there is one), by app name.
+pub fn covers(ctx: &Ctx) -> HashMap<String, PathBuf> {
+    art(ctx, &["art_square", "art_cover"])
+}
+
+/// The first of these art fields found on disk, by app name.
+pub(crate) fn art(ctx: &Ctx, keys: &[&str]) -> HashMap<String, PathBuf> {
     use sha2::{Digest, Sha256};
     let h = &ctx.heroic;
     let mut out = HashMap::new();
@@ -111,7 +121,7 @@ pub fn icons(ctx: &Ctx) -> HashMap<String, PathBuf> {
         if out.contains_key(app) {
             return;
         }
-        for k in ["art_icon", "art_square", "art_cover"] {
+        for k in keys {
             let Some(url) = v[k].as_str().filter(|u| !u.is_empty()) else { continue };
             let local = url.strip_prefix("file://").map(PathBuf::from).filter(|p| p.is_file());
             let cached = h.join("images-cache").join(format!("{:x}", Sha256::digest(url.as_bytes())));
@@ -210,10 +220,7 @@ fn env_of(cfg: &Value) -> Vec<(String, String)> {
 }
 
 fn gamescope_on(cfg: &Value) -> bool {
-    cfg["gamescope"]
-        .as_object()
-        .map(|g| g.iter().any(|(k, v)| k.starts_with("enable") && v.as_bool() == Some(true)))
-        .unwrap_or(false)
+    cfg["gamescope"].as_object().map(|g| g.iter().any(|(k, v)| k.starts_with("enable") && v.as_bool() == Some(true))).unwrap_or(false)
 }
 
 pub fn games(ctx: &Ctx) -> Vec<HeroicGame> {
@@ -263,7 +270,8 @@ fn heroic_main_pids() -> Vec<i32> {
                 return None;
             }
             let named = comm == "heroic" || a0 == "heroic" || a0 == "heroic-games-launcher";
-            let electron = a0.starts_with("electron") && args.iter().skip(1).any(|a| a.ends_with("heroic-games-launcher/app.asar") || a.ends_with("heroic-games-launcher/resources/app.asar"));
+            let electron = a0.starts_with("electron")
+                && args.iter().skip(1).any(|a| a.ends_with("heroic-games-launcher/app.asar") || a.ends_with("heroic-games-launcher/resources/app.asar"));
             (named || electron).then_some(*pid as i32)
         })
         .collect()
@@ -301,10 +309,7 @@ pub struct HeroicChange {
 
 fn apply_one(cfg: &mut Map<String, Value>, ch: &HeroicChange) {
     if let Some((name, dir)) = &ch.tool {
-        cfg.insert(
-            "wineVersion".into(),
-            json!({"bin": dir.join("proton").to_string_lossy(), "name": name, "type": "proton"}),
-        );
+        cfg.insert("wineVersion".into(), json!({"bin": dir.join("proton").to_string_lossy(), "name": name, "type": "proton"}));
     }
     if !ch.set_env.is_empty() || !ch.remove_env.is_empty() {
         let mut env = cfg.get(ENV_KEY).and_then(|v| v.as_array().cloned()).unwrap_or_default();
@@ -357,10 +362,7 @@ pub fn apply(ctx: &Ctx, apps: &[String], ch: &HeroicChange) -> Result<Vec<String
 
 /// Point games at a Proton build by folder.
 pub fn tool_for_dir(ctx: &Ctx, dir: &Path) -> Result<(String, PathBuf)> {
-    tools(ctx)
-        .into_iter()
-        .find(|(_, d)| d == dir)
-        .ok_or_else(|| anyhow!("Heroic can't use {}", dir.display()))
+    tools(ctx).into_iter().find(|(_, d)| d == dir).ok_or_else(|| anyhow!("Heroic can't use {}", dir.display()))
 }
 
 /// Start Heroic again after its game settings were changed.
@@ -396,10 +398,7 @@ pub fn set_default_tool(ctx: &Ctx, (name, dir): &(String, PathBuf)) -> Result<()
     let Some(Value::Object(mut d)) = load(&f) else { bail!("couldn't read {}", f.display()) };
     let defaults = d.entry("defaultSettings").or_insert_with(|| json!({}));
     let Value::Object(defaults) = defaults else { bail!("{} has no defaultSettings", f.display()) };
-    defaults.insert(
-        "wineVersion".into(),
-        json!({"bin": dir.join("proton").to_string_lossy(), "name": name, "type": "proton"}),
-    );
+    defaults.insert("wineVersion".into(), json!({"bin": dir.join("proton").to_string_lossy(), "name": name, "type": "proton"}));
     backup_once(&f)?;
     write_atomic(&f, serde_json::to_string_pretty(&Value::Object(d))?.as_bytes())
 }

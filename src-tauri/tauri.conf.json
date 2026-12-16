@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Proton Manager",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "identifier": "io.github.protonmanager",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -16,7 +16,8 @@
         "width": 1320,
         "height": 860,
         "minWidth": 900,
-        "minHeight": 600
+        "minHeight": 600,
+        "visible": false
       }
     ],
     "security": {
@@ -27,7 +28,13 @@
           "$HOME/.local/share/Steam/appcache/librarycache/**",
           "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam/appcache/librarycache/**",
           "$HOME/.config/heroic/images-cache/**",
-          "$HOME/.var/app/com.heroicgameslauncher.hgl/config/heroic/images-cache/**"
+          "$HOME/.var/app/com.heroicgameslauncher.hgl/config/heroic/images-cache/**",
+          "$HOME/.local/share/proton-manager/covers/**",
+          "$HOME/.local/share/lutris/coverart/**",
+          "$HOME/.local/share/lutris/banners/**",
+          "$HOME/.local/share/icons/hicolor/128x128/apps/**",
+          "$HOME/.config/faugus-launcher/banners/**",
+          "$HOME/.config/faugus-launcher/icons/**"
         ]
       }
     }

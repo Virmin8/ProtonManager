@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, newer, type AppUpdate } from "$lib/api";
+  import { api, newer, type AppUpdate, onChanged } from "$lib/api";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { app } from "$lib/state.svelte";
   import Games from "$lib/Games.svelte";
+  import Library from "$lib/Library.svelte";
   import Builds from "$lib/Builds.svelte";
   import Activity from "$lib/Activity.svelte";
   import LaunchSettings from "$lib/LaunchSettings.svelte";
@@ -23,19 +24,27 @@
       const [view, sel] = start.split(";");
       if (sel) app.setSelection(sel.split(","));
       if (view === "launch") app.view = { name: "launch" };
+      else if (view === "games") app.view = { name: "games" };
+      else if (view?.startsWith("library:")) { app.view = { name: "library" }; const [mode, game, at] = view.slice(8).split(":"); app.libView = mode === "list" ? "list" : "grid"; if (game?.startsWith("@")) app.libDialog = game.slice(1); const g = game && !game.startsWith("@") && app.games.find((x) => x.name.toLowerCase().includes(game.toLowerCase())); if (g) app.libOpen = `${g.src}:${g.id}`; if (g && at === "end") setTimeout(() => document.querySelector(".panel .body")?.scrollTo(0, 1e6), 1500); if (g && at === "remove") setTimeout(() => document.querySelector<HTMLButtonElement>(".panel .warnbtn")?.click(), 1500); }
       else if (view?.startsWith("build:")) app.view = { name: "build", dir: view.slice(6) };
       else if (view?.startsWith("install")) app.view = { name: "install", source: view.split(":")[1] };
-      else if (view === "settings") app.view = { name: "settings" };
+      else if (view?.startsWith("settings")) { app.view = { name: "settings" }; if (view === "settings:backups") setTimeout(() => document.getElementById("bk-h")?.scrollIntoView(), 2500); }
       else if (view === "builds") app.view = { name: "builds" };
       else if (view === "activity") app.activityOpen = true;
       else if (view?.startsWith("guide")) { if (view === "guide:rec") localStorage.setItem("pm.guideShow", "rec"); app.view = { name: "guide", build: view === "guide:rec" ? undefined : view.split(":")[1] }; }
-      else if (view === "open") app.expandAll = true;
+      else if (view === "open") { app.view = { name: "games" }; app.expandAll = true; }
       else if (view?.startsWith("remove:")) { const b = app.builds.find((b) => b.dir === view.slice(7)); app.removing = b ? [b] : null; }
     });
     app.checkUpdates(false);
     checkApp();
     const offs = [
       api.onInstall((e) => app.onInstall(e)),
+      api.onGameStarted(() => void app.loadLibrary()),
+      api.onGameExit((e) => app.onGameExit(e)),
+      api.onPrefixCreated((e) => app.onPrefixCreated(e)),
+      api.onInstallerExit((e) => app.onInstallerExit(e)),
+      api.onTrayError((m) => app.fail(m)),
+      api.onBackupProgress((p) => app.onBackupProgress(p)),
       api.onSyncEvent((e) => app.onSyncEvent(e)),
       api.onSyncDone((r) => {
         app.syncing = false;
@@ -54,9 +63,14 @@
     // pick up changes made in the background (hourly build updates, prefix syncs from the service)
     // the GitHub check is cached for 6 hours; this mostly notices pacman having installed a new version
     const tick = setInterval(() => { if (!document.hidden) { onFocus(); checkApp(); } }, 60_000);
+    // Whatever changes something brings every screen up to date straight away; changes made outside
+    // (in Steam or Heroic, by the background service, from the tray) are noticed within seconds.
+    onChanged(() => app.refreshSoon());
+    const watch = setInterval(() => { if (!document.hidden && !app.busy && !app.syncing) void app.checkChanged(); }, 3000);
     return () => {
       window.removeEventListener("focus", onFocus);
       clearInterval(tick);
+      clearInterval(watch);
       offs.forEach((p) => p.then((off) => off()));
     };
   });
@@ -83,10 +97,11 @@
 
   /** Which sidebar section the current page belongs to. */
   const section = $derived(
-    ({ games: "games", launch: "games", builds: "builds", build: "builds", install: "builds", guide: "guide", settings: "settings" } as const)[app.view.name],
+    ({ library: "library", games: "games", launch: "games", builds: "builds", build: "builds", install: "builds", guide: "guide", settings: "settings" } as const)[app.view.name],
   );
   const nav = $derived([
-    { id: "games", label: "Games", count: app.games.length, badge: needUpdate ? `${needUpdate}` : "", go: () => (app.view = { name: "games" }) },
+    { id: "library", label: "Games", count: app.games.filter((g) => g.src !== "heroic").length, badge: "", go: () => (app.view = { name: "library" }) },
+    { id: "games", label: "Game settings", count: app.games.length, badge: needUpdate ? `${needUpdate}` : "", go: () => (app.view = { name: "games" }) },
     { id: "builds", label: "Proton builds", count: app.groups.length, badge: app.updates.length ? `${app.updates.length}` : "", go: () => (app.view = { name: "builds" }) },
     { id: "guide", label: "Proton options", count: null, badge: "", go: () => (app.view = { name: "guide" }) },
     { id: "settings", label: "Settings", count: null, badge: "", go: () => (app.view = { name: "settings" }) },
@@ -105,7 +120,8 @@
         <li>
           <button class="navbtn" class:on={section === n.id} aria-current={section === n.id ? "page" : undefined} onclick={n.go}>
             <span class="ico" aria-hidden="true">
-              {#if n.id === "games"}<svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="11" rx="4" /><path d="M8 11v3M6.5 12.5h3M15.5 12h.01M17.5 14h.01" /></svg>
+              {#if n.id === "library"}<svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="11" rx="4" /><path d="M8 11v3M6.5 12.5h3M15.5 12h.01M17.5 14h.01" /></svg>
+              {:else if n.id === "games"}<svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3.5 17.5l3 3 5.8-5.8a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.3-.6-.6-2.3z" /></svg>
               {:else if n.id === "builds"}<svg viewBox="0 0 24 24"><path d="M12 3 3 7.5l9 4.5 9-4.5z" /><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" /></svg>
               {:else if n.id === "guide"}<svg viewBox="0 0 24 24"><path d="M4 6h10M4 12h16M4 18h7" /><circle cx="17" cy="6" r="2" /><circle cx="14" cy="18" r="2" /></svg>
               {:else}<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" /></svg>{/if}
@@ -136,7 +152,8 @@
         {/if}
       {/if}
       {#if app.ov}
-        <span class="stline dim">Steam {app.ov.steam_running ? "running" : "closed"} · Heroic {app.ov.heroic_running ? "running" : "closed"}</span>
+        {@const st = [app.has("steam") ? `Steam ${app.ov.steam_running ? "running" : "closed"}` : "", app.has("heroic") ? `Heroic ${app.ov.heroic_running ? "running" : "closed"}` : ""].filter(Boolean)}
+        {#if st.length}<span class="stline dim">{st.join(" · ")}</span>{/if}
       {/if}
       <button class="btn primary wide" onclick={() => app.sync(null)} disabled={app.syncing}>{app.syncing ? "Updating prefixes…" : "Update prefixes"}</button>
       <div class="row tools">
@@ -149,7 +166,9 @@
   </nav>
 
   <main>
-    {#if app.view.name === "games"}
+    {#if app.view.name === "library"}
+      <Library />
+    {:else if app.view.name === "games"}
       <Games />
     {:else if app.view.name === "builds"}
       <Builds />
@@ -173,6 +192,16 @@
   {#if app.ask}
     <h2>{app.ask.title}</h2>
     <p>{app.ask.body}</p>
+    {#if app.ask.options?.length}
+      <div class="askopts">
+        {#each app.ask.options as o (o.id)}
+          <label class="askopt" class:dim={o.disabled}>
+            <input type="checkbox" bind:checked={o.checked} disabled={o.disabled} />
+            <span class="col" style="gap:1px"><span>{o.label}</span>{#if o.hint}<span class="small muted">{o.hint}</span>{/if}</span>
+          </label>
+        {/each}
+      </div>
+    {/if}
     <div class="row" style="justify-content:flex-end">
       <button class="btn" onclick={() => answer(false)}>Cancel</button>
       <button class="btn primary" onclick={() => answer(true)}>{app.ask.confirm}</button>
@@ -219,6 +248,11 @@
   dialog { border: 1px solid var(--line); border-radius: 14px; padding: 22px; max-width: 460px; box-shadow: 0 20px 60px rgba(20, 24, 40, 0.25); }
   dialog::backdrop { background: rgba(20, 24, 40, 0.35); }
   dialog p { color: var(--muted); line-height: 1.5; }
+  .askopts { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 18px; }
+  .askopt { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+  .askopt input { margin-top: 3px; }
+  .askopt.dim { opacity: 0.6; cursor: default; }
+  .askopt .small { overflow-wrap: anywhere; }
   .toast { position: fixed; bottom: 20px; left: calc(50% + 116px); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: min(720px, 80vw); padding: 8px 8px 8px 16px; border-radius: 12px; background: var(--ink); color: #fff; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25); z-index: 20; }
   .toast.bad { background: #8f2424; }
   .toast .btn { color: #fff; }

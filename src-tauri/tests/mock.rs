@@ -105,12 +105,7 @@ fn steam_switching() {
 fn bulk_proton_both_launchers() {
     let m = mock();
     let ge = m.home.join(".local/share/Steam/compatibilitytools.d/Proton-GE Latest");
-    let n = games::set_proton(
-        &m.ctx,
-        &[t("steam", "431240"), t("steam", "2406770"), t("heroic", "3TaRBEahaG8zw3UkDDmeDF")],
-        Some(&ge),
-    )
-    .unwrap();
+    let n = games::set_proton(&m.ctx, &[t("steam", "431240"), t("steam", "2406770"), t("heroic", "3TaRBEahaG8zw3UkDDmeDF")], Some(&ge)).unwrap();
     assert_eq!(n, 3);
     let gs = games::all(&m.ctx);
     assert_eq!(game(&gs, "431240").tool, "Proton-GE Latest");
@@ -133,13 +128,8 @@ fn bulk_proton_both_launchers() {
 #[test]
 fn bulk_launch_settings() {
     let m = mock();
-    let targets = [
-        t("steam", "431240"),
-        t("steam", "1066890"),
-        t("steam", "2406770"),
-        t("heroic", "btVajtMbrXjkChq6XCcP1P"),
-        t("heroic", "3TaRBEahaG8zw3UkDDmeDF"),
-    ];
+    let targets =
+        [t("steam", "431240"), t("steam", "1066890"), t("steam", "2406770"), t("heroic", "btVajtMbrXjkChq6XCcP1P"), t("heroic", "3TaRBEahaG8zw3UkDDmeDF")];
     let ch = LaunchChange {
         set: vec![("PROTON_LOCAL_SHADER_CACHE".into(), "1".into())],
         remove: vec!["PROTON_UPSCALER_UPGRADE".into()],
@@ -161,10 +151,7 @@ fn bulk_launch_settings() {
 
     let gs = games::all(&m.ctx);
     let aw = game(&gs, "btVajtMbrXjkChq6XCcP1P");
-    assert_eq!(
-        aw.env,
-        vec![("PROTON_USE_OPTISCALER".to_string(), "1".to_string()), ("PROTON_LOCAL_SHADER_CACHE".to_string(), "1".to_string())]
-    );
+    assert_eq!(aw.env, vec![("PROTON_USE_OPTISCALER".to_string(), "1".to_string()), ("PROTON_LOCAL_SHADER_CACHE".to_string(), "1".to_string())]);
     assert!(game(&gs, "3TaRBEahaG8zw3UkDDmeDF").gamemode);
     let raw = fs::read_to_string(m.home.join(".config/heroic/GamesConfig/btVajtMbrXjkChq6XCcP1P.json")).unwrap();
     assert!(raw.contains(heroic::ENV_KEY) && raw.contains("\n  \""), "Heroic's spelling and 2-space indent");
@@ -229,9 +216,20 @@ fn sync_runs() {
     assert_eq!(ups.len(), 5);
 
     let mut lines = Vec::new();
-    let r = sync::sync(&m.ctx, sync::Options { dry_run: true, settle: None, only: None, on_event: &mut |e| {
-        if let sync::Event::Log { line } = e { lines.push(line) }
-    } }).unwrap();
+    let r = sync::sync(
+        &m.ctx,
+        sync::Options {
+            dry_run: true,
+            settle: None,
+            only: None,
+            on_event: &mut |e| {
+                if let sync::Event::Log { line } = e {
+                    lines.push(line)
+                }
+            },
+        },
+    )
+    .unwrap();
     assert_eq!(r.would.len(), 5);
     assert!(lines.iter().any(|l| l.contains("would update steam  Call of Duty FAILME")));
     assert!(!lines.iter().any(|l| l.contains("all prefixes up to date")));
@@ -377,7 +375,8 @@ fn global_options() {
 fn heroic_default_proton() {
     let m = mock();
     let cfg = m.ctx.heroic.join("config.json");
-    fs::write(&cfg, r#"{"defaultSettings": {"wineVersion": {"bin": "/usr/bin/wine", "name": "Wine", "type": "wine"}, "showMangohud": true}, "version": "v0"}"#).unwrap();
+    fs::write(&cfg, r#"{"defaultSettings": {"wineVersion": {"bin": "/usr/bin/wine", "name": "Wine", "type": "wine"}, "showMangohud": true}, "version": "v0"}"#)
+        .unwrap();
     assert_eq!(heroic::default_tool(&m.ctx), None);
     let (name, dir) = heroic::tools(&m.ctx).into_iter().next().unwrap();
     heroic::set_default_tool(&m.ctx, &(name.clone(), dir.clone())).unwrap();

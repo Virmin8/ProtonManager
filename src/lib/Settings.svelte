@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, type ServiceStatus } from "./api";
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { api, type LibPrefs, type ServiceStatus } from "./api";
   import { app } from "./state.svelte";
+  import BackupSettings from "./BackupSettings.svelte";
 
   let st = $state<ServiceStatus | null>(null);
   let disablePP = $state(true);
@@ -23,6 +25,48 @@
   onMount(load);
 
   const ready = $derived(st && st.installed && st.service_uses_app && st.menu_entry);
+
+  // --- startup and library ---
+  let rootDraft = $state<string | null>(null);
+  async function setPrefs(ch: Partial<LibPrefs>) {
+    if (!app.lib) return;
+    try {
+      await api.setLibraryPrefs({ ...app.lib.prefs, ...ch });
+      await app.loadLibrary();
+    } catch (e) {
+      app.fail(e);
+    }
+  }
+  let keyDraft = $state("");
+  let keyBusy = $state(false);
+  async function saveKey(k: string) {
+    keyBusy = true;
+    try {
+      await api.setSteamgriddbKey(k);
+      keyDraft = "";
+      await app.loadLibrary();
+      app.note(k ? "SteamGridDB key saved. Find cover art now shows covers from SteamGridDB." : "SteamGridDB key removed", "ok");
+    } catch (e) {
+      app.fail(e);
+    } finally {
+      keyBusy = false;
+    }
+  }
+  async function setStartup(on: boolean) {
+    try {
+      await api.setAutostart(on);
+      await app.loadLibrary();
+      app.note(on ? "Proton Manager starts when you log in" : "Proton Manager no longer starts when you log in", "ok");
+    } catch (e) {
+      app.fail(e);
+    }
+  }
+  /** How it opens at login: the window, minimized, or only its tray icon (which turns the tray on). */
+  const startMode = $derived(app.lib?.prefs.start_in_tray && app.lib.prefs.tray ? "tray" : app.lib?.prefs.start_minimized ? "min" : "window");
+  function setStartMode(m: string) {
+    void setPrefs(m === "tray" ? { start_in_tray: true, start_minimized: false, tray: true } : { start_in_tray: false, start_minimized: m === "min" });
+  }
+  const defaultGroup = $derived(app.groups.find((g) => g.copies.some((c) => c.dir === app.lib?.default_proton))?.name ?? "");
 
   async function setup() {
     try {
@@ -72,6 +116,67 @@
   <div class="row">
     <h1 class="title">Settings</h1>
   </div>
+
+  {#if app.lib}
+    {@const lib = app.lib}
+    <section class="card" aria-labelledby="start-h">
+      <header class="sec-head"><div class="col" style="gap:4px"><h2 id="start-h">Startup and games</h2><p class="small muted">How Proton Manager starts, and where the games it runs keep their prefixes.</p></div></header>
+      <label class="sec-row">
+        <span class="txt"><span class="lbl">Start when I log in</span><span class="small muted">Adds Proton Manager to your desktop's autostart</span></span>
+        <input class="switch" type="checkbox" checked={lib.autostart} onchange={(e) => setStartup(e.currentTarget.checked)} />
+      </label>
+      <label class="sec-row" class:dim={!lib.autostart}>
+        <span class="txt"><span class="lbl">When it starts at login</span><span class="small muted">Opening it yourself always shows the window</span></span>
+        <select class="field" value={startMode} onchange={(e) => setStartMode(e.currentTarget.value)}>
+          <option value="window">Open the window</option>
+          <option value="min">Open minimized</option>
+          <option value="tray" disabled={!lib.tray_supported}>Only in the system tray</option>
+        </select>
+      </label>
+      <label class="sec-row" class:dim={!lib.tray_supported}>
+        <span class="txt"><span class="lbl">Show in the system tray</span><span class="small muted">{lib.tray_supported ? "An icon to open Proton Manager, play your recent games, stop a running one, or quit. On GNOME it needs the AppIndicator extension. Opening Proton Manager again always brings its window back." : "Needs libayatana-appindicator (sudo pacman -S libayatana-appindicator)"}</span></span>
+        <input class="switch" type="checkbox" checked={lib.prefs.tray && lib.tray_supported} disabled={!lib.tray_supported} onchange={(e) => setPrefs(e.currentTarget.checked ? { tray: true } : { tray: false, start_in_tray: false })} />
+      </label>
+      <label class="sec-row" class:dim={!lib.prefs.tray || !lib.tray_supported}>
+        <span class="txt"><span class="lbl">Closing the window keeps it in the tray</span><span class="small muted">Games keep running either way. Quit from the tray icon.</span></span>
+        <input class="switch" type="checkbox" checked={lib.prefs.close_to_tray} disabled={!lib.prefs.tray || !lib.tray_supported} onchange={(e) => setPrefs({ close_to_tray: e.currentTarget.checked })} />
+      </label>
+      <div class="sec-row">
+        <span class="txt"><span class="lbl">Prefix folder</span><span class="small muted">Each game's own prefix goes in a folder named after it here. Existing prefixes don't move.</span></span>
+        <input class="field mono rootin" value={rootDraft ?? lib.prefs.prefix_root} placeholder={lib.prefix_root} oninput={(e) => (rootDraft = e.currentTarget.value)} onchange={() => { void setPrefs({ prefix_root: (rootDraft ?? "").trim() }); rootDraft = null; }} />
+      </div>
+      <label class="sec-row">
+        <span class="txt"><span class="lbl">When importing games</span><span class="small muted">What happens to a game's existing prefix by default</span></span>
+        <select class="field" value={lib.prefs.import_default} onchange={(e) => setPrefs({ import_default: e.currentTarget.value })}>
+          <option value="keep">Keep in place (recommended)</option>
+          <option value="move">Move into the prefix folder</option>
+          <option value="copy">Copy into the prefix folder</option>
+          <option value="fresh">Start with a new prefix</option>
+        </select>
+      </label>
+      <label class="sec-row">
+        <span class="txt"><span class="lbl">Proton for new games</span><span class="small muted">Games added without a Proton build use this</span></span>
+        <select class="field" value={defaultGroup} onchange={(e) => { const g = app.groups.find((x) => x.name === e.currentTarget.value); const d = g ? app.dirForLibrary(g) : ""; void setPrefs({ default_proton: d ?? "" }); }}>
+          {#if !defaultGroup}<option value="">{app.has("heroic") ? "Heroic's default" : "Not set"}</option>{/if}
+          {#each app.groups as g (g.name)}<option value={g.name}>{g.label}</option>{/each}
+        </select>
+      </label>
+      <div class="sec-row">
+        <span class="txt"><span class="lbl">SteamGridDB key</span><span class="small muted">{lib.steamgriddb_key ? "Saved. Find cover art shows covers from SteamGridDB." : "Optional, free. With it, Find cover art shows many more covers. Sign in at steamgriddb.com and copy the key from Preferences, API."}</span></span>
+        {#if lib.steamgriddb_key}
+          <button class="btn sm" disabled={keyBusy} onclick={() => saveKey("")}>Remove key</button>
+        {:else}
+          <span class="keyrow">
+            <button class="btn sm ghost" onclick={() => openUrl("https://www.steamgriddb.com/profile/preferences/api")}>Get a key</button>
+            <input class="field mono keyin" type="password" autocomplete="off" placeholder="API key" bind:value={keyDraft} onkeydown={(e) => e.key === "Enter" && keyDraft.trim() && saveKey(keyDraft)} aria-label="SteamGridDB API key" />
+            <button class="btn sm primary" disabled={keyBusy || !keyDraft.trim()} onclick={() => saveKey(keyDraft)}>{keyBusy ? "Checking…" : "Save"}</button>
+          </span>
+        {/if}
+      </div>
+    </section>
+  {/if}
+
+  {#if app.lib?.games.length}<BackupSettings />{/if}
 
   <section class="card" aria-labelledby="pfx-h">
     <header class="sec-head">
@@ -190,6 +295,7 @@
 </div>
 
 <style>
+  .sec-row.dim .txt { opacity: 0.6; }
   .page { max-width: 860px; margin: 0 auto; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 20px; }
   .title { font-family: var(--display); font-size: 20px; font-weight: 600; }
   p { margin: 0; line-height: 1.5; }
@@ -201,4 +307,7 @@
   .lbl { font-weight: 500; }
   .warnt { color: var(--warn); }
   .out { margin: 0 20px 16px; padding: 10px; background: #f6f7f9; border-radius: 8px; white-space: pre-wrap; }
+  .rootin { width: 320px; }
+  .keyrow { display: flex; gap: 6px; align-items: center; }
+  .keyin { width: 230px; }
 </style>

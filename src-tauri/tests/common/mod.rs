@@ -7,7 +7,7 @@
 use proton_manager_lib::ctx::{Ctx, Settings};
 use serde_json::json;
 use std::fs;
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -160,10 +160,7 @@ pub fn build(home: &Path) {
             cfg["enviromentOptions"] = json!([{"key": "PROTON_USE_OPTISCALER", "value": "1"}]);
             cfg["useGameMode"] = json!(true);
         }
-        w(
-            &heroic.join(format!("GamesConfig/{a}.json")),
-            &serde_json::to_string_pretty(&json!({a: cfg, "version": "v0", "explicit": true})).unwrap(),
-        );
+        w(&heroic.join(format!("GamesConfig/{a}.json")), &serde_json::to_string_pretty(&json!({a: cfg, "version": "v0", "explicit": true})).unwrap());
         stamp(&pref.join("pfx"), &hp.join(tool), how);
     }
     w(&heroic.join("GamesConfig/default.json"), "{}");
@@ -191,6 +188,7 @@ pub fn mock() -> Mock {
     let mut ctx = Ctx::for_home(&home);
     ctx.sys_tools = vec![];
     ctx.check_running = false;
+    ctx.check_installed = false;
     ctx.package_bin = home.join("usr/bin/proton-manager");
     ctx.runtime_dir = home.clone();
     let s = Settings { notify: false, hide_wineboot: false, settle: 0, ..Default::default() };

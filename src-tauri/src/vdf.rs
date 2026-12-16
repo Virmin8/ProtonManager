@@ -1,7 +1,7 @@
 //! Minimal text-VDF (Valve KeyValues) reader that keeps byte positions, so a value can be changed
 //! in place without rewriting the rest of Steam's file (which holds things we must never touch).
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 
 #[derive(Debug, Clone)]
 pub struct Entry {
@@ -260,7 +260,8 @@ pub fn remove(text: &str, path: &[&str]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const T: &str = "\"Root\"\n{\n\t\"apps\"\n\t{\n\t\t\"10\"\n\t\t{\n\t\t\t\"LaunchOptions\"\t\t\"A=\\\"x y\\\" %command%\"\n\t\t}\n\t}\n\t\"other\"\t\t\"keep\"\n}\n";
+    const T: &str =
+        "\"Root\"\n{\n\t\"apps\"\n\t{\n\t\t\"10\"\n\t\t{\n\t\t\t\"LaunchOptions\"\t\t\"A=\\\"x y\\\" %command%\"\n\t\t}\n\t}\n\t\"other\"\t\t\"keep\"\n}\n";
 
     #[test]
     fn reads_and_unescapes() {

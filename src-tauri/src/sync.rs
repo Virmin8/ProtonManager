@@ -3,7 +3,7 @@
 //! will touch it. This runs that update with the game's own Proton, exactly as a launch would.
 
 use crate::builds;
-use crate::ctx::{which, Ctx, Settings};
+use crate::ctx::{Ctx, Settings, which};
 use crate::games::{self, Game, Target};
 use serde::Serialize;
 use std::collections::HashSet;
@@ -72,12 +72,8 @@ pub fn notify(title: &str, body: &str, urgent: bool) {
 
 /// Run `wineboot -u` in the game's prefix with its own Proton. True when the prefix is then current.
 pub fn update(ctx: &Ctx, g: &Game, want: i64, s: &Settings) -> (bool, String) {
-    let mut cmd_line: Vec<String> = vec![
-        Path::new(&g.proton_dir).join("proton").to_string_lossy().into_owned(),
-        "waitforexitandrun".into(),
-        "wineboot".into(),
-        "-u".into(),
-    ];
+    let mut cmd_line: Vec<String> =
+        vec![Path::new(&g.proton_dir).join("proton").to_string_lossy().into_owned(), "waitforexitandrun".into(), "wineboot".into(), "-u".into()];
     let mut cmd_env: Vec<(String, String)> = vec![
         ("DISPLAY".into(), std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into())),
         ("XDG_RUNTIME_DIR".into(), ctx.runtime_dir.to_string_lossy().into_owned()),
@@ -88,15 +84,15 @@ pub fn update(ctx: &Ctx, g: &Game, want: i64, s: &Settings) -> (bool, String) {
     ];
     let mut remove = vec!["SteamAppId", "SteamGameId", "WINEPREFIX"];
     // No SteamAppId: with it Proton wraps the run in steam.exe, which can hang waiting on the client.
-    if s.hide_wineboot {
-        if let Some(xvfb) = which("xvfb-run") {
-            // Keep Wine off the real desktop: no Wayland, and X11 only on the virtual screen.
-            remove.push("WAYLAND_DISPLAY");
-            cmd_env.push(("PROTON_ENABLE_WAYLAND".into(), "0".into()));
-            let mut c = vec![xvfb.to_string_lossy().into_owned(), "-a".into(), "-s".into(), "-screen 0 1024x768x24".into()];
-            c.append(&mut cmd_line);
-            cmd_line = c;
-        }
+    if s.hide_wineboot
+        && let Some(xvfb) = which("xvfb-run")
+    {
+        // Keep Wine off the real desktop: no Wayland, and X11 only on the virtual screen.
+        remove.push("WAYLAND_DISPLAY");
+        cmd_env.push(("PROTON_ENABLE_WAYLAND".into(), "0".into()));
+        let mut c = vec![xvfb.to_string_lossy().into_owned(), "-a".into(), "-s".into(), "-screen 0 1024x768x24".into()];
+        c.append(&mut cmd_line);
+        cmd_line = c;
     }
     let mut cmd = Command::new(&cmd_line[0]);
     cmd.args(&cmd_line[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
@@ -125,10 +121,7 @@ pub fn update(ctx: &Ctx, g: &Game, want: i64, s: &Settings) -> (bool, String) {
                     Ok(Some(_)) => break,
                     Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(250)),
                     _ => {
-                        let _ = Command::new(Path::new(&g.proton_dir).join("files/bin/wineserver"))
-                            .arg("-k")
-                            .env("WINEPREFIX", &g.pfx)
-                            .status();
+                        let _ = Command::new(Path::new(&g.proton_dir).join("files/bin/wineserver")).arg("-k").env("WINEPREFIX", &g.pfx).status();
                         let _ = child.kill();
                         let _ = child.wait();
                         err = "timed out after 300s; stopped it".into();
@@ -179,10 +172,10 @@ pub fn sync(ctx: &Ctx, opts: Options) -> Option<SyncResult> {
     }
     let mut r = SyncResult::default();
     for (g, state, want) in plan(ctx, settle) {
-        if let Some(only) = &opts.only {
-            if !only.contains(&Target { src: g.src.clone(), id: g.id.clone() }) {
-                continue;
-            }
+        if let Some(only) = &opts.only
+            && !only.contains(&Target { src: g.src.clone(), id: g.id.clone() })
+        {
+            continue;
         }
         match state {
             "ok" | "not-custom" | "no-prefix" => continue,

@@ -147,14 +147,14 @@
   <div class="row">
     <div>
       <h1 class="title">Proton options</h1>
-      <div class="small muted">Every option your Proton builds understand, found in their own scripts, and what it does. Switch one on under <em>All games</em> and every game whose Proton reads it gets it, including games you add later; a game’s own value still wins. To change only some games, select them on the Games page and use Launch settings.</div>
+      <div class="small muted">Every option your Proton builds understand, found in their own scripts, and what it does. Switch one on under <em>All games</em> and every game whose Proton reads it gets it, including games you add later; a game’s own value still wins. To change only some games, select them on the Game settings page and use Launch settings.</div>
     </div>
   </div>
 
   {#if show === "rec"}
     <div class="card pad small recnote">
       <strong>Your PC:</strong> {pcText}.
-      Try one on a few games first (select them on the Games page, then press <em>Use</em>), and switch it on under <em>All games</em> once you like it. Only options at least one of your builds understands are listed.
+      Try one on a few games first (select them on the Game settings page, then press <em>Use</em>), and switch it on under <em>All games</em> once you like it. Only options at least one of your builds understands are listed.
       {#if app.ov?.system.ntsync}NTSYNC is already used by Proton 10 and newer on its own; nothing to set.{/if}
     </div>
   {/if}
@@ -237,7 +237,7 @@
                   {:else}<span class="no" title="Needs a value of its own: set it per game">—</span>{/if}
                 </td>
                 <td class="c">{#if r.games}<span class="pill info">{r.games}</span>{:else}<span class="no">—</span>{/if}</td>
-                <td><button class="btn sm" disabled={!app.selected.size} title={app.selected.size ? `Add it to the ${app.selected.size} selected game${app.selected.size === 1 ? "" : "s"}` : "Select games on the Games page first"} onclick={() => useOnSelected(r)}>Use</button></td>
+                <td><button class="btn sm" disabled={!app.selected.size} title={app.selected.size ? `Add it to the ${app.selected.size} selected game${app.selected.size === 1 ? "" : "s"}` : "Select games on the Game settings page first"} onclick={() => useOnSelected(r)}>Use</button></td>
               </tr>
             {/each}
           </tbody>

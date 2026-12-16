@@ -1,7 +1,7 @@
 //! Where each launcher looks for Proton builds. Every launcher gets its own copy of a build
 //! (Heroic, for one, only tells builds apart by folder name and prefers its own folder).
 
-use crate::ctx::{which, Ctx};
+use crate::ctx::Ctx;
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -15,28 +15,24 @@ pub struct Launcher {
     pub apps: Vec<String>,
 }
 
-fn has(ctx: &Ctx, bin: &str, data: &str) -> bool {
-    which(bin).is_some() || ctx.home.join(data).is_dir()
-}
-
 /// Launchers found on this PC. Lutris and Faugus Launcher run Proton through umu from Steam's
 /// compatibilitytools.d, so they share Steam's copy.
 pub fn all(ctx: &Ctx) -> Vec<Launcher> {
     let mut out = Vec::new();
     let mut steam_apps = Vec::new();
-    if ctx.steam.is_dir() {
+    if ctx.installed("steam") {
         steam_apps.push("Steam".to_string());
     }
-    if has(ctx, "lutris", ".local/share/lutris") {
+    if ctx.installed("lutris") {
         steam_apps.push("Lutris".into());
     }
-    if has(ctx, "faugus-launcher", ".config/faugus-launcher") {
+    if ctx.installed("faugus") {
         steam_apps.push("Faugus".into());
     }
-    if !steam_apps.is_empty() {
-        out.push(Launcher { id: "steam", dir: ctx.steam.join("compatibilitytools.d"), apps: steam_apps });
-    }
-    if ctx.heroic.is_dir() {
+    // Proton Manager's own games run with Steam's copy too, so the folder is always there.
+    steam_apps.push("Proton Manager".into());
+    out.push(Launcher { id: "steam", dir: ctx.steam.join("compatibilitytools.d"), apps: steam_apps });
+    if ctx.installed("heroic") {
         out.push(Launcher { id: "heroic", dir: ctx.heroic.join("tools/proton"), apps: vec!["Heroic".into()] });
     }
     out

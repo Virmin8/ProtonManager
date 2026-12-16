@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Proton Manager
-GenericName=Proton build manager
-Comment=Install Proton builds and manage per-game Proton, launch settings and prefixes for Steam and Heroic
+GenericName=Game launcher and Proton manager
+Comment=Play your games with Proton, install Proton builds, and manage per-game settings and prefixes
 Exec=/usr/bin/proton-manager %U
 Icon=proton-manager
 Terminal=false
 Categories=Game;Utility;
-Keywords=proton;wine;steam;heroic;mangohud;gamemode;
+Keywords=proton;wine;steam;heroic;lutris;faugus;launcher;games;mangohud;gamemode;umu;

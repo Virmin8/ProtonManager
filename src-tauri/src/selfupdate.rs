@@ -2,8 +2,8 @@
 //! so the user's normal system update installs them. The app says when one is out, and once pacman
 //! has replaced it on disk, offers a restart into the new version.
 
-use crate::ctx::{read_lossy, write_atomic, Ctx};
-use crate::installer::{agent, now, UA};
+use crate::ctx::{Ctx, read_lossy, write_atomic};
+use crate::installer::{UA, agent, now};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -27,9 +27,7 @@ pub struct AppUpdate {
 
 /// Is version a newer than b? Compares the dotted numbers; anything after a '-' is ignored.
 pub fn newer(a: &str, b: &str) -> bool {
-    let parts = |v: &str| -> Vec<u64> {
-        v.trim_start_matches('v').split('-').next().unwrap_or("").split('.').map(|p| p.parse().unwrap_or(0)).collect()
-    };
+    let parts = |v: &str| -> Vec<u64> { v.trim_start_matches('v').split('-').next().unwrap_or("").split('.').map(|p| p.parse().unwrap_or(0)).collect() };
     let (a, b) = (parts(a), parts(b));
     for i in 0..a.len().max(b.len()) {
         let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
@@ -62,10 +60,11 @@ struct Cached {
 fn latest(ctx: &Ctx, force: bool) -> Option<String> {
     let cache = ctx.home.join(".cache/proton-manager/app-release.json");
     let cached: Option<Cached> = read_lossy(&cache).and_then(|t| serde_json::from_str(&t).ok());
-    if let Some(c) = &cached {
-        if !force && now().saturating_sub(c.fetched) < 6 * 3600 {
-            return Some(c.tag.trim_start_matches('v').to_string());
-        }
+    if let Some(c) = &cached
+        && !force
+        && now().saturating_sub(c.fetched) < 6 * 3600
+    {
+        return Some(c.tag.trim_start_matches('v').to_string());
     }
     #[derive(Deserialize)]
     struct Release {

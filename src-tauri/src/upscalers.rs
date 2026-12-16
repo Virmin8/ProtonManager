@@ -129,7 +129,7 @@ pub fn scan(dir: &Path) -> Found {
                 // Ray Regeneration came with denoiser 1.1; 1.0 is the older SDK's non-ML denoiser
                 "amd_fidelityfx_denoiser_dx12.dll" => {
                     let v = file_version(&path);
-                    if v.as_deref().map_or(true, |v| newer(v, "1.0.99")) {
+                    if v.as_deref().is_none_or(|v| newer(v, "1.0.99")) {
                         keep_newest(&mut f.fsr_rr, v);
                     }
                 }
@@ -148,13 +148,14 @@ pub fn scan(dir: &Path) -> Found {
                 }
                 "optiscaler.ini" | "optiscaler.log" => f.optiscaler_files = true,
                 n => {
-                    if let Some((label, upgradable, rank)) = fsr_kind(n) {
-                        if f.fsr.as_ref().map(|x| rank > x.rank).unwrap_or(true) {
-                            let version = file_version(&path);
-                            // FidelityFX SDK 2 (upscaler DLL 4.x) has FSR 4 itself.
-                            let four = n == "amd_fidelityfx_upscaler_dx12.dll" && version.as_deref().and_then(|v| v.split('.').next()?.parse::<u32>().ok()).map(|m| m >= 4).unwrap_or(false);
-                            f.fsr = Some(Fsr { label: if four { "FSR 4".into() } else { label.into() }, version, file: n.to_string(), upgradable, rank });
-                        }
+                    if let Some((label, upgradable, rank)) = fsr_kind(n)
+                        && f.fsr.as_ref().map(|x| rank > x.rank).unwrap_or(true)
+                    {
+                        let version = file_version(&path);
+                        // FidelityFX SDK 2 (upscaler DLL 4.x) has FSR 4 itself.
+                        let four = n == "amd_fidelityfx_upscaler_dx12.dll"
+                            && version.as_deref().and_then(|v| v.split('.').next()?.parse::<u32>().ok()).map(|m| m >= 4).unwrap_or(false);
+                        f.fsr = Some(Fsr { label: if four { "FSR 4".into() } else { label.into() }, version, file: n.to_string(), upgradable, rank });
                     }
                 }
             }
@@ -202,6 +203,8 @@ pub fn for_games(ctx: &Ctx, games: &[(String, PathBuf, i64)], force: bool) -> BT
         out.insert(key.clone(), cache[&k].found.clone());
     }
     if dirty {
+        // Folders not scanned for a month are gone or no longer asked about: dropped.
+        cache.retain(|_, c| now - c.scanned <= 30 * 86400);
         let _ = path.parent().map(fs::create_dir_all);
         if let Ok(t) = serde_json::to_string(&cache) {
             let _ = crate::ctx::write_atomic(&path, t.as_bytes());
