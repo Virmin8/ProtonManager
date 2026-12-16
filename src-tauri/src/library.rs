@@ -1851,6 +1851,17 @@ pub fn still_running() -> Vec<StillRunning> {
         .collect()
 }
 
+/// Is anything in this process group still running? Processes that have ended but not been
+/// reaped yet (zombies: where nothing reaps orphans, as in some containers) don't count.
+fn group_running(group: i32) -> bool {
+    fs::read_dir("/proc").into_iter().flatten().filter_map(|e| e.ok()).filter_map(|e| e.file_name().to_string_lossy().parse::<i32>().ok()).any(|pid| {
+        let Ok(s) = fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
+        // after the command name (in parentheses): state, ppid, pgrp
+        let f: Vec<&str> = s.get(s.rfind(')').map_or(0, |i| i + 1)..).unwrap_or("").split_whitespace().collect();
+        f.get(2).and_then(|g| g.parse::<i32>().ok()) == Some(group) && f.first().is_some_and(|st| *st != "Z" && *st != "X")
+    })
+}
+
 /// Stop a running game: ask everything it started to close, then end what's left after 5 seconds.
 pub fn stop(id: &str, group: Option<i32>) {
     let signal_all = |sig: i32| {
@@ -1865,7 +1876,7 @@ pub fn stop(id: &str, group: Option<i32>) {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while std::time::Instant::now() < end {
         std::thread::sleep(std::time::Duration::from_millis(250));
-        if game_pids(id).is_empty() && group.is_none_or(|g| unsafe { libc::kill(-g, 0) } != 0) {
+        if game_pids(id).is_empty() && group.is_none_or(|g| !group_running(g)) {
             return;
         }
     }
