@@ -3,7 +3,7 @@
 # Packages the binary built by the release workflow (it sits next to this file there):
 # nothing is compiled here.
 pkgname=proton-manager
-pkgver=1.4.0
+pkgver=1.4.1
 pkgrel=1
 pkgdesc='Install Proton builds, switch Steam and Heroic games between them, and keep game prefixes updated'
 arch=(x86_64)

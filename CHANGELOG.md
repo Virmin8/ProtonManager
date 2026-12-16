@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.1] - 2026-12-16 — Games table fills wide screens
+
+### Games
+- On wide screens the spare width is shared out across all columns instead of left empty after
+  Prefix. Columns still never get narrower than their widest entry.
+
 ## [1.4.0] - 2026-12-15 — Tidier Games table, self-describing Proton options
 
 ### Games

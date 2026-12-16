@@ -283,7 +283,6 @@
                 <th scope="col" class="c optic" title="OptiScaler: use another upscaler through the game's own (★ recommended for your PC)">OptiScaler</th>
                 {#if app.mlfgGpu}<th scope="col" class="c" title={`AMD's machine-learning frame generation in place of the game's FSR frame generation (PROTON_MLFG_UPGRADE). Your GPU: RDNA ${app.mlfgGpu === 11 ? "3, emulated and slower" : "4"}.`}>ML FG</th>{/if}
                 <th scope="col">Prefix</th>
-                <th class="fill" aria-hidden="true"></th>
               </tr>
             </thead>
             {#each gameGroups as gg (gg.id)}
@@ -293,7 +292,7 @@
                 {#if groupBy !== "none"}
                   <tr class="grp" onclick={(e) => { if (!(e.target as HTMLElement).closest("input")) toggleOpen(gg); }}>
                     <td class="ck pin0"><input type="checkbox" aria-label={`Select all in ${gg.title}`} checked={nsel === gg.games.length} indeterminate={nsel > 0 && nsel < gg.games.length} onchange={(e) => selectGroup(gg, e.currentTarget.checked)} /></td>
-                    <th scope="rowgroup" colspan={ncols + 1}>
+                    <th scope="rowgroup" colspan={ncols}>
                       <span class="row grow-row">
                         <button class="chev" aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${gg.title}`} onclick={(e) => { e.stopPropagation(); toggleOpen(gg); }}>{open ? "▾" : "▸"}</button>
                         <strong>{gg.title}</strong>
@@ -378,13 +377,12 @@
                         </td>
                       {/if}
                       <td>{#if tone === "ok"}<span class="okst"><span class="dot"></span>{lbl}</span>{:else}<span class={`pill ${tone}`}><span class="dot"></span>{lbl}</span>{/if}</td>
-                      <td class="fill" aria-hidden="true"></td>
                     </tr>
                   {/each}
                 {/if}
               </tbody>
             {:else}
-              <tbody><tr><td colspan={ncols + 2} class="muted" style="text-align:center;height:80px">{app.loading ? "Reading your games…" : "No games match."}</td></tr></tbody>
+              <tbody><tr><td colspan={ncols + 1} class="muted" style="text-align:center;height:80px">{app.loading ? "Reading your games…" : "No games match."}</td></tr></tbody>
             {/each}
           </table>
         </div>
@@ -397,11 +395,11 @@
   .up.fsr { background: #fde2e1; color: #a1261f; }
   .up.xess { background: #dde8fb; color: #1f4fa1; }
   .tags.uptags { gap: 3px; }
-  /* every column is as wide as its widest cell; the filler column takes what's left */
+  /* columns start at their widest cell; spare width is shared out across them */
   .gwrap .gt { width: 100%; }
   .gt th, .gt td { white-space: nowrap; }
-  .gt th:not(.fill), .gt td:not(.fill) { border-right: 1px solid var(--line-soft); }
-  .gt .fill { width: 100%; padding: 0; }
+  .gt th, .gt td { border-right: 1px solid var(--line-soft); }
+  .gt th:last-child, .gt td:last-child { border-right: 0; }
   .gt tr.grp th { border-right: 0; }
   .lcount { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 10px; background: #eef1f6; color: var(--ink, #222); font-size: 12px; font-weight: 600; cursor: help; }
   .gt .optic { padding-left: 24px; padding-right: 24px; }
