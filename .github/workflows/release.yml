@@ -14,7 +14,8 @@ jobs:
   # Pushes and pull requests only check that it all builds.
   arch:
     runs-on: ubuntu-latest
-    container: archlinux:base-devel
+    # the official Arch image, from GitHub's registry: Docker Hub rate-limits GitHub's runners
+    container: ghcr.io/archlinux/archlinux:base-devel
     permissions:
       contents: write
     steps:
