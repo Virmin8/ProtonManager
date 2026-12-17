@@ -1,13 +1,13 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, type Build } from "./api";
-  import { app } from "./state.svelte";
+  import { app, offValue, ALL_GAMES_NOTE } from "./state.svelte";
   import { ANY_BUILD, CATEGORIES, VARS, guessCat, recommended, type Category } from "./vars";
 
   let { build }: { build?: string } = $props();
 
   interface Col { name: string; short: string; copy: Build }
-  interface Row { key: string; cat: Category; d: string | null; v: string | null; any: boolean; games: number; from: string | null; isNew: boolean }
+  interface Row { key: string; cat: Category; d: string | null; v: string | null; any: boolean; games: number; own: number; inh: number; from: string | null; isNew: boolean }
 
   /** One column per installed build (by folder name), plus system builds your games use. */
   const cols = $derived.by<Col[]>(() => {
@@ -24,9 +24,20 @@
   const counts = (b: Build, k: string) => b.options.some((o) => o.key === k && (o.toggle || !o.assigned || VARS[k]));
   const builtinOf = (b: Build, k: string) => b.builtin.find((d) => d.key === k);
 
+  /** Games with it set on themselves, and games that get it from All games (shown with *). */
   const gameCounts = $derived.by(() => {
-    const m = new Map<string, number>();
-    for (const g of app.games) for (const [k] of g.env) m.set(k, (m.get(k) ?? 0) + 1);
+    const m = new Map<string, { own: number; inh: number }>();
+    const add = (k: string, own: boolean) => {
+      const c = m.get(k) ?? { own: 0, inh: 0 };
+      if (own) c.own++;
+      else c.inh++;
+      m.set(k, c);
+    };
+    for (const g of app.games) {
+      const all = app.launchSettings(g).filter((i) => i.kind === "all").map((i) => i.key);
+      for (const [k] of g.env) if (!all.includes(k)) add(k, true);
+      for (const k of all) add(k, false);
+    }
     return m;
   });
 
@@ -64,7 +75,7 @@
     return [...keysAll].sort().map((k) => {
       const i = VARS[k];
       const a = i ? null : auto[k]?.text ? auto[k] : null;
-      return { key: k, cat: i?.cat ?? guessCat(k), d: i?.d ?? a?.text ?? null, v: i?.v ?? null, any: !!i?.any, games: gameCounts.get(k) ?? 0, from: a?.from ?? null, isNew: !firstVisit && !seenBefore.has(k) };
+      return { key: k, cat: i?.cat ?? guessCat(k), d: i?.d ?? a?.text ?? null, v: i?.v ?? null, any: !!i?.any, games: (gameCounts.get(k)?.own ?? 0) + (gameCounts.get(k)?.inh ?? 0), own: gameCounts.get(k)?.own ?? 0, inh: gameCounts.get(k)?.inh ?? 0, from: a?.from ?? null, isNew: !firstVisit && !seenBefore.has(k) };
     });
   });
 
@@ -121,11 +132,20 @@
     return { yes, no };
   }
 
+  /**
+   * Turn an option on or off for all games. A game holding the same value itself is the same thing
+   * twice: its copy is removed, so the game follows All games (and loses it when it's turned off).
+   * On, only games whose Proton gets the option lose their copy; off, every game with that value does.
+   * A game with a different value of its own keeps it.
+   */
   async function setGlobal(r: Row, on: boolean) {
-    const value = on ? (globals[r.key]?.value ?? plainValue(r) ?? "1") : null;
+    const old = globals[r.key]?.value;
+    const value = on ? (old ?? plainValue(r) ?? "1") : null;
     app.busy = true;
+    let ok = false;
     try {
       const n = await api.setGlobalOption(r.key, value, r.any);
+      ok = true;
       const c = covered(r);
       if (on) {
         app.note(`${r.key}=${value} on for all games: written into ${n} build${n === 1 ? "" : "s"}; ${c.yes} of your games get it from their next launch`, "ok");
@@ -139,6 +159,77 @@
     } finally {
       app.busy = false;
     }
+    await app.refresh();
+    if (ok) await syncGames(r.key, on ? value : (old ?? null), on);
+  }
+
+  type G = (typeof app.games)[number];
+  const has = (g: G, k: string, v?: string) => g.env.some(([gk, gv]) => gk === k && (v === undefined || gv === v));
+  /** Games holding the All games value themselves too, though their build already gives it to them. */
+  const copies = (k: string) => {
+    const v = globals[k]?.value;
+    return v === undefined ? [] : app.games.filter((g) => has(g, k, v) && app.getsFromBuild(g, k));
+  };
+  /** Games that set it otherwise themselves (turned off for just them, or another value). */
+  const overriding = (k: string) => {
+    const v = globals[k]?.value;
+    return v === undefined ? [] : app.games.filter((g) => g.env.some(([gk, gv]) => gk === k && gv !== v));
+  };
+
+  /** Make every game follow an All games option again: games that set it otherwise themselves go back
+   * to the All games value, and copies of that value on games whose build already gives it are tidied away. */
+  async function applyToAll(k: string) {
+    const gs = [...overriding(k), ...copies(k)];
+    if (!gs.length) return;
+    const ok = await app.confirm(
+      `${k}=${globals[k].value} for all games?`,
+      (overriding(k).length ? `Undoes turning it off (or setting it otherwise) for ${overriding(k).map((g) => g.name).join(", ")}.` : "") +
+        (copies(k).length ? ` Removes the copy set on ${copies(k).map((g) => g.name).join(", ")} themselves: their Proton gives it to them already.` : ""),
+      "Apply to all",
+    );
+    if (!ok) return;
+    const targets = gs.map((g) => ({ src: g.src, id: g.id }));
+    if (!(await app.readyToWrite(targets))) return;
+    app.busy = true;
+    try {
+      for (const g of gs) await api.applyLaunch([{ src: g.src, id: g.id }], { ...app.followAll(g, k), mangohud: null, gamemode: null });
+      app.note(`${k}=${globals[k].value} applied to all games again (${gs.length} changed)`, "ok");
+    } catch (e) {
+      app.fail(e);
+    } finally {
+      app.busy = false;
+    }
+    await app.reopenLaunchers();
+    await app.refresh();
+  }
+
+  /**
+   * Bring the games in line with an option turned on or off for all games. Games get it through their
+   * Proton build. On: a copy of the same value set on a game whose build gives it is removed, so the game
+   * follows All games. Off: every game holding that value loses it, and so does a game's own "off for
+   * this game" (there's nothing to override any more).
+   */
+  async function syncGames(k: string, value: string | null, on: boolean) {
+    if (value === null) return;
+    const gets = (g: G) => app.builds.find((b) => b.dir === g.proton_dir)?.global?.[k] === value;
+    const drop = app.games.filter((g) => (has(g, k, value) || (!on && has(g, k, offValue(value)))) && (!on || gets(g)));
+    if (!drop.length) return;
+    const tg = (gs: G[]) => gs.map((g) => ({ src: g.src, id: g.id }));
+    const n = (gs: G[]) => `${gs.length} game${gs.length === 1 ? "" : "s"}`;
+    if (!(await app.readyToWrite(tg(drop)))) {
+      app.note(on ? `${k} is still set on ${n(drop)} themselves too: “Apply to all games” in Proton options tidies that.` : `${k} is still set on ${n(drop)}: remove it on Game settings.`, "bad");
+      return;
+    }
+    app.busy = true;
+    try {
+      await api.applyLaunch(tg(drop), { set: [], remove: [k], mangohud: null, gamemode: null });
+      app.note(on ? `Removed ${k} set on ${n(drop)} themselves: they get it from All games now` : `Removed ${k} from ${n(drop)}`, "ok");
+    } catch (e) {
+      app.fail(e);
+    } finally {
+      app.busy = false;
+    }
+    await app.reopenLaunchers();
     await app.refresh();
   }
 </script>
@@ -233,10 +324,18 @@
                         ? `On for all games as ${r.key}=${globals[r.key].value}: ${c.yes} of your games get it${c.no ? `; ${c.no} run a Proton that can’t take it` : ""}. A game’s own value still wins.`
                         : `Turn on for every game whose Proton reads it (${c.yes} of your games now), and games you add later`}
                       onchange={(e) => setGlobal(r, e.currentTarget.checked)} />
-                    {#if globals[r.key]}<div class="tiny muted">{c.yes} game{c.yes === 1 ? "" : "s"}</div>{/if}
+                    {#if globals[r.key]}
+                      {@const miss = copies(r.key)}
+                      {@const ovr = overriding(r.key)}
+                      <div class="tiny muted">{c.yes} game{c.yes === 1 ? "" : "s"}</div>
+                      {#if ovr.length}<div class="tiny warnt" title={ovr.map((g) => `${g.name}: ${r.key}=${g.env.find(([k]) => k === r.key)?.[1] || '""'}`).join("\n")}>{ovr.length} set otherwise</div>{/if}
+                      {#if miss.length || ovr.length}<button class="btn sm soft addsteam" disabled={app.busy}
+                        title={[miss.length ? `Set on the game too, though its Proton gives it already: ${miss.map((g) => g.name).join(", ")}` : "", ovr.length ? `Set otherwise: ${ovr.map((g) => g.name).join(", ")}` : ""].filter(Boolean).join("\n")}
+                        onclick={() => applyToAll(r.key)}>Apply to {miss.length + ovr.length} game{miss.length + ovr.length === 1 ? "" : "s"}</button>{/if}
+                    {/if}
                   {:else}<span class="no" title="Needs a value of its own: set it per game">—</span>{/if}
                 </td>
-                <td class="c">{#if r.games}<span class="pill info">{r.games}</span>{:else}<span class="no">—</span>{/if}</td>
+                <td class="c">{#if r.games}<span class="pill info" title={`${r.own} set on the game itself${r.inh ? `, ${r.inh} from All games (*)` : ""}`}>{r.games}{#if r.inh}<span class="star">*</span>{/if}</span>{:else}<span class="no">—</span>{/if}</td>
                 <td><button class="btn sm" disabled={!app.selected.size} title={app.selected.size ? `Add it to the ${app.selected.size} selected game${app.selected.size === 1 ? "" : "s"}` : "Select games on the Game settings page first"} onclick={() => useOnSelected(r)}>Use</button></td>
               </tr>
             {/each}
@@ -248,6 +347,7 @@
     </div>
     <div class="card-foot small muted">
       ✓ the build reads it · <span class="mono">1</span> the build sets this value itself unless you set your own · — the build ignores it.
+      <span class="star">*</span> {ALL_GAMES_NOTE}
       Settings marked “works with any build” are read by DXVK, VKD3D, Wine or a Vulkan layer.
     </div>
   </section>
@@ -258,6 +358,9 @@
   .why .pill { margin-right: 4px; }
   .recnote { margin-bottom: 12px; line-height: 1.5; }
   .tiny { font-size: 11px; margin-top: 2px; }
+  .warnt { color: var(--warn); }
+  .addsteam { margin-top: 4px; font-size: 11px; padding: 2px 6px; white-space: nowrap; }
+  .star { color: var(--accent); font-weight: 700; margin-left: 1px; }
   .page { max-width: 1440px; margin: 0 auto; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 20px; }
   .title { font-family: var(--display); font-size: 20px; font-weight: 600; }
   .card { overflow: hidden; }

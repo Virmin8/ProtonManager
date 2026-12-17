@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, key, KNOWN_VARS, type Game, type LaunchChange, launcherName } from "./api";
-  import { app } from "./state.svelte";
+  import { app, ALL_GAMES_NOTE } from "./state.svelte";
   import { VARS } from "./vars";
 
   type Stage = { kind: "set"; value: string } | { kind: "remove" };
@@ -14,15 +14,21 @@
   const games = $derived(app.selectedGames);
   const envOf = (g: Game) => new Map(g.env);
 
+  /** What each game gets from options on for all games (not set on the game itself). */
+  const inherited = $derived(games.map((g) => new Map(app.launchSettings(g).filter((i) => i.kind === "all").map((i) => [i.key, i.text.includes("=") ? i.text.slice(i.key.length + 1) : "1"]))));
+
   const rows = $derived.by(() => {
     const keys: string[] = [];
     for (const g of games) for (const [k] of g.env) if (!keys.includes(k)) keys.push(k);
+    for (const m of inherited) for (const k of m.keys()) if (!keys.includes(k)) keys.push(k);
     for (const k of Object.keys(staged)) if (!keys.includes(k)) keys.push(k);
     return keys.map((k) => {
+      const inh = inherited.map((m) => m.has(k));
+      const inhVal = inherited.map((m) => m.get(k)).find((v) => v !== undefined);
       const vals = games.map((g) => envOf(g).get(k));
       const present = vals.filter((v) => v !== undefined) as string[];
       const distinct = [...new Set(present)];
-      return { key: k, vals, count: present.length, value: distinct.length === 1 ? distinct[0] : distinct.length ? null : undefined };
+      return { key: k, vals, inh, inhVal, count: present.length, value: distinct.length === 1 ? distinct[0] : distinct.length ? null : undefined };
     });
   });
 
@@ -210,16 +216,19 @@
                       <span class="mono">{s.value === "" ? "(empty)" : s.value}</span>
                     {:else if r.value === null}
                       <span class="pill warn">differs</span>
+                    {:else if r.value === undefined && r.inhVal !== undefined}
+                      <span class="mono">{r.inhVal}<span class="star"> *</span></span>
                     {:else}
-                      <span class="mono">{r.value === "" ? "(empty)" : r.value}</span>
+                      <span class="mono">{r.value === "" ? "(empty)" : r.value}{#if r.inhVal !== undefined && r.value === r.inhVal}<span class="star"> *</span>{/if}</span>
                     {/if}
                   </td>
                   {#each games as g, i (key(g))}
                     {@const v = r.vals[i]}
-                    <td class="c" title={v !== undefined ? `${r.key}=${v}` : "not set"}>
+                    <td class="c" title={v !== undefined ? `${r.key}=${v}` : r.inh[i] ? `${r.key}=${r.inhVal} *\n${ALL_GAMES_NOTE}` : "not set"}>
                       {#if s?.kind === "remove" && v !== undefined}<span class="minus">remove</span>
                       {:else if s?.kind === "set" && v !== s.value}<span class="plus">{v === undefined ? "+ add" : "change"}</span>
-                      {:else if v !== undefined}<svg role="img" aria-label="Set" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2f9e57" stroke-width="3"><path d="M5 12l5 5L20 7" /></svg>
+                      {:else if v !== undefined && !(r.inh[i] && v === r.inhVal)}<svg role="img" aria-label="Set" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2f9e57" stroke-width="3"><path d="M5 12l5 5L20 7" /></svg>
+                      {:else if r.inh[i]}<span class="star" title={ALL_GAMES_NOTE} aria-label="On for all games">✓*</span>
                       {:else}<span class="faint">–</span>{/if}
                     </td>
                   {/each}
@@ -231,7 +240,7 @@
                         {#if r.count < games.length || r.value === null}
                           <button class="btn sm" title="Set it on every selected game" onclick={() => stage(r.key, { kind: "set", value: r.value ?? r.vals.find((v) => v !== undefined) ?? "1" })}>Set on all</button>
                         {/if}
-                        <button class="btn sm" onclick={() => stage(r.key, { kind: "remove" })}>Remove</button>
+                        {#if r.count}<button class="btn sm" onclick={() => stage(r.key, { kind: "remove" })}>Remove</button>{/if}
                       </div>
                     {/if}
                   </td>
@@ -242,6 +251,7 @@
             </tbody>
           </table>
         </div>
+        {#if inherited.some((m) => m.size)}<p class="small muted note">✓* {ALL_GAMES_NOTE}</p>{/if}
         <form class="card-foot" onsubmit={(e) => { e.preventDefault(); addVar(); }}>
           <label class="lab grow2">Variable
             <input class="field mono" list="var-suggestions" bind:value={newKey} placeholder="PROTON_…" autocomplete="off" spellcheck="false" />
@@ -316,6 +326,8 @@
   .plus { font-size: 12px; font-weight: 600; color: var(--accent); }
   .minus { font-size: 12px; font-weight: 600; color: var(--bad); }
   .faint { color: var(--faint); }
+  .star { color: var(--accent); font-weight: 700; }
+  .note { margin: 0; padding: 8px 16px; }
   .lab { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
   .grow2 { flex: 2 1 220px; }
   .grow1 { flex: 1 1 120px; }

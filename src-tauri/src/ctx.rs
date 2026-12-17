@@ -191,6 +191,9 @@ pub struct Settings {
     /// Releases auto-updated builds don't install ("source:tag"), because a game stopped working on
     /// them: their builds stay on the release before until a newer one is out.
     pub skipped: Vec<String>,
+    /// The All games options last written into Proton's own config.ini (key -> value), so turning
+    /// one off removes only what Proton Manager put there.
+    pub proton_ini: BTreeMap<String, String>,
     /// Anything else in the file (kept as is).
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
@@ -208,6 +211,7 @@ impl Default for Settings {
             presets: BTreeMap::new(),
             variants: BTreeMap::new(),
             skipped: Vec::new(),
+            proton_ini: BTreeMap::new(),
             other: BTreeMap::new(),
         }
     }

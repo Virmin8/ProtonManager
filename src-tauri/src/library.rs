@@ -974,7 +974,7 @@ pub fn remove(ctx: &Ctx, id: &str, delete_prefix: bool, delete_backups: bool) ->
     let _ = fs::remove_file(logs.join(format!("{id}-install.log")));
     if delete_backups {
         for b in backups(ctx, id) {
-            if let Err(e) = fs::remove_file(&b.file) {
+            if let Err(e) = remove_backup(Path::new(&b.file)) {
                 problems.push(format!("couldn't delete the backup {}: {e}", b.file));
             }
         }
@@ -1092,6 +1092,93 @@ pub struct Backup {
     pub game: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub why: String,
+    /// The game's settings when it was made (backups made before Proton Manager kept them have none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<BackupSettings>,
+}
+
+/// A game's settings, kept beside each backup of its prefix (`<backup>.settings.json`, and its cover
+/// as `<backup>.cover.<ext>`), so a restore can put them back as well.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackupSettings {
+    pub env: Vec<(String, String)>,
+    pub mangohud: bool,
+    pub gamemode: bool,
+    pub args: String,
+    pub proton: String,
+    /// The cover's file name beside the backup ("" when it had none).
+    pub cover: String,
+}
+
+fn settings_file(archive: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.settings.json", archive.display()))
+}
+
+fn cover_files(archive: &Path) -> Vec<PathBuf> {
+    ["png", "jpg", "webp"].iter().map(|e| PathBuf::from(format!("{}.cover.{e}", archive.display()))).collect()
+}
+
+/// Keep the game's settings and cover beside a backup just made.
+fn save_backup_settings(archive: &Path, g: &LibGame) {
+    let mut s =
+        BackupSettings { env: g.env.clone(), mangohud: g.mangohud, gamemode: g.gamemode, args: g.args.clone(), proton: g.proton.clone(), cover: String::new() };
+    if !g.cover.is_empty()
+        && let Ok(bytes) = fs::read(&g.cover)
+        && let Some(ext) = image_ext(&bytes)
+    {
+        let file = PathBuf::from(format!("{}.cover.{ext}", archive.display()));
+        if write_atomic(&file, &bytes).is_ok() {
+            s.cover = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        }
+    }
+    if let Ok(text) = serde_json::to_vec_pretty(&s) {
+        let _ = write_atomic(&settings_file(archive), &text);
+    }
+}
+
+/// The settings kept beside a backup, if any.
+pub fn backup_settings_of(archive: &Path) -> Option<BackupSettings> {
+    serde_json::from_str(&read_lossy(&settings_file(archive))?).ok()
+}
+
+/// Delete a backup with the settings and cover kept beside it.
+fn remove_backup(archive: &Path) -> std::io::Result<()> {
+    fs::remove_file(archive)?;
+    let _ = fs::remove_file(settings_file(archive));
+    for c in cover_files(archive) {
+        let _ = fs::remove_file(c);
+    }
+    Ok(())
+}
+
+/// Put back the settings kept beside a backup: launch options, MangoHud and GameMode, arguments, its
+/// Proton (when that build is still there) and its cover. Returns whether the backup had any.
+/// `adding`: for a game being added, whose Proton and arguments were just chosen in the dialog
+/// (its Proton is kept, and its arguments unless left empty).
+pub fn restore_game_settings(ctx: &Ctx, id: &str, file: &str, adding: bool) -> Result<bool> {
+    let f = backup_archive(file)?;
+    let Some(s) = backup_settings_of(&f) else { return Ok(false) };
+    let cover = (!s.cover.is_empty() && !s.cover.contains('/')).then(|| fs::read(f.with_file_name(&s.cover)).ok()).flatten();
+    {
+        let _w = write_lock();
+        let mut lib = Library::load(ctx);
+        let g = lib.get_mut(id).ok_or_else(|| anyhow!("{id} isn't in the library"))?;
+        g.env = s.env;
+        g.mangohud = s.mangohud;
+        g.gamemode = s.gamemode;
+        if !adding || g.args.trim().is_empty() {
+            g.args = s.args;
+        }
+        if !adding && !s.proton.is_empty() && Path::new(&s.proton).join("proton").is_file() {
+            g.proton = s.proton;
+        }
+        lib.save(ctx)?;
+    }
+    if let Some(bytes) = cover {
+        put_cover(ctx, id, &bytes, false)?;
+    }
+    Ok(true)
 }
 
 /// Which game a folder of backups is of, kept beside them (game.json), so a game added again
@@ -1141,7 +1228,15 @@ fn backup_info(p: &Path, scheduled: bool) -> Option<Backup> {
     }
     let m = fs::metadata(p).ok().filter(|m| m.is_file())?;
     let made = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    Some(Backup { file: p.to_string_lossy().into_owned(), size: m.len(), made, scheduled, game: String::new(), why: String::new() })
+    Some(Backup {
+        file: p.to_string_lossy().into_owned(),
+        size: m.len(),
+        made,
+        scheduled,
+        game: String::new(),
+        why: String::new(),
+        settings: backup_settings_of(p),
+    })
 }
 
 fn list_backups(dir: &Path, scheduled: bool) -> Vec<Backup> {
@@ -1280,6 +1375,7 @@ fn backup_into(ctx: &Ctx, id: &str, dir: &Path, only_if_changed: bool) -> Result
         let _ = f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(started));
     }
     fs::rename(&part, &file)?;
+    save_backup_settings(&file, g);
     Ok(Some(backup_info(&file, scheduled).ok_or_else(|| anyhow!("the backup {} went missing", file.display()))?))
 }
 
@@ -1358,7 +1454,7 @@ pub fn backup_all(ctx: &Ctx, progress: &dyn Fn(usize, usize, &str)) -> BackupRun
                     out.made += 1;
                     out.size += b.size;
                     for old in list_backups(&dir, true).iter().skip(keep) {
-                        let _ = fs::remove_file(&old.file);
+                        let _ = remove_backup(Path::new(&old.file));
                     }
                 }
                 Ok(None) => out.unchanged += 1,
@@ -1456,7 +1552,7 @@ pub fn restore_prefix(ctx: &Ctx, id: &str, file: &str) -> Result<()> {
 pub fn delete_backup(ctx: &Ctx, id: &str, file: &str) -> Result<()> {
     let lib = Library::load(ctx);
     let f = own_backup(ctx, &lib, id, file)?;
-    fs::remove_file(&f).with_context(|| format!("deleting {}", f.display()))
+    remove_backup(&f).with_context(|| format!("deleting {}", f.display()))
 }
 
 /// Check and save how backups are scheduled. The location, when set, must be a folder that's there
@@ -1507,6 +1603,9 @@ pub struct NewGame {
     /// removed earlier, or a file of yours.
     #[serde(default)]
     pub restore: String,
+    /// With a backup: also bring back the settings and cover kept beside it.
+    #[serde(default)]
+    pub restore_settings: bool,
 }
 
 /// Backups to offer for a game being added: those of games removed earlier that it matches, by
@@ -2147,10 +2246,82 @@ mod tests {
             proton: proton.to_string_lossy().into(),
             prefix: String::new(),
             restore: String::new(),
+            restore_settings: false,
         };
         let (g, _) = add(&ctx, &n).unwrap();
         fs::create_dir_all(Path::new(&g.prefix).join("drive_c/users")).unwrap();
         (ctx, g)
+    }
+
+    #[test]
+    fn backups_keep_the_games_settings() {
+        let t = tempfile::tempdir().unwrap();
+        let (ctx, g) = mock_game_named(t.path(), "Kept Settings");
+        let png = [0x89, b'P', b'N', b'G', 1, 2, 3];
+        let pic = t.path().join("pic.png");
+        fs::write(&pic, png).unwrap();
+        put_cover(&ctx, &g.id, &png, false).unwrap();
+        {
+            let _w = write_lock();
+            let mut lib = Library::load(&ctx);
+            let x = lib.get_mut(&g.id).unwrap();
+            x.env = vec![("PROTON_RADV".into(), "1".into()), ("PROTON_USE_OPTISCALER".into(), "1".into())];
+            x.mangohud = true;
+            x.args = "-dx12".into();
+            lib.save(&ctx).unwrap();
+        }
+        let b = backup_prefix(&ctx, &g.id).unwrap();
+        let s = b.settings.clone().expect("settings kept beside the backup");
+        assert_eq!(s.env.len(), 2);
+        assert!(s.mangohud && !s.gamemode);
+        assert!(s.cover.ends_with(".cover.png") && Path::new(&b.file).with_file_name(&s.cover).is_file());
+        assert_eq!(backups(&ctx, &g.id).len(), 1, "the files beside it aren't backups");
+
+        // changed since, cover gone
+        {
+            let _w = write_lock();
+            let mut lib = Library::load(&ctx);
+            let x = lib.get_mut(&g.id).unwrap();
+            x.env.clear();
+            x.mangohud = false;
+            x.gamemode = true;
+            x.args.clear();
+            x.cover.clear();
+            lib.save(&ctx).unwrap();
+        }
+        // the prefix alone leaves the settings as they are
+        restore_prefix(&ctx, &g.id, &b.file).unwrap();
+        assert!(Library::load(&ctx).get(&g.id).unwrap().env.is_empty());
+        assert!(restore_game_settings(&ctx, &g.id, &b.file, false).unwrap());
+        let now = Library::load(&ctx).get(&g.id).unwrap().clone();
+        assert_eq!(now.env, s.env);
+        assert!(now.mangohud && !now.gamemode);
+        assert_eq!(now.args, "-dx12");
+        assert_eq!(fs::read(&now.cover).unwrap(), png, "cover back");
+        // a game being added keeps the Proton and arguments chosen in the dialog
+        {
+            let _w = write_lock();
+            let mut lib = Library::load(&ctx);
+            let x = lib.get_mut(&g.id).unwrap();
+            x.args = "-mine".into();
+            x.proton = "/elsewhere".into();
+            x.env.clear();
+            lib.save(&ctx).unwrap();
+        }
+        assert!(restore_game_settings(&ctx, &g.id, &b.file, true).unwrap());
+        let now = Library::load(&ctx).get(&g.id).unwrap().clone();
+        assert_eq!((now.args.as_str(), now.proton.as_str()), ("-mine", "/elsewhere"));
+        assert_eq!(now.env, s.env, "its launch options come back");
+
+        // deleting the backup takes what's beside it too
+        delete_backup(&ctx, &g.id, &b.file).unwrap();
+        let left: Vec<_> =
+            fs::read_dir(Path::new(&b.file).parent().unwrap()).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name()).filter(|n| n != BACKUP_OF).collect();
+        assert!(left.is_empty(), "{left:?}");
+        // a backup without settings: nothing to put back
+        let bare = backup_prefix(&ctx, &g.id).unwrap();
+        fs::remove_file(settings_file(Path::new(&bare.file))).unwrap();
+        assert!(!restore_game_settings(&ctx, &g.id, &bare.file, false).unwrap());
     }
 
     #[test]
@@ -2239,6 +2410,7 @@ mod tests {
             proton: proton.to_string_lossy().into(),
             prefix: String::new(),
             restore: String::new(),
+            restore_settings: false,
         };
         let (g, _) = add(ctx, &n).unwrap();
         fs::create_dir_all(Path::new(&g.prefix).join("drive_c/users")).unwrap();
@@ -2351,6 +2523,7 @@ mod tests {
             proton: g.proton.clone(),
             prefix: String::new(),
             restore: b.file.clone(),
+            restore_settings: false,
         };
         // a backup archive, into a new prefix
         let stray = t.path().join("notes.txt");
@@ -2466,6 +2639,7 @@ mod tests {
             proton: g.proton.clone(),
             prefix: g.prefix.clone(),
             restore: String::new(),
+            restore_settings: false,
         };
         // a second game can't share that prefix
         assert!(add(&ctx, &n).unwrap_err().to_string().contains("already uses that prefix"));

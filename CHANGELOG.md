@@ -1,5 +1,45 @@
 # Changelog
 
+## [1.7.0] - 2026-12-17 — All games options that really apply, per-game overrides, backups that keep settings
+
+- **Options on for All games now really reach every game.** Proton-Wineland reads some options,
+  such as `PROTON_RADV`, as soon as it starts, before the file Proton Manager put them in. They
+  are now also written into Proton's own settings file (`~/.config/proton/config.ini`, `[global]`),
+  which Wineland reads first. Values you put there yourself are left alone.
+- **Turn an All games option off for just one game.** In the game's panel, ✕ on an option marked `*`
+  sets it off for that game only (`PROTON_RADV=0`): a game's own value wins over Proton's files, so
+  every other game keeps it. The game shows it as *set for this game only*, with ↺ to follow All
+  games again. Under All games in Proton options, *Apply to N games* puts every game that set it
+  otherwise back on the All games value, and removes copies of that value a game holds itself when
+  its Proton already gives it.
+- **See what really reached a game.** When a game starts with Play in Proton Manager, it reads from
+  the game's own program which launch options it was given, including the ones Proton added
+  itself. The game's panel shows each one as reached (✓) or not (✗), whether Proton-Wineland
+  switched to its own RADV driver, and whether GameMode loaded.
+- **Restoring a backup can bring back the game's settings too.** Each new backup keeps the game's
+  launch options, MangoHud and GameMode switches (OptiScaler and ML frame generation with them),
+  arguments, Proton and cover beside it. Restoring asks whether to put them back, already ticked
+  when they differ from today's. Adding a game back from a backup, or restoring from a backup
+  file of yours, offers the same. Older backups restore the prefix only, as before.
+- Launch options always show their value (`PROTON_RADV=1`), so a variable set to 0 isn't taken for
+  one that's on.
+- **Every game shows the options it gets from All games**, marked with a small `*`: in its panel on
+  the Games tab, in Game settings (in its tooltip and in the Launch settings table), and in the
+  *Your games* count in Proton options, which used to count only games with the option set on
+  themselves. A note explains the `*` wherever it appears.
+- Turning an option off under All games now also removes it from games that had the same value set
+  on themselves, so it's gone from every game. Turning one on removes those duplicate copies too,
+  for games whose Proton gets it, so they follow All games from then on. A game with a different
+  value of its own keeps it.
+- A game's launch options now read the same in its panel and in Game settings. Variables with a
+  switch of their own (MangoHud, OptiScaler, ML frame generation) show as that switch in both.
+  Before, the panel showed only the game's own variables and Game settings counted ML frame
+  generation twice.
+- MangoHud, GameMode and OptiScaler switches flipped while Steam or Heroic is running are only
+  saved once it restarts. The bar that says so, with *Restart and apply*, was only on Game
+  settings. It now shows on the Games tab and in the game's panel too, and a waiting switch is
+  marked "not saved yet".
+
 ## [1.6.0] - 2026-12-17 — Undo bad Proton updates, see disk space, SCSKiller verdicts
 
 - **Every prefix is kept ready for SCSKiller, automatically.** Proton Manager now checks each

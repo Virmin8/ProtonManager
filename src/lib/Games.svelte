@@ -1,7 +1,8 @@
 <script lang="ts">
   import { api, key, launcherName, type Game } from "./api";
   import { convertFileSrc } from "@tauri-apps/api/core";
-  import { app, WRAP_NAMES, type Group, type Wrap } from "./state.svelte";
+  import { app, ALL_GAMES_NOTE, WRAP_NAMES, type Group, type Wrap } from "./state.svelte";
+  import PendingWraps from "./PendingWraps.svelte";
   import { chips as upChips, fgChips, mlfgBlocker, optiscalerReason, rrChips, upgradePlan } from "./upscale";
 
   let search = $state("");
@@ -124,19 +125,11 @@
   }
   const ncols = $derived(9 + (groupBy !== "launcher" ? 1 : 0) + (groupBy !== "proton" ? 1 : 0) + (app.mlfgGpu ? 1 : 0));
 
-  const buildByDir = $derived(new Map(app.builds.map((b) => [b.dir, b])));
-
-  /** A game's launch settings: how many, and a tooltip listing them. MangoHud and GameMode have their own toggles. */
+  /** A game's launch settings (as its panel lists them): how many, and a tooltip listing them. */
   function chips(g: Game) {
-    // Options on for all games that this game gets from its build (its own value wins).
-    const global = Object.entries(buildByDir.get(g.proton_dir)?.global ?? {}).filter(([k]) => !g.env.some(([gk]) => gk === k));
-    const all = [
-      ...g.env.filter(([k]) => k !== "MANGOHUD" && k !== "PROTON_USE_OPTISCALER").map(([k, v]) => ({ text: v !== "1" ? `${k}=${v}` : k, wrap: false, all: false })),
-      ...(g.gamescope ? [{ text: "gamescope", wrap: true, all: false }] : []),
-      ...(g.extra ? [{ text: g.extra, wrap: false, all: false }] : []),
-      ...global.map(([k, v]) => ({ text: v !== "1" ? `${k}=${v}` : k, wrap: false, all: true })),
-    ];
-    return { count: all.length, title: `${all.length} launch setting${all.length === 1 ? "" : "s"}:\n` + all.map((c) => c.text + (c.all ? " (on for all games)" : c.wrap ? " (wrapper)" : "")).join("\n") };
+    const all = app.launchSettings(g);
+    const star = all.some((c) => c.kind === "all") ? `\n\n* ${ALL_GAMES_NOTE}` : "";
+    return { count: all.length, title: `${all.length} launch setting${all.length === 1 ? "" : "s"}:\n` + all.map((c) => c.text + (c.kind === "all" ? " *" : c.kind === "override" ? " (this game only, not All games)" : c.kind === "wrap" ? " (wrapper)" : "")).join("\n") + star };
   }
 
   const selSteam = $derived(app.selectedGames.some((g) => g.src === "steam"));
@@ -262,16 +255,7 @@
           </div>
         {/if}
 
-        {#if app.pendingWrapCount}
-          {@const ps = Object.values(app.pendingWraps)}
-          {@const who = [ps.some((p) => p.target.src === "steam") ? "Steam" : "", ps.some((p) => p.target.src === "heroic") ? "Heroic" : ""].filter(Boolean).join(" and ")}
-          <div class="waitbar" role="status">
-            <span><strong>{app.pendingWrapCount} MangoHud/GameMode/OptiScaler change{app.pendingWrapCount === 1 ? "" : "s"}</strong> waiting: {who} {who.includes("and") ? "are" : "is"} running, and has to restart for its settings to change.</span>
-            <span class="grow"></span>
-            <button class="btn sm ghost" onclick={() => app.discardWraps()}>Discard</button>
-            <button class="btn sm primary" disabled={app.busy} onclick={() => app.applyWraps()}>Restart {who} and apply</button>
-          </div>
-        {/if}
+        <PendingWraps />
 
         {#if app.selected.size}
           <div class="bulk">

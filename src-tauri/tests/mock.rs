@@ -386,3 +386,55 @@ fn heroic_default_proton() {
     assert_eq!(v["defaultSettings"]["showMangohud"], true, "the rest is kept");
     assert_eq!(v["version"], "v0");
 }
+
+#[test]
+fn proton_config_ini() {
+    let m = mock();
+    let bl = builds::list(&m.ctx);
+    let wl = bl.iter().find(|b| b.name == "Proton-Wineland Latest" && b.location == "steam").unwrap();
+    // Wineland reads ~/.config/proton/config.ini first thing (before PROTON_RADV picks the driver)
+    fs::write(wl.dir.join("proton_config.py"), "").unwrap();
+    fs::write(wl.dir.join("extra.py"), "x = os.environ.get(\"PROTON_RADV\")\n").unwrap();
+    let ini = builds::proton_ini_path(&m.ctx);
+
+    // none on, no file: nothing written
+    let s = Settings::load(&m.ctx);
+    builds::reapply_defaults(&m.ctx, &s);
+    assert!(!ini.exists());
+
+    // on: a new file with just [global]
+    let mut s = Settings::load(&m.ctx);
+    s.global_options.insert("PROTON_RADV".into(), proton_manager_lib::ctx::GlobalOption { value: "1".into(), any: false });
+    s.save(&m.ctx).unwrap();
+    builds::reapply_defaults(&m.ctx, &s);
+    assert_eq!(fs::read_to_string(&ini).unwrap(), "[global]\nPROTON_RADV = 1\n");
+
+    // off: the file was only ours, so it goes
+    let mut s = Settings::load(&m.ctx);
+    s.global_options.clear();
+    s.save(&m.ctx).unwrap();
+    builds::reapply_defaults(&m.ctx, &s);
+    assert!(!ini.exists());
+
+    // a file of the user's: their values and sections are kept, ours added into [global]
+    fs::write(&ini, "# mine\n[global]\nDXVK_HUD = fps\n\n[steam:123]\nPROTON_LOG = 1\n").unwrap();
+    let mut s = Settings::load(&m.ctx);
+    s.global_options.insert("PROTON_RADV".into(), proton_manager_lib::ctx::GlobalOption { value: "1".into(), any: false });
+    s.global_options.insert("DXVK_TEST_ANY".into(), proton_manager_lib::ctx::GlobalOption { value: "2".into(), any: true });
+    s.save(&m.ctx).unwrap();
+    builds::reapply_defaults(&m.ctx, &s);
+    let text = fs::read_to_string(&ini).unwrap();
+    assert_eq!(text, "# mine\n[global]\nDXVK_HUD = fps\nDXVK_TEST_ANY = 2\nPROTON_RADV = 1\n\n[steam:123]\nPROTON_LOG = 1\n");
+    let g = builds::proton_ini_global(&text);
+    assert_eq!(g.get("PROTON_RADV").map(String::as_str), Some("1"));
+    assert!(!g.contains_key("PROTON_LOG"), "a game's section isn't [global]");
+
+    // a value the user changed there is theirs: turning the option off leaves it
+    fs::write(&ini, text.replace("DXVK_TEST_ANY = 2", "DXVK_TEST_ANY = 5")).unwrap();
+    let mut s = Settings::load(&m.ctx);
+    s.global_options.clear();
+    s.save(&m.ctx).unwrap();
+    builds::reapply_defaults(&m.ctx, &s);
+    assert_eq!(fs::read_to_string(&ini).unwrap(), "# mine\n[global]\nDXVK_HUD = fps\nDXVK_TEST_ANY = 5\n\n[steam:123]\nPROTON_LOG = 1\n");
+    assert!(Settings::load(&m.ctx).proton_ini.is_empty());
+}

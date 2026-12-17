@@ -6,16 +6,45 @@
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
   import ProtonDb from "./ProtonDb.svelte";
   import Scs from "./Scs.svelte";
-  import { api, bytes, key, type Backup, type CoverOption, type SteamApp, type Game, type LibGame, type Target } from "./api";
-  import { app, WRAP_NAMES, type AskOption, type Wrap } from "./state.svelte";
+  import PendingWraps from "./PendingWraps.svelte";
+  import { api, bytes, key, type LaunchSeen, type GameSnapshot, type Backup, type CoverOption, type SteamApp, type Game, type LibGame, type Target } from "./api";
+  import { app, offValue, ALL_GAMES_NOTE, WRAP_NAMES, type AskOption, type Wrap } from "./state.svelte";
 
   let { game: g, lib, onclose }: { game: Game; lib: LibGame | undefined; onclose: () => void } = $props();
 
   const t = $derived<Target>({ src: g.src, id: g.id });
   const pm = $derived(g.src === "pm");
-  /** Variables with a switch of their own aren't listed with the others. */
-  const SWITCHED = ["MANGOHUD", "PROTON_USE_OPTISCALER", "PROTON_MLFG_UPGRADE"];
-  const vars = $derived(g.env.filter(([k]) => !SWITCHED.includes(k)));
+  /** Its launch settings as Game settings counts them (variables with a switch of their own left out). */
+  const items = $derived(app.launchSettings(g));
+  const ALL_NOTE = ALL_GAMES_NOTE;
+
+  /** What reached the game the last time it started from here (read from its own program). */
+  let seen = $state<LaunchSeen | null>(null);
+  $effect(() => {
+    const k = key(g);
+    let gone = false;
+    const load = () => api.launchSeen(k).then((s) => { if (!gone) seen = s; }, () => {});
+    load();
+    const un = api.onLaunchSeen((which) => { if (which === k) load(); });
+    return () => { gone = true; un.then((f) => f()); };
+  });
+  const seenRows = $derived(
+    seen ? Object.entries(seen.expected).map(([k, want]) => ({ k, want, got: seen!.got[k] as string | undefined })) : [],
+  );
+  /** The options now aren't the ones that launch was checked against. */
+  const seenStale = $derived.by(() => {
+    if (!seen) return false;
+    const now = new Map<string, string>(items.filter((i) => i.kind === "own" || i.kind === "all").map((i) => [i.key, i.text.slice(i.key.length + 1)]));
+    const was = Object.entries(seen.expected).filter(([k]) => k !== "MANGOHUD" && k !== "PROTON_USE_OPTISCALER" && k !== "PROTON_MLFG_UPGRADE");
+    return was.length !== now.size || was.some(([k, v]) => now.get(k) !== v);
+  });
+  function ago(t: number) {
+    const s = Math.max(0, Date.now() / 1000 - t);
+    if (s < 90) return "just now";
+    if (s < 5400) return `${Math.round(s / 60)} min ago`;
+    if (s < 129600) return `${Math.round(s / 3600)} h ago`;
+    return new Date(t * 1000).toLocaleDateString();
+  }
   /** Variables that make Proton set the prefix up with other settings than its defaults (games::changes_setup). */
   const SETUP_VARS = ["PROTON_USE_WINED3D", "PROTON_USE_WINED3D11", "PROTON_DISABLE_NVAPI", "PROTON_FORCE_NVAPI", "PROTON_DXVK_D3D8", "PROTON_DLL_COPY", "PROTON_ADD_CONFIG", "STEAM_COMPAT_CONFIG"];
   const setupVar = $derived(
@@ -278,17 +307,41 @@
     }
   }
 
+  /** What a backup's kept settings would change, in words. */
+  function snapshotDiff(s: GameSnapshot): string[] {
+    if (!lib) return [];
+    const envText = (e: [string, string][]) => JSON.stringify([...e].sort());
+    const out: string[] = [];
+    if (envText(s.env) !== envText(lib.env)) out.push("launch options");
+    if (s.mangohud !== lib.mangohud) out.push("MangoHud");
+    if (s.gamemode !== lib.gamemode) out.push("GameMode");
+    if (s.args !== lib.args) out.push("arguments");
+    if (s.proton && s.proton !== lib.proton) out.push("Proton");
+    if (!!s.cover !== !!lib.cover) out.push("cover");
+    return out;
+  }
+
   async function restore(b: Backup, label = when(b)) {
     if (!lib) return;
     const { id } = lib;
     const gname = g.name;
     const none = g.state === "no-prefix" || g.state === "not-custom";
-    const ok = await app.confirm(`Restore ${gname}'s prefix from ${label}?`, none ? `Its prefix is made from the backup, with the saves and settings it had then. The backup itself is kept.` : `Its prefix is replaced by the one in the backup: saves, settings and anything installed in it since then go back to how they were. The backup itself is kept.`, "Restore");
-    if (!ok) return;
+    const title = `Restore ${gname}'s prefix from ${label}?`;
+    const body = none ? `Its prefix is made from the backup, with the saves and settings it had then. The backup itself is kept.` : `Its prefix is replaced by the one in the backup: saves, settings and anything installed in it since then go back to how they were. The backup itself is kept.`;
+    let withSettings = false;
+    const s = b.settings;
+    if (s) {
+      const diff = snapshotDiff(s);
+      const pick = await app.choose(title, body, "Restore", [
+        { id: "settings", label: "Also put back its settings from then", hint: diff.length ? `Different now: ${diff.join(", ")}.` : "The same as now: launch options, switches, arguments, Proton and cover.", checked: diff.length > 0 },
+      ]);
+      if (!pick) return;
+      withSettings = pick.settings;
+    } else if (!(await app.confirm(title, body + (b.made ? " This backup is from before Proton Manager kept a game's settings with it, so only the prefix comes back." : ""), "Restore"))) return;
     app.prefixJob = { id, file: b.file };
     try {
-      await api.restorePrefix(id, b.file);
-      app.note(`Restored ${gname}'s prefix from ${label}`, "ok");
+      await api.restorePrefix(id, b.file, withSettings);
+      app.note(`Restored ${gname}'s prefix${withSettings ? " and settings" : ""} from ${label}`, "ok");
       await app.refresh();
     } catch (e) {
       app.fail(e);
@@ -316,7 +369,8 @@
     const file = await openFile({ title: `A backup of ${g.name}'s prefix`, filters: [{ name: "Prefix backups", extensions: ["zst", "gz", "tgz", "xz", "tar"] }, { name: "All files", extensions: ["*"] }] });
     if (typeof file !== "string") return;
     const name = file.split("/").pop() ?? file;
-    await restore({ file, size: 0, made: 0, scheduled: false }, name);
+    const settings = (await api.backupSnapshot(file).catch(() => null)) ?? undefined;
+    await restore({ file, size: 0, made: 0, scheduled: false, settings }, name);
   }
 </script>
 
@@ -354,12 +408,15 @@
       <h3>Switches</h3>
       {#each ["mangohud", "gamemode", "optiscaler", "mlfg"] as const as w (w)}
         {#if wrapRow(w)}
+          {@const waiting = app.pendingWraps[key(g)]?.[w] !== undefined}
           <label class="sw">
-            <span class="col" style="gap:1px"><span>{WRAP_NAMES[w]}</span><span class="small muted">{WRAP_HELP[w]}</span></span>
-            <input type="checkbox" class="switch" checked={app.wrapOn(g, w)} disabled={app.busy} onchange={() => app.toggleWrap(g, w)} />
+            <span class="col" style="gap:1px"><span>{WRAP_NAMES[w]}{#if waiting}<span class="pill warn wait">not saved yet</span>{/if}</span><span class="small muted">{WRAP_HELP[w]}</span></span>
+            <input type="checkbox" class="switch" class:waiting checked={app.wrapOn(g, w)} disabled={app.busy}
+              title={waiting ? `Waiting for ${g.src === "heroic" ? "Heroic" : "Steam"} to close` : undefined} onchange={() => app.toggleWrap(g, w)} />
           </label>
         {/if}
       {/each}
+      {#if app.pendingWraps[key(g)]}<PendingWraps card />{/if}
     </section>
 
     {#if pm && lib}
@@ -402,11 +459,20 @@
 
     <section>
       <h3>Launch options</h3>
-      {#each vars as [k, v] (k)}
-        <div class="var"><span class="mono">{k}{v !== "1" ? `=${v}` : ""}</span><button class="btn sm ghost" aria-label={`Remove ${k}`} onclick={() => changeVars([], [k])}>✕</button></div>
+      {#each items as it (it.kind + it.text)}
+        {@const gv = app.ov?.settings.global_options[it.key]?.value ?? "1"}
+        <div class="var" class:ovr={it.kind === "override"} title={it.kind === "all" ? ALL_NOTE : undefined}>
+          <span class="mono">{it.text}{#if it.kind === "all"}<span class="star"> *</span>{/if}
+            {#if it.kind === "override"}<span class="small ovnote"> set for this game only · {it.key}={gv} for all games</span>{/if}</span>
+          {#if it.kind === "own"}<button class="btn sm ghost" aria-label={`Remove ${it.key}`} onclick={() => changeVars([], [it.key])}>✕</button>
+          {:else if it.kind === "all"}<button class="btn sm ghost" aria-label={`Turn ${it.key} off for this game`} title={`Turn it off for this game only (${it.key}=${offValue(gv) || '""'}); every other game keeps it`} onclick={() => changeVars([[it.key, offValue(gv)]], [])}>✕</button>
+          {:else if it.kind === "override"}<button class="btn sm ghost" aria-label={`Back to All games for ${it.key}`} title={`Follow All games again (${it.key}=${gv})`} onclick={() => { const c = app.followAll(g, it.key); changeVars(c.set, c.remove); }}>↺</button>
+          {:else}<span class="small muted">{it.kind === "wrap" ? "wrapper" : "in Steam's launch options"}</span>{/if}
+        </div>
       {:else}
-        <p class="small muted">None of its own. Your build defaults and All games options still apply.</p>
+        <p class="small muted">None. Your build defaults still apply.</p>
       {/each}
+      {#if items.some((i) => i.kind === "all")}<p class="small muted">* {ALL_NOTE}</p>{/if}
       {#if setupVar}
         <p class="small warnt">{setupVar} makes Proton set the prefix up differently each time the game starts. Proton Manager sets it back after the game closes, so shader compilers like SCSKiller can use it, but each start takes a little longer.</p>
       {/if}
@@ -414,6 +480,29 @@
         <input class="field mono" placeholder="VARIABLE" bind:value={newKey} onkeydown={(e) => e.key === "Enter" && addVar()} aria-label="Variable name" />
         <input class="field mono val" bind:value={newVal} aria-label="Value" />
         <button class="btn sm" onclick={addVar} disabled={!newKey.trim()}>Add</button>
+      </div>
+      <div class="seen">
+        <h4>Did they reach the game?</h4>
+        {#if !seen}
+          <p class="small muted">Start it with Play here{pm ? "" : " (not from Steam)"} and Proton Manager reads, from the game's own program, which options it really got, including the ones Proton adds itself.</p>
+        {:else}
+          <p class="small muted">Read from <span class="mono">{seen.process}</span> when it last started here, {ago(seen.at)}:</p>
+          {#each seenRows as r (r.k)}
+            <div class="seenrow">
+              {#if r.got === r.want}<span class="okt" aria-label="reached the game">✓</span>
+              {:else}<span class="badt" aria-label="didn't reach the game">✗</span>{/if}
+              <span class="mono">{r.k}={r.want}</span>
+              {#if r.got === undefined}<span class="small badt">not set in the game</span>
+              {:else if r.got !== r.want}<span class="small badt">the game had {r.got}</span>{/if}
+            </div>
+          {:else}
+            <p class="small muted">It had no launch options to check.</p>
+          {/each}
+          {#if seen.radv}<div class="seenrow"><span class="okt">✓</span><span>Proton switched to its own RADV driver <span class="mono">{seen.radv}</span></span></div>
+          {:else if seen.got.PROTON_RADV === "1"}<div class="seenrow"><span class="badt">✗</span><span class="small">PROTON_RADV reached it, but Proton didn't switch to its own RADV driver (its log says why).</span></div>{/if}
+          {#if seen.gamemode !== null}<div class="seenrow">{#if seen.gamemode}<span class="okt">✓</span><span>GameMode loaded</span>{:else}<span class="badt">✗</span><span class="small">GameMode was on but not loaded into the game</span>{/if}</div>{/if}
+          {#if seenStale}<p class="small warnt">Its options changed since: start it again to check these.</p>{/if}
+        {/if}
       </div>
     </section>
 
@@ -511,6 +600,15 @@
   .cov:hover img, .cov:focus-visible img { border-color: var(--accent, #3b5bdb); }
   .cov span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
   .cov:disabled { cursor: wait; opacity: 0.7; }
+  .star { color: var(--accent); font-weight: 700; }
+  .wait { margin-left: 6px; font-size: 11px; }
+  .seen { margin-top: 12px; }
+  .seen h4 { margin: 0 0 4px; font-size: 13px; }
+  .seenrow { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; padding: 2px 0; overflow-wrap: anywhere; }
+  .okt { color: var(--ok); font-weight: 700; }
+  .badt { color: var(--bad); }
+  .ovr { background: var(--warn-soft); }
+  .ovnote { color: var(--warn); font-family: inherit; }
   .var { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; background: #f5f6f9; border-radius: 7px; font-size: 12.5px; overflow-wrap: anywhere; }
   .add { display: flex; gap: 6px; }
   .add .field { flex: 1; min-width: 0; height: 30px; font-size: 12.5px; }

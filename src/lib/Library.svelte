@@ -9,6 +9,7 @@
   import Scs from "./Scs.svelte";
   import ImportGames from "./ImportGames.svelte";
   import AddGame from "./AddGame.svelte";
+  import PendingWraps from "./PendingWraps.svelte";
 
   const view = $derived(app.libView);
   const hasScs = $derived(Object.keys(app.scs).length > 0);
@@ -88,6 +89,8 @@
       {/if}
     </div>
   </div>
+
+  <PendingWraps card />
 
   {#if firstRun}
     <ImportGames firstRun />

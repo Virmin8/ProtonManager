@@ -5,7 +5,7 @@ import { invoke as rawInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 const READS = new Set([
   "get_overview", "library_info", "start_view", "app_update", "catalog", "releases", "check_updates",
   "prefix_backups", "backups_for_new", "removal_info", "backup_settings", "changes_stamp", "cover_options", "steam_search", "launch_preview",
-  "option_notes", "upscalers", "protondb_ratings", "service_status", "scskiller_status", "storage_scan",
+  "option_notes", "upscalers", "protondb_ratings", "service_status", "scskiller_status", "storage_scan", "launch_seen", "backup_snapshot",
 ]);
 let changed: (() => void) | null = null;
 /** Called after every command that changes something (done or failed: it may have done part). */
@@ -85,6 +85,8 @@ export interface NewGame {
   prefix?: string;
   /** A backup to make its new prefix from: one of a game by this name, or a file of yours. */
   restore?: string;
+  /** With a backup: also bring back the settings and cover kept beside it. */
+  restore_settings?: boolean;
 }
 /** An installer you ran has closed. */
 export interface InstallerExit { file: string; code: number | null }
@@ -122,7 +124,12 @@ export interface Backup {
   /** Offered for a game being added: the game it's a backup of, and how it matched. */
   game?: string;
   why?: string;
+  /** The game's settings when it was made (none in backups from before they were kept). */
+  settings?: GameSnapshot;
 }
+
+/** A game's settings kept beside a backup of its prefix. */
+export interface GameSnapshot { env: [string, string][]; mangohud: boolean; gamemode: boolean; args: string; proton: string; cover: string }
 
 /** What removing a game could also delete. */
 export interface RemovalInfo {
@@ -183,6 +190,8 @@ export interface GameExit { id: string; seconds: number; code: number | null }
 export interface ProtonSuspect { id: string; name: string; dir: string; tag: string; /** "" not known */ back_to: string }
 export interface RolledBack { ok: boolean; text: string }
 /** SCSKiller's verdict on a game. */
+/** What a game had when it last started from Proton Manager, read from its own program. */
+export interface LaunchSeen { at: number; process: string; expected: Record<string, string>; got: Record<string, string>; gamemode: boolean | null; radv: string }
 export interface ScsStatus { state: "compiled" | "ready" | "recording" | "unsupported"; reason: string; compiled_at: string }
 export interface StorageItem {
   kind: "prefix" | "steam" | "leftover" | "shortcut" | "build" | "installers" | "backups";
@@ -365,7 +374,8 @@ export const api = {
   setBackupSettings: (schedule: string, keep: number, location: string) => invoke<void>("set_backup_settings", { schedule, keep, location }),
   onBackupProgress: (f: (p: BackupProgress) => void): Promise<UnlistenFn> => listen<BackupProgress>("backup-progress", (e) => f(e.payload)),
   backupPrefix: (id: string) => invoke<Backup>("backup_prefix", { id }),
-  restorePrefix: (id: string, file: string) => invoke<void>("restore_prefix", { id, file }),
+  backupSnapshot: (file: string) => invoke<GameSnapshot | null>("backup_snapshot", { file }),
+  restorePrefix: (id: string, file: string, settings: boolean) => invoke<void>("restore_prefix", { id, file, settings }),
   deleteBackup: (id: string, file: string) => invoke<void>("delete_backup", { id, file }),
   onInstallerExit: (f: (e: InstallerExit) => void): Promise<UnlistenFn> => listen<InstallerExit>("installer-exit", (e) => f(e.payload)),
   onTrayError: (f: (msg: string) => void): Promise<UnlistenFn> => listen<string>("tray-error", (e) => f(e.payload)),
@@ -382,6 +392,8 @@ export const api = {
   rollBackBuild: (dir: string, to: string) => invoke<string>("roll_back_build", { dir, to }),
   stopSkipping: (source: string) => invoke<void>("stop_skipping", { source }),
   scskillerStatus: () => invoke<Record<string, ScsStatus>>("scskiller_status"),
+  launchSeen: (key: string) => invoke<LaunchSeen | null>("launch_seen", { key }),
+  onLaunchSeen: (f: (key: string) => void): Promise<UnlistenFn> => listen<string>("launch-seen", (e) => f(e.payload)),
   storageScan: () => invoke<StorageItem[]>("storage_scan"),
   storageRemove: (path: string) => invoke<void>("storage_remove", { path }),
   onPrefixCreated: (f: (e: PrefixEvent) => void): Promise<UnlistenFn> => listen<PrefixEvent>("prefix-created", (e) => f(e.payload)),

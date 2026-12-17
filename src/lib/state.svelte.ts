@@ -11,6 +11,15 @@ export interface Group {
 export type View = { name: "library" } | { name: "games" } | { name: "builds" } | { name: "launch" } | { name: "build"; dir: string } | { name: "settings" } | { name: "guide"; build?: string } | { name: "install"; source?: string };
 
 export type Wrap = "mangohud" | "gamemode" | "optiscaler" | "mlfg";
+/** What the * after a launch setting means, wherever it shows. */
+export const ALL_GAMES_NOTE = "On for all games in Proton options: Proton gives it to every game on that build. A different value set on the game itself wins.";
+/** One of a game's launch settings: its own variable, a wrapper, Steam's other launch text, or an option on for all games. */
+/** own: set on the game; all: from All games (*); override: the game's own value of an All games
+ * option (e.g. turned off for just this game); wrap/extra: the rest of Steam's launch options. */
+export interface LaunchItem { key: string; text: string; kind: "own" | "wrap" | "extra" | "all" | "override" }
+/** The value that turns an All games option off for one game: 0 for a switch, else empty. A game's own
+ * value always wins over Proton's files, so the game no longer gets it. */
+export const offValue = (v: string) => (v === "1" ? "0" : "");
 export const WRAP_NAMES: Record<Wrap, string> = { mangohud: "MangoHud", gamemode: "GameMode", optiscaler: "OptiScaler", mlfg: "ML frame generation" };
 const WRAPS: Wrap[] = ["mangohud", "gamemode", "optiscaler", "mlfg"];
 /** optiscaler holds the value to write (or false to take it off). */
@@ -435,6 +444,37 @@ class AppState {
   buildReads(g: Game, k: string): boolean {
     return !!this.builds.find((b) => b.dir === g.proton_dir)?.options.some((o) => o.key === k);
   }
+  /** A game's launch settings, as Game settings counts them and the game's panel lists them: its own
+   * variables, a gamescope wrapper, the rest of Steam's launch options, and options on for all games
+   * that it gets from its build (its own value wins). Variables with a switch of their own (MangoHud,
+   * OptiScaler, and ML frame generation where the GPU runs it) are left out: the switch shows them. */
+  launchSettings(g: Game): LaunchItem[] {
+    const switched = ["MANGOHUD", "PROTON_USE_OPTISCALER", ...(this.mlfgGpu ? ["PROTON_MLFG_UPGRADE"] : [])];
+    const show = (k: string, v: string) => `${k}=${v}`;
+    const own = g.env.filter(([k]) => !switched.includes(k));
+    const global = Object.entries(this.builds.find((b) => b.dir === g.proton_dir)?.global ?? {}).filter(([k]) => !switched.includes(k) && !g.env.some(([gk]) => gk === k));
+    const on = this.ov?.settings.global_options ?? {};
+    return [
+      ...own.map(([k, v]) => ({ key: k, text: show(k, v), kind: on[k] && on[k].value !== v ? ("override" as const) : ("own" as const) })),
+      ...(g.gamescope ? [{ key: "gamescope", text: "gamescope", kind: "wrap" as const }] : []),
+      ...(g.extra ? [{ key: "", text: g.extra, kind: "extra" as const }] : []),
+      ...global.map(([k, v]) => ({ key: k, text: show(k, v), kind: "all" as const })),
+    ];
+  }
+
+  /** Does the game get this All games option through its Proton build (rather than only its own launch options)? */
+  getsFromBuild(g: Game, k: string): boolean {
+    const v = this.ov?.settings.global_options[k]?.value;
+    return v !== undefined && this.builds.find((b) => b.dir === g.proton_dir)?.global?.[k] === v;
+  }
+
+  /** The change that makes a game follow an All games option again: its own value goes when its build
+   * gives it the option, else (a Proton that doesn't read Proton Manager's files) it's set on the game. */
+  followAll(g: Game, k: string): { set: [string, string][]; remove: string[] } {
+    const v = this.ov?.settings.global_options[k]?.value ?? "1";
+    return this.getsFromBuild(g, k) ? { set: [], remove: [k] } : { set: [[k, v]], remove: [] };
+  }
+
   /** An AMD GPU that can run ML frame generation (RDNA 3 emulated, RDNA 4 native). */
   get mlfgGpu(): number | null {
     const gfx = this.ov?.system.amd_gfx ?? null;

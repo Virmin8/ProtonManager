@@ -3,7 +3,7 @@
   // you have, or one made from a backup: one left by a game of this name removed earlier, or a
   // backup file of yours). Installers are run from the Add a game menu, without this dialog.
   import { open as openFile } from "@tauri-apps/plugin-dialog";
-  import { api, bytes, type Backup } from "./api";
+  import { api, bytes, type Backup, type GameSnapshot } from "./api";
   import { app } from "./state.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
@@ -19,6 +19,19 @@
   let restore = $state("");
   let backupFile = $state("");
   let working = $state(false);
+  /** Bring back the settings and cover kept with the backup too. */
+  let withSettings = $state(true);
+  /** What the chosen backup file keeps beside it (looked up as it's picked). */
+  let fileSnap = $state<GameSnapshot | null>(null);
+  $effect(() => {
+    const f = pfx === "file" ? backupFile.trim() : "";
+    fileSnap = null;
+    if (!f) return;
+    let live = true;
+    api.backupSnapshot(f).then((s) => { if (live) fileSnap = s; }, () => {});
+    return () => { live = false; };
+  });
+  const snap = $derived(pfx === "restore" ? (backups.find((b) => b.file === restore)?.settings ?? null) : pfx === "file" ? fileSnap : null);
   const defaultGroup = app.groups.find((g) => g.copies.some((c) => c.dir === app.lib?.default_proton))?.name ?? app.groups[0]?.name ?? "";
   let group = $state(defaultGroup);
 
@@ -91,9 +104,9 @@
     const gname = name.trim();
     working = true;
     try {
-      const id = await api.addGame({ name: gname, exe, args, proton: proton ?? "", prefix: pfx === "own" ? prefix.trim() : "", restore: restoreFrom });
+      const id = await api.addGame({ name: gname, exe, args, proton: proton ?? "", prefix: pfx === "own" ? prefix.trim() : "", restore: restoreFrom, restore_settings: !!snap && withSettings });
       if (pfx === "new") app.creating = new Set([...app.creating, id]);
-      app.note(restoreFrom ? `Added ${gname}, with its prefix from the backup` : `Added ${gname}`, "ok");
+      app.note(restoreFrom ? `Added ${gname}, with its prefix${snap && withSettings ? ", settings and cover" : ""} from the backup` : `Added ${gname}`, "ok");
       app.flash(`Added ${gname}`);
       await app.refresh();
       app.libOpen = `pm:${id}`;
@@ -153,6 +166,13 @@
     {#if pfx === "file"}
       <span class="row indent"><input class="field mono grow" bind:value={backupFile} placeholder="/path/to/backup.tar.zst" /><button class="btn" onclick={browseBackup}>Browse…</button></span>
       <span class="small muted indent">Its saves and settings come back, in a new prefix in {root}/{name.trim() || "…"}.</span>
+    {/if}
+    {#if snap}
+      <label class="opt indent"><input type="checkbox" bind:checked={withSettings} />
+        <span>Also bring back its launch options{snap.env.length ? ` (${snap.env.length})` : ""}, MangoHud and GameMode switches{snap.cover ? ", and cover" : ""} from the backup</span>
+      </label>
+    {:else if restoreFrom}
+      <span class="small muted indent">This backup is from before Proton Manager kept a game's settings with it: only the prefix comes back.</span>
     {/if}
   </div>
 

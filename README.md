@@ -24,7 +24,8 @@ prefix up to date after a Proton update. It replaces ProtonPlus / ProtonUp-Qt an
   Steam games start through Steam; the rest run here through umu-run, each with its own prefix.
   Stop a game (and everything it started) with one click, even after Proton Manager restarts.
 - 💾 **Prefix backups**: back up a game's prefix to one file and restore it if an update or a
-  mod breaks the game, or when adding it again (from any backup file). Or back up every game on a
+  mod breaks the game, or when adding it again (from any backup file). Each backup keeps the
+  game's launch options, switches and cover too, to restore with it. Or back up every game on a
   schedule, to another drive if you like.
 - 🧩 **Works with SCSKiller**: your games show up in SCSKiller, its shader recorder works for
   them, their prefixes are kept the way it needs them, and each game shows SCSKiller's verdict
@@ -54,7 +55,11 @@ prefix up to date after a Proton update. It replaces ProtonPlus / ProtonUp-Qt an
   presets. Steam launch options and Heroic's own settings are both handled.
 - 📖 **Proton options**: every option your installed builds actually read (found in their
   scripts), what it does, and which builds support it. **Recommended for your PC** suggests
-  ones to try, based on your GPU, your session and your games.
+  ones to try, based on your GPU, your session and your games. Switch one on for **all games**
+  (Proton gives it to every game on that build, marked `*`), and off again for just the game
+  that doesn't like it.
+- ✅ **See what reached the game**: start a game from Proton Manager and its panel shows which
+  launch options the game really got, including the ones Proton added itself.
 - 🔍 **Upscalers per game**: see the DLSS, FSR and XeSS upscaling, frame generation and ray
   reconstruction each game ships, and what the updaters you've turned on will upgrade them to.
   Switch OptiScaler on per game, with a ★ where it suits your GPU, and AMD's ML frame generation

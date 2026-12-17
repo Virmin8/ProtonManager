@@ -4,6 +4,7 @@ pub mod games;
 pub mod heroic;
 pub mod installer;
 pub mod launch;
+pub mod launched;
 pub mod launchers;
 pub mod library;
 pub mod notes;
@@ -224,6 +225,9 @@ async fn set_global_option(key: String, value: Option<String>, any: bool) -> Cmd
         if b.location != "system" && value.is_some() && builds::understands(&b.dir, &key, any) {
             n += 1;
         }
+    }
+    if let Err(e) = builds::sync_proton_ini(&ctx, &mut s) {
+        errors.push(format!("{}: {e}", builds::proton_ini_path(&ctx).display()));
     }
     if errors.is_empty() { Ok(n) } else { Err(errors.join("; ")) }
 }
@@ -548,6 +552,8 @@ pub fn run_gui() {
             roll_back_build,
             stop_skipping,
             scskiller_status,
+            launch_seen,
+            backup_snapshot,
             storage_scan,
             storage_remove,
             get_overview,
@@ -623,6 +629,8 @@ pub fn run_gui() {
                 let _ = others::list_for_scskiller(&ctx, &library::Library::load(&ctx));
                 // an install from before the path unit watched the library
                 services::refresh_path_unit(&ctx);
+                // All games options from before they were also written into Proton-Wineland's config.ini
+                let _ = builds::sync_proton_ini(&ctx, &mut Settings::load(&ctx));
             });
             let at_login = std::env::args().any(|a| a == "--autostart" || a == "--minimized");
             set_tray(app.handle(), prefs.tray);
@@ -956,6 +964,7 @@ async fn play(app: AppHandle, src: String, id: String) -> CmdResult<()> {
             std::thread::spawn(move || {
                 let _ = child.wait();
             });
+            check_launch(&app, "steam", &id);
             Ok(())
         }
         "pm" => start_game(&app, &id).map_err(err),
@@ -988,11 +997,30 @@ fn start_game(app: &AppHandle, id: &str) -> anyhow::Result<()> {
     let _ = app.emit("game-started", id.to_string());
     refresh_tray(app);
     let (app, id) = (app.clone(), id.to_string());
+    check_launch(&app, "pm", &id);
     std::thread::spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code());
         finished(&app, id, start, code);
     });
     Ok(())
+}
+
+/// Once the game's own program runs, read which of its launch options reached it ("launch-seen").
+fn check_launch(app: &AppHandle, src: &str, id: &str) {
+    let (app, src, id) = (app.clone(), src.to_string(), id.to_string());
+    std::thread::spawn(move || {
+        let ctx = Ctx::from_env();
+        let Some(g) = games::all(&ctx).into_iter().find(|g| g.src == src && g.id == id) else { return };
+        if launched::watch(&ctx, &g).is_some() {
+            let _ = app.emit("launch-seen", games::key(&g));
+        }
+    });
+}
+
+/// What the game had when it last started from Proton Manager (see launched.rs).
+#[tauri::command]
+async fn launch_seen(key: String) -> Option<launched::Seen> {
+    launched::load(&Ctx::from_env(), &key)
 }
 
 /// A game ended: note its play time.
@@ -1082,7 +1110,17 @@ async fn add_game(app: AppHandle, game: library::NewGame) -> CmdResult<String> {
     let (g, fresh) = library::add(&ctx, &game).map_err(err)?;
     if !game.restore.is_empty() {
         let (id, file) = (g.id.clone(), game.restore.clone());
-        let restored = tauri::async_runtime::spawn_blocking(move || library::restore_prefix(&Ctx::from_env(), &id, &file)).await;
+        let with_settings = game.restore_settings;
+        let restored = tauri::async_runtime::spawn_blocking(move || {
+            let ctx = Ctx::from_env();
+            library::restore_prefix(&ctx, &id, &file)?;
+            // the prefix is in: settings that don't come back don't undo adding the game
+            if with_settings && let Err(e) = library::restore_game_settings(&ctx, &id, &file, true) {
+                eprintln!("couldn't bring back the settings from {file}: {e:#}");
+            }
+            Ok::<(), anyhow::Error>(())
+        })
+        .await;
         let failed = match restored {
             Ok(Ok(())) => None,
             Ok(Err(e)) => Some(format!("{e:#}")),
@@ -1099,6 +1137,12 @@ async fn add_game(app: AppHandle, game: library::NewGame) -> CmdResult<String> {
     }
     refresh_tray(&app);
     Ok(g.id)
+}
+
+/// The settings kept beside a backup file, if any.
+#[tauri::command]
+async fn backup_snapshot(file: String) -> Option<library::BackupSettings> {
+    library::backup_settings_of(std::path::Path::new(&file))
 }
 
 /// Backups a game added by this name would get back (of a game of that name removed earlier).
@@ -1122,14 +1166,21 @@ async fn backup_prefix(id: String) -> CmdResult<library::Backup> {
 
 /// Replace a game's prefix with one of its backups.
 #[tauri::command]
-async fn restore_prefix(id: String, file: String) -> CmdResult<()> {
+async fn restore_prefix(id: String, file: String, settings: bool) -> CmdResult<()> {
     if RUNNING.lock().unwrap().contains_key(&id) {
         return Err(err(anyhow::anyhow!("it's running: close it first")));
     }
-    tauri::async_runtime::spawn_blocking(move || library::restore_prefix(&Ctx::from_env(), &id, &file))
-        .await
-        .map_err(|e| err(anyhow::anyhow!("{e}")))?
-        .map_err(err)
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = Ctx::from_env();
+        library::restore_prefix(&ctx, &id, &file)?;
+        if settings {
+            library::restore_game_settings(&ctx, &id, &file, false)?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| err(anyhow::anyhow!("{e}")))?
+    .map_err(err)
 }
 
 #[tauri::command]

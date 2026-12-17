@@ -329,10 +329,151 @@ pub fn write_effective(ctx: &Ctx, b: &Build, settings: &mut Settings) -> Result<
     Ok(true)
 }
 
+// --- Proton's own settings file -------------------------------------------------------------
+// Builds with proton_config.py (Proton-Wineland) read ~/.config/proton/config.ini's [global]
+// section first thing, before anything else in the script. Some options are read that early
+// (PROTON_RADV picks the Vulkan driver at the top of the script), long before user_settings.py
+// is loaded, so the All games options are written there too. Values set on a game still win.
+
+pub fn proton_ini_path(ctx: &Ctx) -> PathBuf {
+    ctx.home.join(".config/proton/config.ini")
+}
+
+fn reads_proton_ini(dir: &Path) -> bool {
+    dir.join("proton_config.py").is_file()
+}
+
+/// Is the line `KEY = value` (or `KEY=value`)? Returns the key and value.
+fn ini_entry(line: &str) -> Option<(&str, &str)> {
+    let t = line.trim_start();
+    if t.is_empty() || t.starts_with(['#', ';', '[']) || line.starts_with([' ', '\t']) {
+        return None;
+    }
+    let (k, v) = t.split_once('=')?;
+    Some((k.trim(), v.trim()))
+}
+
+/// The variables in config.ini's [global] section.
+pub fn proton_ini_global(text: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let mut inside = false;
+    for l in text.lines() {
+        let t = l.trim();
+        if t.starts_with('[') {
+            inside = t == "[global]";
+        } else if inside && let Some((k, v)) = ini_entry(l) {
+            out.insert(k.to_string(), v.to_string());
+        }
+    }
+    out
+}
+
+/// Bring config.ini's [global] section in line with the All games options the builds that read it
+/// understand. Only what Proton Manager wrote is changed or removed: a value you set there yourself
+/// stays. Returns whether the file changed.
+pub fn sync_proton_ini(ctx: &Ctx, settings: &mut Settings) -> Result<bool> {
+    let mut want = BTreeMap::new();
+    for b in list(ctx).into_iter().filter(|b| reads_proton_ini(&b.dir)) {
+        want.extend(globals_for(&b.dir, settings));
+    }
+    let path = proton_ini_path(ctx);
+    let text = read_lossy(&path).unwrap_or_default();
+    if text.is_empty() && want.is_empty() {
+        if !settings.proton_ini.is_empty() {
+            settings.proton_ini.clear();
+            settings.save(ctx)?;
+        }
+        return Ok(false);
+    }
+    for v in want.values() {
+        if v.contains(['\n', '\r', '\0']) {
+            bail!("a value with a line break can't go into Proton's config.ini");
+        }
+    }
+    let have = proton_ini_global(&text);
+    let old = &settings.proton_ini;
+    // Ours: absent, or still holding the value Proton Manager wrote.
+    let ours = |k: &str| have.get(k).is_none_or(|v| old.get(k) == Some(v));
+    let set: BTreeMap<String, String> = want.into_iter().filter(|(k, _)| ours(k)).collect();
+    let drop: Vec<&String> = old.keys().filter(|k| !set.contains_key(*k) && ours(k)).collect();
+
+    let mut lines: Vec<String> = Vec::new();
+    let mut inside = false;
+    let mut seen = false;
+    let mut done: Vec<String> = Vec::new();
+    let flush = |lines: &mut Vec<String>, done: &[String]| {
+        // the section's new keys, before its trailing blank lines
+        let at = lines.iter().rposition(|l| !l.trim().is_empty()).map_or(0, |i| i + 1);
+        let add: Vec<String> = set.iter().filter(|(k, _)| !done.contains(k)).map(|(k, v)| format!("{k} = {v}")).collect();
+        lines.splice(at..at, add);
+    };
+    for l in text.lines() {
+        let t = l.trim();
+        if t.starts_with('[') {
+            if inside {
+                flush(&mut lines, &done);
+            }
+            inside = t == "[global]";
+            seen |= inside;
+        } else if inside && let Some((k, _)) = ini_entry(l) {
+            if let Some(v) = set.get(k) {
+                if !done.iter().any(|d| d == k) {
+                    lines.push(format!("{k} = {v}"));
+                    done.push(k.to_string());
+                }
+                continue;
+            }
+            if drop.iter().any(|d| *d == k) {
+                continue;
+            }
+        }
+        lines.push(l.to_string());
+    }
+    if inside {
+        flush(&mut lines, &done);
+    }
+    if !seen && !set.is_empty() {
+        let mut head = vec!["[global]".to_string()];
+        head.extend(set.iter().map(|(k, v)| format!("{k} = {v}")));
+        if !lines.is_empty() {
+            head.push(String::new());
+        }
+        lines.splice(0..0, head);
+    }
+    let mut new = lines.join("\n");
+    if !new.is_empty() {
+        new.push('\n');
+    }
+    // Nothing left but an empty [global] section: the file was only ours.
+    let empty = new.lines().all(|l| l.trim().is_empty() || l.trim() == "[global]");
+    let changed = if empty {
+        let had = path.exists();
+        if had {
+            fs::remove_file(&path)?;
+        }
+        had
+    } else if new != text {
+        write_atomic(&path, new.as_bytes())?;
+        true
+    } else {
+        false
+    };
+    if settings.proton_ini != set {
+        settings.proton_ini = set;
+        settings.save(ctx)?;
+    }
+    Ok(changed)
+}
+
 /// Put back every build's user_settings.py (after updates, installs and option changes).
 pub fn reapply_defaults(ctx: &Ctx, settings: &Settings) -> Vec<String> {
     let mut s = settings.clone();
     let mut log = Vec::new();
+    match sync_proton_ini(ctx, &mut s) {
+        Ok(true) => log.push(format!("wrote your All games options into {}", proton_ini_path(ctx).display())),
+        Ok(false) => {}
+        Err(e) => log.push(format!("could not write {}: {e}", proton_ini_path(ctx).display())),
+    }
     for b in list(ctx) {
         match write_effective(ctx, &b, &mut s) {
             Ok(true) => log.push(format!("wrote your options into {} ({})", b.name, b.location)),
