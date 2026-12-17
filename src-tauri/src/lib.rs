@@ -610,7 +610,12 @@ pub fn run_gui() {
             // The window starts hidden (tauri.conf.json): shown here unless it starts in the tray.
             let prefs = library::Library::load(&Ctx::from_env()).prefs;
             adopt_running(app.handle());
-            std::thread::spawn(|| library::prune(&Ctx::from_env()));
+            std::thread::spawn(|| {
+                let ctx = Ctx::from_env();
+                library::prune(&ctx);
+                // SCSKiller may have been installed or removed since the library last changed
+                let _ = others::list_for_scskiller(&ctx, &library::Library::load(&ctx));
+            });
             let at_login = std::env::args().any(|a| a == "--autostart" || a == "--minimized");
             set_tray(app.handle(), prefs.tray);
             let in_tray = app.tray_by_id(TRAY).is_some();

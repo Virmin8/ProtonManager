@@ -184,6 +184,67 @@ pub fn read_ts(pfx: &Path) -> Option<i64> {
     fs::read_to_string(pfx.join(".update-timestamp")).ok()?.split_whitespace().next()?.parse().ok()
 }
 
+/// Proton's getmtimestr: str(os.path.getmtime(path)), Python's shortest float, "0" when it can't be read.
+fn mtime_str(path: &Path) -> String {
+    match fs::metadata(path) {
+        Ok(m) => format!("{:?}", m.mtime() as f64 + m.mtime_nsec() as f64 * 1e-9),
+        Err(_) => "0".into(),
+    }
+}
+
+/// Is the prefix (compat data folder) what this Proton build would leave it at its next start? Proton
+/// records in config_info what it set the prefix up with (its prefix_info): the prefix version, the
+/// build's folders, Steam's folder and the times of its client files and of the build's default
+/// prefix. Any of them changed (another copy of the build ran it, Steam or the build was updated), its
+/// next start sets the prefix up again, and tools that compile a game's shaders in its prefix
+/// beforehand (SCSKiller) wait for that. The settings lines after those depend on the game's variables
+/// and aren't compared. True when it can't be told (no config_info yet, a Proton that records other
+/// things).
+pub fn set_up_for(proton: &Path, compat: &Path) -> bool {
+    let (Ok(info), Ok(script)) = (fs::read_to_string(compat.join("config_info")), fs::read_to_string(proton.join("proton"))) else { return true };
+    // the order Valve's Proton (and GE, CachyOS, Wineland) writes prefix_info in
+    const ORDER: [&str; 8] = [
+        "CURRENT_PREFIX_VERSION,",
+        "g_proton.fonts_dir,",
+        "g_proton.lib_dir,",
+        "steamdir,",
+        "getmtimestr(steamdir, 'legacycompat', 'steamclient.dll'),",
+        "getmtimestr(steamdir, 'legacycompat', 'steamclient64.dll'),",
+        "getmtimestr(steamdir, 'legacycompat', 'Steam.dll'),",
+        "g_proton.default_pfx_dir,",
+    ];
+    let Some(start) = script.find("prefix_info = '\\n'.join((") else { return true };
+    let listed: Vec<&str> = script[start..].lines().skip(1).map(str::trim).take(ORDER.len()).collect();
+    let version = script
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("CURRENT_PREFIX_VERSION=").or_else(|| l.trim().strip_prefix("CURRENT_PREFIX_VERSION =")))
+        .map(|v| v.trim().trim_matches('"'));
+    let (Some(version), true) = (version, listed == ORDER) else { return true };
+    let lines: Vec<&str> = info.split('\n').collect();
+    if lines.len() < 9 {
+        return true;
+    }
+    let files = proton.join("files");
+    let dir = |p: PathBuf| format!("{}/", p.to_string_lossy());
+    let default_pfx = files.join("share/default_pfx");
+    let steam = Path::new(lines[3]);
+    // no Steam folder (umu without STEAM_COMPAT_CLIENT_INSTALL_PATH): Python's getmtime of a relative
+    // path that isn't there, "0"
+    let client = |p: PathBuf| if lines[3].is_empty() { "0".to_string() } else { mtime_str(&p) };
+    let now = [
+        version.to_string(),
+        dir(files.join("share/fonts")),
+        dir(files.join("lib")),
+        lines[3].to_string(),
+        client(steam.join("legacycompat/steamclient.dll")),
+        client(steam.join("legacycompat/steamclient64.dll")),
+        client(steam.join("legacycompat/Steam.dll")),
+        dir(default_pfx.clone()),
+        mtime_str(&default_pfx.join("system.reg")),
+    ];
+    lines.iter().zip(now.iter()).all(|(had, is)| *had == is.as_str())
+}
+
 /// Server dirs of running wineservers (wine names them server-<dev>-<inode> of the prefix).
 pub fn active_prefixes() -> HashSet<String> {
     let mut active = HashSet::new();
@@ -218,7 +279,9 @@ pub fn prefix_state(g: &Game, active: &HashSet<String>, settle: u64) -> (&'stati
     }
     let Ok(m) = fs::metadata(&inf) else { return ("not-custom", None) };
     let want = m.mtime();
-    if read_ts(&pfx) == Some(want) {
+    // A game of Proton Manager's also has to match what its Proton last set its prefix up with, as its
+    // next start would leave it (Steam's games: Steam sees to that).
+    if read_ts(&pfx) == Some(want) && (g.src != "pm" || set_up_for(Path::new(&g.proton_dir), Path::new(&g.compat))) {
         return ("ok", Some(want));
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
@@ -430,4 +493,63 @@ pub fn key(g: &Game) -> String {
 /// The real path (through ~/.steam links), so the window's allowed image folders match it.
 fn real(p: std::path::PathBuf) -> String {
     fs::canonicalize(&p).unwrap_or(p).to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mtime_str, set_up_for};
+    use std::fs;
+    use std::path::Path;
+
+    const SCRIPT: &str = "CURRENT_PREFIX_VERSION=\"CachyOS-11.0-100\"\n\
+        def setup_prefix(self):\n        prefix_info = '\\n'.join((\n\
+        CURRENT_PREFIX_VERSION,\n        g_proton.fonts_dir,\n        g_proton.lib_dir,\n        steamdir,\n\
+        getmtimestr(steamdir, 'legacycompat', 'steamclient.dll'),\n\
+        getmtimestr(steamdir, 'legacycompat', 'steamclient64.dll'),\n\
+        getmtimestr(steamdir, 'legacycompat', 'Steam.dll'),\n\
+        g_proton.default_pfx_dir,\n        getmtimestr(g_proton.default_pfx_dir, 'system.reg'),\n        ))\n";
+
+    fn config(proton: &Path, steam: &str, client: &str) -> String {
+        let p = proton.to_string_lossy();
+        let reg = mtime_str(&proton.join("files/share/default_pfx/system.reg"));
+        format!("CachyOS-11.0-100\n{p}/files/share/fonts/\n{p}/files/lib/\n{steam}\n{client}\n{client}\n{client}\n{p}/files/share/default_pfx/\n{reg}\n0\n")
+    }
+
+    #[test]
+    fn prefix_set_up_for_its_proton() {
+        let t = tempfile::tempdir().unwrap();
+        let (proton, old, compat) = (t.path().join("steam/Wineland"), t.path().join("heroic/Wineland"), t.path().join("pfx"));
+        for p in [&proton, &old] {
+            fs::create_dir_all(p.join("files/share/default_pfx")).unwrap();
+            fs::write(p.join("proton"), SCRIPT).unwrap();
+            fs::write(p.join("files/share/default_pfx/system.reg"), "").unwrap();
+        }
+        fs::create_dir_all(&compat).unwrap();
+        let set = |info: String| fs::write(compat.join("config_info"), info).unwrap();
+        // nothing recorded yet: can't tell
+        assert!(set_up_for(&proton, &compat));
+        // umu with no Steam folder (as Proton Manager sets it up)
+        set(config(&proton, "", "0"));
+        assert!(set_up_for(&proton, &compat));
+        // set up by another copy of the build (Heroic's)
+        set(config(&old, "", "0"));
+        assert!(!set_up_for(&proton, &compat));
+        // Steam's client files changed since
+        let steam = t.path().join("Steam");
+        fs::create_dir_all(steam.join("legacycompat")).unwrap();
+        for f in ["steamclient.dll", "steamclient64.dll", "Steam.dll"] {
+            fs::write(steam.join("legacycompat").join(f), "").unwrap();
+        }
+        let now = mtime_str(&steam.join("legacycompat/steamclient.dll"));
+        set(config(&proton, &steam.to_string_lossy(), &now));
+        assert!(set_up_for(&proton, &compat));
+        set(config(&proton, &steam.to_string_lossy(), "1794535548.0"));
+        assert!(!set_up_for(&proton, &compat));
+        // another prefix version
+        set(config(&proton, "", "0").replace("CachyOS-11.0-100", "CachyOS-10.0-1"));
+        assert!(!set_up_for(&proton, &compat));
+        // a Proton that records other things: can't tell
+        fs::write(proton.join("proton"), SCRIPT.replace("        steamdir,\n", "")).unwrap();
+        assert!(set_up_for(&proton, &compat));
+    }
 }

@@ -215,8 +215,83 @@ pub fn lutris_set_prefix(ctx: &Ctx, configpath: &str, prefix: &Path) -> Result<(
 
 // --- Faugus Launcher ----------------------------------------------------------------------------
 
+/// Faugus's data folder: games.json, icons and banners. Faugus 1.x kept them in its config folder,
+/// which newer ones move here.
 fn faugus_dir(ctx: &Ctx) -> PathBuf {
-    ctx.home.join(".config/faugus-launcher")
+    let (data, old) = (ctx.home.join(".local/share/faugus-launcher"), ctx.home.join(".config/faugus-launcher"));
+    if !data.join("games.json").is_file() && old.join("games.json").is_file() { old } else { data }
+}
+
+/// Proton Manager's games in Faugus's list have ids that start with this, and run with
+/// FAUGUSID=<that id>.
+pub const FAUGUS_ID: &str = "proton-manager.";
+
+pub fn faugus_id(id: &str) -> String {
+    format!("{FAUGUS_ID}{id}")
+}
+
+fn ours(g: &Value) -> bool {
+    g["gameid"].as_str().is_some_and(|i| i.starts_with(FAUGUS_ID))
+}
+
+/// SCSKiller (a shader-cache tool) finds games through the launchers they're in, Faugus's among
+/// them: each game's program, prefix, Proton and variables from Faugus's games.json, and the game
+/// running by the FAUGUSID it's started with. So while SCSKiller is installed, Proton Manager's
+/// games are listed there too, hidden from Faugus itself, and started with their FAUGUSID. Faugus's
+/// own games in the list are left as they are; ours go when SCSKiller does.
+pub fn list_for_scskiller(ctx: &Ctx, lib: &crate::library::Library) -> Result<()> {
+    let file = ctx.home.join(".local/share/faugus-launcher/games.json");
+    let before: Vec<Value> = match read_lossy(&file) {
+        None if file.exists() => return Ok(()),
+        None => Vec::new(),
+        Some(t) => match serde_json::from_str(&t) {
+            Ok(Value::Array(a)) => a,
+            // not a list Faugus wrote: left alone
+            _ => return Ok(()),
+        },
+    };
+    let scskiller = ctx.home.join(".local/share/SCSKiller").is_dir();
+    let mine = lib.games.iter().filter(|g| scskiller && !g.exe.is_empty() && !g.prefix.is_empty() && !g.proton.is_empty()).map(|g| {
+        serde_json::json!({
+            "gameid": faugus_id(&g.id),
+            "title": g.name,
+            "path": g.exe,
+            "prefix": g.prefix,
+            "runner": g.proton,
+            "launch_arguments": env_words(&g.env),
+            "game_arguments": g.args,
+            "hidden": true,
+        })
+    });
+    let after: Vec<Value> = before.iter().filter(|g| !ours(g)).cloned().chain(mine).collect();
+    if after == before {
+        return Ok(());
+    }
+    if after.is_empty() && before.iter().all(ours) {
+        // only ours were there: the list goes with them
+        return fs::remove_file(&file).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e.into()) });
+    }
+    fs::create_dir_all(file.parent().unwrap())?;
+    write_atomic(&file, serde_json::to_string_pretty(&Value::Array(after))?.as_bytes())
+}
+
+/// Variables as the KEY=VALUE words of Faugus's launch arguments, quoted for the shell where needed.
+fn env_words(env: &[(String, String)]) -> String {
+    env.iter()
+        .filter(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .filter_map(|(k, v)| {
+            if !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || "_-./:,+=@%".contains(c)) {
+                Some(format!("{k}={v}"))
+            } else if !v.contains('\'') {
+                Some(format!("{k}='{v}'"))
+            } else if !v.contains('"') && !v.contains('\\') && !v.contains('$') && !v.contains('`') {
+                Some(format!("{k}=\"{v}\""))
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn truthy(v: &Value) -> bool {
@@ -243,7 +318,7 @@ pub fn faugus(ctx: &Ctx, imported: &std::collections::HashSet<String>) -> Vec<Ca
     for g in &games {
         let s = |k: &str| g[k].as_str().unwrap_or("").trim().to_string();
         let (id, exe, runner) = (s("gameid"), s("path"), s("runner"));
-        if id.is_empty() || exe.is_empty() || runner == "Linux-Native" || runner == "Steam" || g["hidden"].as_bool() == Some(true) {
+        if id.is_empty() || exe.is_empty() || runner == "Linux-Native" || runner == "Steam" || g["hidden"].as_bool() == Some(true) || ours(g) {
             continue;
         }
         let prefix = s("prefix");
@@ -397,5 +472,77 @@ mod tests {
         let v: Value = serde_json::from_str(&fs::read_to_string(fd.join("games.json")).unwrap()).unwrap();
         assert_eq!(v[0]["prefix"], "/new/place");
         assert_eq!(v[1]["prefix"], "");
+    }
+
+    #[test]
+    fn scskiller_sees_the_library_as_faugus_games() {
+        use crate::library::{LibGame, Library};
+        let (t, ctx) = home();
+        let data = t.path().join(".local/share/faugus-launcher");
+        let file = data.join("games.json");
+        let game = LibGame {
+            id: "alan-wake-ii".into(),
+            name: "Alan Wake II".into(),
+            exe: "/games/Alan Wake 2/AlanWake2.exe".into(),
+            args: "-dx12".into(),
+            prefix: "/pfx/Alan Wake II".into(),
+            proton: "/steam/compatibilitytools.d/GE-Proton10-9".into(),
+            env: vec![("PROTON_ENABLE_WAYLAND".into(), "1".into()), ("DXVK_CONFIG".into(), "dxgi.syncInterval = 0".into()), ("BAD KEY".into(), "x".into())],
+            ..Default::default()
+        };
+        let lib = Library { games: vec![game], ..Default::default() };
+        // no SCSKiller: nothing is written
+        list_for_scskiller(&ctx, &lib).unwrap();
+        assert!(!file.exists());
+        // with SCSKiller, beside a Faugus game of its own (which stays as it was)
+        fs::create_dir_all(t.path().join(".local/share/SCSKiller")).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        let theirs = serde_json::json!({"gameid": "hades", "title": "Hades", "path": "/games/Hades/Hades.exe", "prefix": "/pfx/hades", "runner": "GE-Proton", "extra": [1, 2]});
+        fs::write(&file, serde_json::to_string(&serde_json::json!([theirs])).unwrap()).unwrap();
+        list_for_scskiller(&ctx, &lib).unwrap();
+        let v: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(v[0], theirs);
+        let mine = &v[1];
+        assert_eq!(mine["gameid"], "proton-manager.alan-wake-ii");
+        assert_eq!(
+            (mine["title"].as_str(), mine["path"].as_str(), mine["prefix"].as_str()),
+            (Some("Alan Wake II"), Some("/games/Alan Wake 2/AlanWake2.exe"), Some("/pfx/Alan Wake II"))
+        );
+        // a full path to the build, as SCSKiller takes a runner; variables as Faugus's launch arguments
+        assert_eq!(mine["runner"], "/steam/compatibilitytools.d/GE-Proton10-9");
+        assert_eq!(mine["launch_arguments"], "PROTON_ENABLE_WAYLAND=1 DXVK_CONFIG='dxgi.syncInterval = 0'");
+        assert_eq!((mine["game_arguments"].as_str(), mine["hidden"].as_bool()), (Some("-dx12"), Some(true)));
+        // unchanged: not written again
+        let at = fs::metadata(&file).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        list_for_scskiller(&ctx, &lib).unwrap();
+        assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), at);
+        // Proton Manager's own import reads Faugus's data folder now, and never offers its own games
+        fs::create_dir_all(t.path().join(".config/faugus-launcher")).unwrap();
+        let found = faugus(&ctx, &HashSet::new());
+        assert_eq!(found.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["hades"]);
+        // a game removed goes from the list
+        list_for_scskiller(&ctx, &Library::default()).unwrap();
+        let v: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(v, serde_json::json!([theirs]));
+        // SCSKiller gone: ours go, and a list that was only ours goes with them
+        list_for_scskiller(&ctx, &lib).unwrap();
+        fs::write(&file, "[]").unwrap();
+        list_for_scskiller(&ctx, &lib).unwrap();
+        fs::remove_dir_all(t.path().join(".local/share/SCSKiller")).unwrap();
+        list_for_scskiller(&ctx, &lib).unwrap();
+        assert!(!file.exists());
+        // a file that isn't Faugus's list is left alone
+        fs::write(&file, "{not json").unwrap();
+        fs::create_dir_all(t.path().join(".local/share/SCSKiller")).unwrap();
+        list_for_scskiller(&ctx, &lib).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{not json");
+    }
+
+    #[test]
+    fn variables_as_launch_arguments() {
+        let e = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(env_words(&[e("A", "1"), e("B", "it's"), e("C", "a b"), e("D", "it's \"x\"")]), "A=1 B=\"it's\" C='a b'");
+        assert_eq!(env_words(&[e("E", "")]), "E=''");
     }
 }

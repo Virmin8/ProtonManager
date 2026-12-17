@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.1] - 2026-12-17 — SCSKiller sees your games again
+
+- **SCSKiller sees your games again.** SCSKiller finds games through their launchers, so games
+  you moved to Proton Manager dropped out of it. While SCSKiller is installed, Proton Manager now
+  lists its games where SCSKiller reads Faugus Launcher's (hidden from Faugus itself) and starts
+  each with the variable SCSKiller recognises it by, so its shader recorder works for them.
+- **Prefixes that need setting up again are found and fixed.** A prefix last set up by another
+  copy of its Proton (such as Heroic's before you moved your games), or before a Steam update, now
+  shows as *Needs update*, and **Update prefixes** sets it up again for the Proton it runs on.
+  SCSKiller waits for exactly this before it compiles a game's shaders.
+- Creating a prefix no longer reports a failure after Proton has set it up.
+- Importing from Faugus Launcher reads where current Faugus versions keep their games.
+
 ## [1.5.0] - 2026-12-16 — Play your games in Proton Manager
 
 ### Games (new)

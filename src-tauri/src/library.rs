@@ -124,7 +124,12 @@ impl Library {
         read_lossy(&path(ctx)).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
     pub fn save(&self, ctx: &Ctx) -> Result<()> {
-        write_atomic(&path(ctx), serde_json::to_string_pretty(self)?.as_bytes())
+        write_atomic(&path(ctx), serde_json::to_string_pretty(self)?.as_bytes())?;
+        // SCSKiller sees the library as Faugus's games (best effort: the library is saved either way)
+        if let Err(e) = crate::others::list_for_scskiller(ctx, self) {
+            eprintln!("proton-manager: listing games for SCSKiller: {e:#}");
+        }
+        Ok(())
     }
     /// Move every game (and your default) onto Steam's copy of its build; true if any changed.
     pub fn prefer_steam_copies(&mut self, ctx: &Ctx) -> bool {
@@ -502,8 +507,10 @@ pub fn prefer_steam(ctx: &Ctx, dir: &str) -> String {
     }
 }
 
-/// Create a game's prefix now, so its first launch isn't slow and a failure shows up straight away:
-/// `umu-run ""` with its Proton, off-screen when wineboot is hidden. Waits up to 5 minutes.
+/// Create a game's prefix now, so its first launch isn't slow and a failure shows up straight away, or
+/// set it up again for its Proton as it is now (another copy of it, an update): `umu-run ""` with its
+/// Proton and variables, as the game starts, but running nothing. Off-screen when wineboot is hidden.
+/// Waits up to 5 minutes.
 pub fn create_prefix(_ctx: &Ctx, g: &LibGame, hidden: bool) -> Result<()> {
     if g.proton.is_empty() || !Path::new(&g.proton).join("proton").is_file() {
         bail!("{} has no Proton build to create its prefix with", g.name);
@@ -520,7 +527,10 @@ pub fn create_prefix(_ctx: &Ctx, g: &LibGame, hidden: bool) -> Result<()> {
         }
         None => Command::new(&umu),
     };
-    cmd.arg("")
+    // wineboot -u: Proton sets the prefix up and Wine updates it, then it ends (0). An empty program
+    // name sets it up too but ends 1 (ShellExecuteEx can't find ""). Without the game's variables and
+    // without a Steam folder, as a umu launch (Faugus's) records it and SCSKiller expects it.
+    cmd.args(["wineboot", "-u"])
         .env("WINEPREFIX", &g.prefix)
         .env("PROTONPATH", &g.proton)
         .env("GAMEID", "umu-0")
@@ -1759,6 +1769,10 @@ fn run_command(ctx: &Ctx, g: &LibGame, exe: &str, args: &[String], log_name: &st
         .env("STORE", "none")
         .env("PROTON_VERB", "waitforexitandrun")
         .env(GAME_VAR, &g.id);
+    // what SCSKiller knows the game by (others::list_for_scskiller); installers aren't games
+    if !g.id.starts_with('@') {
+        cmd.env("FAUGUSID", crate::others::faugus_id(&g.id));
+    }
     if g.mangohud {
         cmd.env("MANGOHUD", "1");
     }

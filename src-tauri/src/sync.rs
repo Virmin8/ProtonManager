@@ -71,7 +71,19 @@ pub fn notify(title: &str, body: &str, urgent: bool) {
 }
 
 /// Run `wineboot -u` in the game's prefix with its own Proton. True when the prefix is then current.
+/// A game of Proton Manager's is set up through umu with no Steam folder (library::create_prefix), as
+/// its own start and SCSKiller's Faugus launch record it.
 pub fn update(ctx: &Ctx, g: &Game, want: i64, s: &Settings) -> (bool, String) {
+    if g.src == "pm" {
+        let Some(lg) = crate::library::Library::load(ctx).get(&g.id).cloned() else { return (false, format!("{} isn't in the library", g.name)) };
+        let r = crate::library::create_prefix(ctx, &lg, s.hide_wineboot);
+        let ok = games::read_ts(Path::new(&g.pfx)) == Some(want) && games::set_up_for(Path::new(&g.proton_dir), Path::new(&g.compat));
+        return match r {
+            Err(e) => (false, format!("{e:#}")),
+            Ok(()) if !ok => (false, "Proton ran, but the prefix still isn't what it sets it up as".into()),
+            Ok(()) => (true, String::new()),
+        };
+    }
     let mut cmd_line: Vec<String> =
         vec![Path::new(&g.proton_dir).join("proton").to_string_lossy().into_owned(), "waitforexitandrun".into(), "wineboot".into(), "-u".into()];
     let mut cmd_env: Vec<(String, String)> = vec![
