@@ -1857,7 +1857,9 @@ fn run_command(ctx: &Ctx, g: &LibGame, exe: &str, args: &[String], log_name: &st
         bail!("{exe} isn't there any more");
     }
     let umu = which("umu-run").ok_or_else(|| anyhow!("umu-run isn't installed (pacman -S umu-launcher)"))?;
-    let mut cmd = if g.gamemode && which("gamemoderun").is_some() {
+    // GameMode: Proton Manager registers the game with gamemoded itself (launched.rs), as gamemoderun's
+    // library can't reach it from inside the runtime container; gamemoderun only when that can't be done
+    let mut cmd = if g.gamemode && !crate::launched::gamemode_available() && which("gamemoderun").is_some() {
         let mut c = Command::new("gamemoderun");
         c.arg(&umu);
         c

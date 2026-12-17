@@ -500,7 +500,7 @@
           {/each}
           {#if seen.radv}<div class="seenrow"><span class="okt">✓</span><span>Proton switched to its own RADV driver <span class="mono">{seen.radv}</span></span></div>
           {:else if seen.got.PROTON_RADV === "1"}<div class="seenrow"><span class="badt">✗</span><span class="small">PROTON_RADV reached it, but Proton didn't switch to its own RADV driver (its log says why).</span></div>{/if}
-          {#if seen.gamemode !== null}<div class="seenrow">{#if seen.gamemode}<span class="okt">✓</span><span>GameMode loaded</span>{:else}<span class="badt">✗</span><span class="small">GameMode was on but not loaded into the game</span>{/if}</div>{/if}
+          {#if seen.gamemode !== null}<div class="seenrow">{#if seen.gamemode}<span class="okt">✓</span><span>GameMode on for the game</span>{:else}<span class="badt">✗</span><span class="small">GameMode was switched on, but gamemoded didn't take the game (is gamemoded installed and running?)</span>{/if}</div>{/if}
           {#if seenStale}<p class="small warnt">Its options changed since: start it again to check these.</p>{/if}
         {/if}
       </div>

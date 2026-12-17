@@ -23,7 +23,7 @@ pub struct Seen {
     pub expected: BTreeMap<String, String>,
     /// The same variables as the game had them (missing: it didn't have it).
     pub got: BTreeMap<String, String>,
-    /// GameMode was on: whether its library was loaded into the game.
+    /// GameMode was on for the game: whether gamemoded has the game's own process.
     pub gamemode: Option<bool>,
     /// Proton-Wineland's own RADV version, set when it switched the game to its bundled driver.
     pub radv: String,
@@ -104,8 +104,11 @@ const NOT_THE_GAME: &[&str] = &[
 
 /// The game's program among the processes that carry `mark` (NAME=value) in their environment:
 /// the one named `hint` if given, else the first that isn't one of Wine's own.
-fn find(mark: &str, hint: Option<&str>) -> Option<(String, Vec<(String, String)>)> {
-    let mut found: Vec<(String, Vec<(String, String)>)> = Vec::new();
+/// A process found: its id, its program's file name and its environment.
+type Found = (i32, String, Vec<(String, String)>);
+
+fn find(mark: &str, hint: Option<&str>) -> Option<Found> {
+    let mut found: Vec<Found> = Vec::new();
     for pid in fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_string_lossy().parse::<i32>().ok()) {
         let Some(exe) = exe_of(pid) else { continue };
         if NOT_THE_GAME.contains(&exe.as_str()) {
@@ -115,25 +118,68 @@ fn find(mark: &str, hint: Option<&str>) -> Option<(String, Vec<(String, String)>
         if !env.iter().any(|(k, v)| format!("{k}={v}") == mark) || !env.iter().any(|(k, _)| k == "WINEPREFIX") {
             continue;
         }
-        found.push((exe, env));
+        found.push((pid, exe, env));
     }
     match hint {
-        Some(h) => found.into_iter().find(|(e, _)| e == h),
+        Some(h) => found.into_iter().find(|(_, e, _)| e == h),
         None => found.into_iter().next(),
     }
 }
 
 /// What a found process says about the expected variables.
-fn read(expected: BTreeMap<String, String>, gamemode: bool, exe: String, env: &[(String, String)]) -> Seen {
+fn read(expected: BTreeMap<String, String>, gamemode: Option<bool>, exe: String, env: &[(String, String)]) -> Seen {
     let get = |k: &str| env.iter().rev().find(|(ek, _)| ek == k).map(|(_, v)| v.clone());
     Seen {
         at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         process: exe,
         got: expected.keys().filter_map(|k| Some((k.clone(), get(k)?))).collect(),
         expected,
-        gamemode: gamemode.then(|| get("LD_PRELOAD").is_some_and(|p| p.contains("gamemode"))),
+        gamemode,
         radv: get("PROTON_RADV_VERSION").unwrap_or_default(),
     }
+}
+
+// --- GameMode -------------------------------------------------------------------------------
+// gamemoderun preloads a library into the game that loads libgamemode.so, but games run inside
+// umu's (or Steam's) runtime container, where that library isn't found: only the processes outside
+// it got GameMode. So Proton Manager registers the game's processes with gamemoded itself, over its
+// D-Bus interface (the same as gamemoderun's library uses). gamemoded drops a process once it ends.
+
+fn gamemode_call(method: &str, pid: i32) -> Option<i32> {
+    let me = std::process::id().to_string();
+    let out = std::process::Command::new("busctl")
+        .args([
+            "--user",
+            "call",
+            "com.feralinteractive.GameMode",
+            "/com/feralinteractive/GameMode",
+            "com.feralinteractive.GameMode",
+            method,
+            "ii",
+            &me,
+            &pid.to_string(),
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    // "i 0"
+    String::from_utf8_lossy(&out.stdout).trim().strip_prefix("i ")?.trim().parse().ok()
+}
+
+/// Can GameMode be asked directly (busctl, and gamemoded answering)?
+pub fn gamemode_available() -> bool {
+    crate::ctx::which("busctl").is_some() && gamemode_call("QueryStatusByPID", std::process::id() as i32).is_some()
+}
+
+/// Put a process in GameMode. Returns whether gamemoded took it.
+pub fn gamemode_register(pid: i32) -> bool {
+    gamemode_call("RegisterGameByPID", pid) == Some(0)
+}
+
+/// Is GameMode on for this process (registered and active)?
+pub fn gamemode_on(pid: i32) -> bool {
+    gamemode_call("QueryStatusByPID", pid) == Some(2)
 }
 
 /// Wait (up to 3 minutes) for the game's own program to run, then read what it was given and keep it.
@@ -153,14 +199,16 @@ pub fn watch(ctx: &Ctx, g: &Game) -> Option<Seen> {
     while started.elapsed() < Duration::from_secs(180) {
         // a launcher may come first and start the game itself: wait for the named program, or
         // for Steam games, a few seconds after the first one shows
-        if let Some((exe, env)) = find(&mark, hint.as_deref()) {
-            let env = if hint.is_none() {
+        if let Some((pid, exe, env)) = find(&mark, hint.as_deref()) {
+            let (pid, env) = if hint.is_none() {
                 std::thread::sleep(Duration::from_secs(5));
-                find(&mark, None).map(|f| f.1).unwrap_or(env)
+                find(&mark, None).map(|f| (f.0, f.2)).unwrap_or((pid, env))
             } else {
-                env
+                (pid, env)
             };
-            let seen = read(expected, g.gamemode, exe, &env);
+            // the game itself into GameMode (gamemoderun's library can't reach gamemoded from in its container)
+            let gamemode = g.gamemode.then(|| (gamemode_on(pid) || gamemode_register(pid)) && gamemode_on(pid));
+            let seen = read(expected, gamemode, exe, &env);
             if let Ok(text) = serde_json::to_string_pretty(&seen) {
                 let _ = write_atomic(&file(ctx, &games::key(g)), text.as_bytes());
             }
@@ -195,7 +243,7 @@ mod tests {
         }
         let _ = child.kill();
         let _ = child.wait();
-        let (exe, env) = got.expect("found");
+        let (_, exe, env) = got.expect("found");
         assert_eq!(exe, "fake.exe");
         assert!(env.iter().any(|(k, v)| k == "PROTON_RADV" && v == "1"));
         assert!(find("PROTON_MANAGER_GAME=nobody", None).is_none());
@@ -215,13 +263,13 @@ mod tests {
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
-        let s = read(expected, true, "game.exe".into(), &env);
+        let s = read(expected, Some(true), "game.exe".into(), &env);
         assert_eq!(s.got.get("PROTON_RADV").map(String::as_str), Some("1"));
         assert_eq!(s.got.get("DXVK_HUD").map(String::as_str), Some("full"), "a different value is shown as it was");
         assert!(!s.got.contains_key("PROTON_UPSCALER_UPGRADE"), "missing");
         assert!(!s.got.contains_key("HOME"), "only the expected variables are kept");
         assert_eq!(s.gamemode, Some(true));
         assert_eq!(s.radv, "25.3+4");
-        assert_eq!(read(BTreeMap::new(), false, "g.exe".into(), &env).gamemode, None);
+        assert_eq!(read(BTreeMap::new(), None, "g.exe".into(), &env).gamemode, None);
     }
 }

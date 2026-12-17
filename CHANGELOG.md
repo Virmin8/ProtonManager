@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+- **GameMode now really reaches Proton Manager's games.** gamemoderun's library can't reach
+  GameMode from inside the runtime container the game runs in, so only the launcher outside it was
+  in GameMode, and every game process logged `libgamemode.so: cannot open shared object file`.
+  Proton Manager now puts the game in GameMode itself (umu-run as it starts, then the game's own
+  program), and the launch check asks GameMode whether it has the game, instead of guessing.
+  gamemoderun is only used where GameMode can't be asked directly.
+
 ## [1.7.0] - 2026-12-17 — All games options that really apply, per-game overrides, backups that keep settings
 
 - **Options on for All games now really reach every game.** Proton-Wineland reads some options,

@@ -997,6 +997,16 @@ fn start_game(app: &AppHandle, id: &str) -> anyhow::Result<()> {
     let _ = app.emit("game-started", id.to_string());
     refresh_tray(app);
     let (app, id) = (app.clone(), id.to_string());
+    if g.gamemode {
+        // umu-run and what it starts outside the container, from the start (the game's own program
+        // follows once it's found: check_launch)
+        let pid = child.id() as i32;
+        std::thread::spawn(move || {
+            if launched::gamemode_available() {
+                launched::gamemode_register(pid);
+            }
+        });
+    }
     check_launch(&app, "pm", &id);
     std::thread::spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code());
