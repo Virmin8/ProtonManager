@@ -136,6 +136,10 @@ fn per_launcher_copies_and_broken_releases() {
     let dir = m.home.join(".cache/proton-manager/releases");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("ge.json"), cache.to_string()).unwrap();
+    // the other sources the mock home has builds of: no releases, so updates() never asks GitHub (CI gets 403s)
+    for s in ["cachyos", "wineland", "dwproton", "em", "rtsp", "sarek"] {
+        fs::write(dir.join(format!("{s}.json")), serde_json::json!({ "fetched": now, "releases": [] }).to_string()).unwrap();
+    }
 
     let rels = installer::releases(&m.ctx, installer::source("ge").unwrap(), false).unwrap();
     assert!(rels[0].bad() && !rels[1].bad() && !rels[2].bad(), "only the release its maker marked is bad");
