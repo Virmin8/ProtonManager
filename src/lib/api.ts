@@ -262,6 +262,8 @@ export interface Settings {
   notify: boolean;
   patch_wineland: boolean;
   settle: number;
+  /** Each game of Proton Manager's keeps its own Mesa shader cache */
+  own_shader_cache: boolean;
   build_defaults: Record<string, Record<string, string>>;
   global_options: Record<string, { value: string; any: boolean }>;
   presets: Record<string, LaunchChange>;

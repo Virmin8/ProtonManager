@@ -50,6 +50,9 @@ pub fn expected(ctx: &Ctx, g: &Game) -> BTreeMap<String, String> {
     if let Some(b) = builds::list(ctx).into_iter().find(|b| b.dir.to_string_lossy() == g.proton_dir && b.location != "system") {
         m.extend(builds::globals_for(&b.dir, &settings));
     }
+    if g.src == "pm" {
+        m.extend(crate::library::own_cache_env(ctx, &settings, &g.id, &g.env));
+    }
     m.extend(g.env.iter().cloned()); // the game's own value wins
     if g.mangohud {
         m.entry("MANGOHUD".into()).or_insert_with(|| "1".into());

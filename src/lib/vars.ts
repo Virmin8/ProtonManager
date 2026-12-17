@@ -60,6 +60,7 @@ export const VARS: Record<string, VarInfo> = {
   DXVK_FILTER_DEVICE_UUID: { cat: "GPU & NVIDIA", v: "uuid", d: "Only show DXVK the GPU with this UUID." },
   DXVK_FRAME_RATE: { cat: "Performance", any: true, v: "60", d: "Cap the frame rate inside DXVK (DirectX 9–11)." },
   PROTON_FRAME_RATE: { cat: "Performance", v: "60", d: "Cap the frame rate for both DirectX 9–11 (DXVK) and DirectX 12 (VKD3D) in one setting." },
+  MESA_SHADER_CACHE_MAX_SIZE: { cat: "Performance", any: true, v: "12G", d: "Size limit of Mesa's shared shader cache (AMD and Intel), e.g. 12G. Games outside Steam share one cache, 1 GB by default: past it the oldest shaders are deleted, so a big game pushes out another's. Through Proton this also reaches SCSKiller's compiles." },
   VKD3D_FRAME_RATE:{ cat: "Performance", any: true, v: "60", d: "Cap the frame rate inside VKD3D-Proton (DirectX 12)." },
   WINEDLLOVERRIDES: { cat: "Compatibility", any: true, v: "dxgi=n,b", d: "Choose native (n, the game's own) or built-in (b, Wine's) DLLs, e.g. for mod loaders like ReShade or OptiScaler: dxgi=n,b." },
 

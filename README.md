@@ -29,7 +29,9 @@ prefix up to date after a Proton update. It replaces ProtonPlus / ProtonUp-Qt an
   schedule, to another drive if you like.
 - 🧩 **Works with SCSKiller**: your games show up in SCSKiller, its shader recorder works for
   them, their prefixes are kept the way it needs them, and each game shows SCSKiller's verdict
-  (shaders compiled, ready to compile, or needs a recording).
+  (shaders compiled, ready to compile, or needs a recording). Turn on *Own shader cache for each
+  game* and every game keeps its shaders in a folder of its own with no size limit, which SCSKiller
+  compiles into, so one big game can't push out another's.
 - ⏪ **Undo a bad Proton update**: if a game closes right after starting on a build that was just
   updated, go back to the release it last ran on in one click; the build stays there until a
   newer release is out.

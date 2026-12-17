@@ -1849,6 +1849,29 @@ pub fn installer_command(ctx: &Ctx, installer: &str) -> Result<Command> {
     Ok(cmd)
 }
 
+/// The folder a game keeps its own Mesa shader cache in (Settings::own_shader_cache): outside its
+/// prefix, so backups don't carry gigabytes of shaders.
+pub fn shader_cache_dir(ctx: &Ctx, id: &str) -> PathBuf {
+    let name: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
+    ctx.home.join(".cache/proton-manager/shadercache").join(name)
+}
+
+/// The variables that give a game its own Mesa shader cache, when Settings::own_shader_cache is on: its
+/// folder, in Mesa's single-file form, which has no size limit (MESA_SHADER_CACHE_MAX_SIZE is the
+/// shared folder's, where one big game pushes out another's shaders). None for an installer or a game
+/// that names its own folder; MESA_DISK_CACHE_SINGLE_FILE only when the game picks no cache form itself.
+/// SCSKiller gets them too (others::list_for_scskiller), so it compiles into the folder the game reads.
+pub fn own_cache_env(ctx: &Ctx, settings: &crate::ctx::Settings, id: &str, env: &[(String, String)]) -> Vec<(String, String)> {
+    if !settings.own_shader_cache || id.is_empty() || id.starts_with('@') || env.iter().any(|(k, _)| k == "MESA_SHADER_CACHE_DIR") {
+        return Vec::new();
+    }
+    let mut v = vec![("MESA_SHADER_CACHE_DIR".to_string(), shader_cache_dir(ctx, id).to_string_lossy().into_owned())];
+    if !env.iter().any(|(k, _)| k.starts_with("MESA_DISK_CACHE_")) {
+        v.push(("MESA_DISK_CACHE_SINGLE_FILE".into(), "1".into()));
+    }
+    v
+}
+
 fn run_command(ctx: &Ctx, g: &LibGame, exe: &str, args: &[String], log_name: &str) -> Result<Command> {
     if g.proton.is_empty() || !Path::new(&g.proton).join("proton").is_file() {
         bail!("{} has no Proton build: pick one in Game settings", g.name);
@@ -1880,6 +1903,13 @@ fn run_command(ctx: &Ctx, g: &LibGame, exe: &str, args: &[String], log_name: &st
     }
     if g.mangohud {
         cmd.env("MANGOHUD", "1");
+    }
+    for (k, v) in own_cache_env(ctx, &crate::ctx::Settings::load(ctx), &g.id, &g.env) {
+        // Mesa keeps no cache in a folder that isn't there
+        if k == "MESA_SHADER_CACHE_DIR" {
+            fs::create_dir_all(&v)?;
+        }
+        cmd.env(k, v);
     }
     for (k, v) in &g.env {
         cmd.env(k, v);

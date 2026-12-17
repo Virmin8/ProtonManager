@@ -252,6 +252,7 @@ pub fn list_for_scskiller(ctx: &Ctx, lib: &crate::library::Library) -> Result<()
         },
     };
     let scskiller = ctx.home.join(".local/share/SCSKiller").is_dir();
+    let settings = crate::ctx::Settings::load(ctx);
     let mine = lib.games.iter().filter(|g| scskiller && !g.exe.is_empty() && !g.prefix.is_empty() && !g.proton.is_empty()).map(|g| {
         serde_json::json!({
             "gameid": faugus_id(&g.id),
@@ -259,7 +260,8 @@ pub fn list_for_scskiller(ctx: &Ctx, lib: &crate::library::Library) -> Result<()
             "path": g.exe,
             "prefix": g.prefix,
             "runner": g.proton,
-            "launch_arguments": env_words(&g.env),
+            // the game's own shader cache first, as the launch sets it: SCSKiller compiles into it
+            "launch_arguments": env_words(&[crate::library::own_cache_env(ctx, &settings, &g.id, &g.env), g.env.clone()].concat()),
             "game_arguments": g.args,
             "hidden": true,
         })
@@ -582,6 +584,42 @@ mod tests {
         fs::create_dir_all(t.path().join(".local/share/SCSKiller")).unwrap();
         list_for_scskiller(&ctx, &lib).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "{not json");
+    }
+
+    #[test]
+    fn own_shader_cache_reaches_scskiller() {
+        use crate::library::{LibGame, Library};
+        let (t, ctx) = home();
+        fs::create_dir_all(t.path().join(".local/share/SCSKiller")).unwrap();
+        let file = t.path().join(".local/share/faugus-launcher/games.json");
+        let game = |id: &str, env: Vec<(String, String)>| LibGame {
+            id: id.into(),
+            name: id.into(),
+            exe: "/games/x.exe".into(),
+            prefix: "/pfx".into(),
+            proton: "/proton".into(),
+            env,
+            ..Default::default()
+        };
+        let lib =
+            Library { games: vec![game("stellar-blade", vec![]), game("mine", vec![("MESA_SHADER_CACHE_DIR".into(), "/mine".into())])], ..Default::default() };
+        let args = || {
+            list_for_scskiller(&ctx, &lib).unwrap();
+            let v: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+            (v[0]["launch_arguments"].as_str().unwrap().to_string(), v[1]["launch_arguments"].as_str().unwrap().to_string())
+        };
+        // off: the shared cache, as before
+        assert_eq!(args(), (String::new(), "MESA_SHADER_CACHE_DIR=/mine".to_string()));
+        // on: a folder of its own in Mesa's single-file form; a game naming its own folder keeps it
+        let mut s = crate::ctx::Settings::load(&ctx);
+        s.own_shader_cache = true;
+        s.save(&ctx).unwrap();
+        let dir = t.path().join(".cache/proton-manager/shadercache/stellar-blade");
+        assert_eq!(args(), (format!("MESA_SHADER_CACHE_DIR={} MESA_DISK_CACHE_SINGLE_FILE=1", dir.display()), "MESA_SHADER_CACHE_DIR=/mine".to_string()));
+        // a game that picks the cache form itself keeps that too
+        let env = [("MESA_DISK_CACHE_MULTI_FILE".to_string(), "1".to_string())];
+        assert_eq!(crate::library::own_cache_env(&ctx, &s, "x", &env).len(), 1);
+        assert!(crate::library::own_cache_env(&ctx, &s, "@installer", &[]).is_empty());
     }
 
     #[test]

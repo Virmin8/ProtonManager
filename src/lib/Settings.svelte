@@ -90,7 +90,7 @@
   const total = $derived(Math.max(app.syncTotal, Object.keys(app.live).length));
   const position = $derived(Math.min(doneNow + 1, total));
 
-  async function setOption(k: "hide_wineboot" | "notify" | "patch_wineland", v: boolean) {
+  async function setOption(k: "hide_wineboot" | "notify" | "patch_wineland" | "own_shader_cache", v: boolean) {
     try {
       await api.saveSettings({ [k]: v });
       await app.refresh();
@@ -227,6 +227,13 @@
           <span class="small muted">Rewrites one line of Proton-Wineland's script after each update so SCSKiller can read it</span>
         </span>
         <input class="switch" type="checkbox" checked={app.ov.settings.patch_wineland} onchange={(e) => setOption("patch_wineland", e.currentTarget.checked)} />
+      </label>
+      <label class="sec-row">
+        <span class="txt">
+          <span class="lbl">Own shader cache for each game</span>
+          <span class="small muted">Each of your games keeps its shaders in a folder of its own, with no size limit, so a big game can't push out another's. SCSKiller compiles into the same folder. A game that sets MESA_SHADER_CACHE_DIR itself keeps it. Games compile their shaders again once after turning this on or off.</span>
+        </span>
+        <input class="switch" type="checkbox" checked={app.ov.settings.own_shader_cache} onchange={(e) => setOption("own_shader_cache", e.currentTarget.checked)} />
       </label>
     {/if}
   </section>

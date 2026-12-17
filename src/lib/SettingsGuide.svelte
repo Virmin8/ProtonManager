@@ -68,6 +68,8 @@
     const keys = new Set<string>(ANY_BUILD);
     for (const c of cols) for (const o of c.copy.options) if (counts(c.copy, o.key)) keys.add(o.key);
     for (const k of gameCounts.keys()) keys.add(k);
+    // an All games option always has its row, so it can be turned off
+    for (const k of Object.keys(globals)) keys.add(k);
     return keys;
   });
 

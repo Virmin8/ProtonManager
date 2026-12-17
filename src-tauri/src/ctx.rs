@@ -194,6 +194,8 @@ pub struct Settings {
     /// The All games options last written into Proton's own config.ini (key -> value), so turning
     /// one off removes only what Proton Manager put there.
     pub proton_ini: BTreeMap<String, String>,
+    /// Give each of Proton Manager's games its own Mesa shader cache (library::own_cache_env).
+    pub own_shader_cache: bool,
     /// Anything else in the file (kept as is).
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
@@ -212,6 +214,7 @@ impl Default for Settings {
             variants: BTreeMap::new(),
             skipped: Vec::new(),
             proton_ini: BTreeMap::new(),
+            own_shader_cache: false,
             other: BTreeMap::new(),
         }
     }

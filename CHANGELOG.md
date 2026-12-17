@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.7.2] - 2026-12-17 — A shader cache for each game
+
+- **Own shader cache for each game** (Settings). Each of your games keeps its Mesa shaders in a
+  folder of its own, `~/.cache/proton-manager/shadercache/<game>`, in Mesa's single-file form, which
+  has no size limit, so a 10 GB game no longer pushes another game's shaders out of the shared cache.
+  SCSKiller is given the same folder and compiles into it. The folders are outside the prefixes, so
+  backups don't carry them. A game that sets `MESA_SHADER_CACHE_DIR` itself keeps its own. After
+  turning it on, compile your games again in SCSKiller: the shaders compiled before are in the shared
+  cache. The launch check shows the cache variables reaching the game.
+- **`MESA_SHADER_CACHE_MAX_SIZE` in Proton options.** Games launched outside Steam share one Mesa
+  shader cache (`~/.cache/mesa_shader_cache`), 1 GB by default: past it Mesa deletes the oldest
+  shaders, so compiling or playing one big game can push out another game's. Turn it on for All
+  games (12G) to raise the limit. Because Proton applies it, it also reaches SCSKiller's compiles,
+  which drop the limit set for your session, so a compiled game's shaders are no longer deleted by
+  the next game's compile.
+- **Every All games option has a row in Proton options**, so one set outside the list can always be
+  seen and turned off.
+
 ## [1.7.1] - 2026-12-17 — GameMode reaches the game
 
 - **GameMode now really reaches Proton Manager's games.** gamemoderun's library can't reach

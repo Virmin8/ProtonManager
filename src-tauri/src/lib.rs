@@ -285,6 +285,7 @@ struct SettingsPatch {
     notify: Option<bool>,
     patch_wineland: Option<bool>,
     settle: Option<u64>,
+    own_shader_cache: Option<bool>,
 }
 
 #[tauri::command]
@@ -303,7 +304,15 @@ async fn save_settings(patch: SettingsPatch) -> CmdResult<Settings> {
     if let Some(v) = patch.settle {
         s.settle = v
     }
+    let cache = patch.own_shader_cache.filter(|v| *v != s.own_shader_cache);
+    if let Some(v) = cache {
+        s.own_shader_cache = v
+    }
     s.save(&ctx).map_err(err)?;
+    if cache.is_some() {
+        // SCSKiller compiles into the folder the game will read
+        others::list_for_scskiller(&ctx, &library::Library::load(&ctx)).map_err(err)?;
+    }
     Ok(s)
 }
 
