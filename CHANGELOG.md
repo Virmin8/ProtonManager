@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.7.1] - 2026-12-17 — GameMode reaches the game
 
 - **GameMode now really reaches Proton Manager's games.** gamemoderun's library can't reach
   GameMode from inside the runtime container the game runs in, so only the launcher outside it was
