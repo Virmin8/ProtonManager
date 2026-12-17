@@ -1,5 +1,5 @@
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import { type BackupProgress, bytes, type InstallerExit, api, key, type LibraryInfo, type Rating, type GameExit, type PrefixEvent, type Build, type Found, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
+import { type BackupProgress, bytes, type InstallerExit, api, key, type LibraryInfo, type Rating, type GameExit, type ProtonSuspect, type RolledBack, type ScsStatus, type PrefixEvent, type Build, type Found, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
 
 /** One Proton build, with each launcher's own copy of it (same folder name). */
 export interface Group {
@@ -144,6 +144,12 @@ class AppState {
 
   /** ProtonDB ratings for the library's games, by key (cached on disk for a few days). */
   ratings = $state<Record<string, Rating>>({});
+  /** SCSKiller's verdict per game ("src:id"); empty when it isn't installed. */
+  scs = $state<Record<string, ScsStatus>>({});
+  /** A build is being put back on an earlier release. */
+  rollingBack = $state("");
+  /** For testing (PM_START=settings:disk): measure disk space as soon as it shows. */
+  measureNow = false;
   #rating = false;
   async loadRatings() {
     if (this.#rating) return;
@@ -223,6 +229,33 @@ class AppState {
     void this.loadLibrary();
   }
 
+  /** A game closed right after starting on a build updated since it last ran: offer to go back. */
+  async onProtonSuspect(e: ProtonSuspect) {
+    const build = this.builds.find((b) => b.dir === e.dir)?.display_name ?? e.dir.split("/").pop();
+    const to = e.back_to || "the release before";
+    const ok = await this.confirm(
+      `${e.name} closed right after starting`,
+      `It runs on ${build}, which was updated to ${e.tag} since ${e.name} last ran properly${e.back_to ? ` (on ${e.back_to})` : ""}. Go back to ${to}? ${build} then stays there until a release newer than ${e.tag} comes out, for every game that uses it.`,
+      `Go back to ${to}`,
+    );
+    if (!ok) return;
+    try {
+      const back = await api.rollBackBuild(e.dir, e.back_to);
+      this.rollingBack = back;
+      this.note(`Putting ${build} back on ${back} (downloading it)…`, "info");
+    } catch (err) {
+      this.fail(err);
+    }
+  }
+
+  onRolledBack(e: RolledBack) {
+    this.rollingBack = "";
+    if (e.ok) this.note(e.text, "ok");
+    else this.fail(e.text);
+    if (e.ok) this.flash(e.text);
+    void this.refresh();
+  }
+
   onPrefixCreated(e: PrefixEvent) {
     const s = new Set(this.creating);
     s.delete(e.id);
@@ -277,6 +310,7 @@ class AppState {
       this.stamp = stamp;
       this.ov = ov;
       void this.loadRatings();
+      api.scskillerStatus().then((s) => (this.scs = s)).catch(() => {});
       // builds may have changed (installed, copied, removed, switched variant): re-check which need updating,
       // from the cached release lists (GitHub is asked at most every 20 minutes)
       void this.checkUpdates(false, true);

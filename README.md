@@ -26,8 +26,14 @@ prefix up to date after a Proton update. It replaces ProtonPlus / ProtonUp-Qt an
 - 💾 **Prefix backups**: back up a game's prefix to one file and restore it if an update or a
   mod breaks the game, or when adding it again (from any backup file). Or back up every game on a
   schedule, to another drive if you like.
-- 🧩 **Works with SCSKiller**: your games show up in SCSKiller, and its shader recorder works for
-  them, as it does for games in Heroic, Lutris or Faugus.
+- 🧩 **Works with SCSKiller**: your games show up in SCSKiller, its shader recorder works for
+  them, their prefixes are kept the way it needs them, and each game shows SCSKiller's verdict
+  (shaders compiled, ready to compile, or needs a recording).
+- ⏪ **Undo a bad Proton update**: if a game closes right after starting on a build that was just
+  updated, go back to the release it last ran on in one click; the build stays there until a
+  newer release is out.
+- 💾 **See where the space goes**: prefixes, shader caches, Proton builds and backups, measured;
+  clear out what Steam left behind for games you uninstalled.
 - 📥 **Bring your games over**: import them from Heroic, Lutris and Faugus with their settings,
   keeping their prefixes where they are (or moving, copying, or starting fresh) and the play
   time they counted. Add a game

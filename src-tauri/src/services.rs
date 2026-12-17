@@ -129,6 +129,11 @@ pub fn path_unit(ctx: &Ctx) -> String {
         }
     }
     watch.push(format!("PathModified={}", crate::steam::config_path(ctx).display()));
+    // Steam's client files: Proton records their times, so a Steam update leaves its games' prefixes
+    // set up for the old ones (SCSKiller waits for them to be set up again)
+    for f in ["steamclient.dll", "steamclient64.dll", "legacycompat/Steam.dll"] {
+        watch.push(format!("PathChanged={}", ctx.steam.join(f).display()));
+    }
     let gc = ctx.heroic.join("GamesConfig");
     watch.push(format!("PathModified={}", gc.display()));
     if let Ok(rd) = fs::read_dir(&gc) {
@@ -138,6 +143,9 @@ pub fn path_unit(ctx: &Ctx) -> String {
             watch.push(format!("PathModified={}", f.display()));
         }
     }
+    // Proton Manager's games: a Proton chosen, or a game ended (its own variables may have set its
+    // prefix up with other settings than SCSKiller compiles with)
+    watch.push(format!("PathModified={}", crate::library::path(ctx).display()));
     let home = ctx.home.to_string_lossy().into_owned();
     let watch: Vec<String> = watch.into_iter().map(|w| w.replace(&home, "%h")).collect();
     format!(

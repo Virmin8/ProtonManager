@@ -4,6 +4,7 @@
   import { api, type LibPrefs, type ServiceStatus } from "./api";
   import { app } from "./state.svelte";
   import BackupSettings from "./BackupSettings.svelte";
+  import Storage from "./Storage.svelte";
 
   let st = $state<ServiceStatus | null>(null);
   let disablePP = $state(true);
@@ -177,6 +178,8 @@
   {/if}
 
   {#if app.lib?.games.length}<BackupSettings />{/if}
+
+  <Storage />
 
   <section class="card" aria-labelledby="pfx-h">
     <header class="sec-head">

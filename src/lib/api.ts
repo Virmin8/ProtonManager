@@ -5,7 +5,7 @@ import { invoke as rawInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 const READS = new Set([
   "get_overview", "library_info", "start_view", "app_update", "catalog", "releases", "check_updates",
   "prefix_backups", "backups_for_new", "removal_info", "backup_settings", "changes_stamp", "cover_options", "steam_search", "launch_preview",
-  "option_notes", "upscalers", "protondb_ratings", "service_status",
+  "option_notes", "upscalers", "protondb_ratings", "service_status", "scskiller_status", "storage_scan",
 ]);
 let changed: (() => void) | null = null;
 /** Called after every command that changes something (done or failed: it may have done part). */
@@ -179,6 +179,19 @@ export interface ImportRequest { launcher: string; id: string; prefix: string }
 export interface Imported { id: string; name: string; prefix: string; fresh: boolean; note: string }
 export interface PrefixEvent { id: string; name: string; ok: boolean; error: string | null }
 export interface GameExit { id: string; seconds: number; code: number | null }
+/** A game ended right after starting on a build updated since it last ran. */
+export interface ProtonSuspect { id: string; name: string; dir: string; tag: string; /** "" not known */ back_to: string }
+export interface RolledBack { ok: boolean; text: string }
+/** SCSKiller's verdict on a game. */
+export interface ScsStatus { state: "compiled" | "ready" | "recording" | "unsupported"; reason: string; compiled_at: string }
+export interface StorageItem {
+  kind: "prefix" | "steam" | "leftover" | "shortcut" | "build" | "installers" | "backups";
+  name: string;
+  paths: string[];
+  bytes: number;
+  removable: boolean;
+  used_by: number;
+}
 export interface Target { src: Src; id: string }
 
 export interface Game {
@@ -245,6 +258,8 @@ export interface Settings {
   presets: Record<string, LaunchChange>;
   /** Default variant per Proton family */
   variants: Record<string, string>;
+  /** Releases auto-updates leave out ("source:tag"): a game stopped working on them. */
+  skipped: string[];
 }
 
 export interface Launcher {
@@ -362,6 +377,13 @@ export const api = {
   setCover: (id: string, src: string) => invoke<string>("set_cover", { id, src }),
   onGameStarted: (f: (id: string) => void): Promise<UnlistenFn> => listen<string>("game-started", (e) => f(e.payload)),
   onGameExit: (f: (e: GameExit) => void): Promise<UnlistenFn> => listen<GameExit>("game-exit", (e) => f(e.payload)),
+  onProtonSuspect: (f: (e: ProtonSuspect) => void): Promise<UnlistenFn> => listen<ProtonSuspect>("proton-suspect", (e) => f(e.payload)),
+  onRolledBack: (f: (e: RolledBack) => void): Promise<UnlistenFn> => listen<RolledBack>("rolled-back", (e) => f(e.payload)),
+  rollBackBuild: (dir: string, to: string) => invoke<string>("roll_back_build", { dir, to }),
+  stopSkipping: (source: string) => invoke<void>("stop_skipping", { source }),
+  scskillerStatus: () => invoke<Record<string, ScsStatus>>("scskiller_status"),
+  storageScan: () => invoke<StorageItem[]>("storage_scan"),
+  storageRemove: (path: string) => invoke<void>("storage_remove", { path }),
   onPrefixCreated: (f: (e: PrefixEvent) => void): Promise<UnlistenFn> => listen<PrefixEvent>("prefix-created", (e) => f(e.payload)),
   checkUpdates: (force: boolean) => invoke<{ updates: UpdateInfo[]; errors: string[] }>("check_updates", { force }),
   setDefaultVariant: (source: string, variant: string | null) => invoke<void>("set_default_variant", { source, variant }),

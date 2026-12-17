@@ -5,6 +5,7 @@
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
   import ProtonDb from "./ProtonDb.svelte";
+  import Scs from "./Scs.svelte";
   import { api, bytes, key, type Backup, type CoverOption, type SteamApp, type Game, type LibGame, type Target } from "./api";
   import { app, WRAP_NAMES, type AskOption, type Wrap } from "./state.svelte";
 
@@ -15,6 +16,11 @@
   /** Variables with a switch of their own aren't listed with the others. */
   const SWITCHED = ["MANGOHUD", "PROTON_USE_OPTISCALER", "PROTON_MLFG_UPGRADE"];
   const vars = $derived(g.env.filter(([k]) => !SWITCHED.includes(k)));
+  /** Variables that make Proton set the prefix up with other settings than its defaults (games::changes_setup). */
+  const SETUP_VARS = ["PROTON_USE_WINED3D", "PROTON_USE_WINED3D11", "PROTON_DISABLE_NVAPI", "PROTON_FORCE_NVAPI", "PROTON_DXVK_D3D8", "PROTON_DLL_COPY", "PROTON_ADD_CONFIG", "STEAM_COMPAT_CONFIG"];
+  const setupVar = $derived(
+    pm ? g.env.find(([k, v]) => (SETUP_VARS.includes(k) && v !== "" && v !== "0") || (k === "WINEDLLOVERRIDES" && v.replace(/ /g, "").includes("dxgi=b")))?.[0] : undefined,
+  );
 
   // Proton: every build for our games; builds Steam has a copy of for Steam's
   const groups = $derived(app.groups.filter((gr) => pm || app.copyFor(gr, "steam")));
@@ -333,6 +339,7 @@
     {:else}
       <button class="btn primary wide" disabled={app.creating.has(g.id) || busyHere} onclick={() => app.play(g)}>{app.creating.has(g.id) ? "Setting up its prefix…" : busyHere ? (app.prefixJob?.file ? "Restoring its prefix…" : "Backing up its prefix…") : "Play"}</button>
     {/if}
+    <Scs status={app.scs[key(g)]} full />
 
     <section>
       <h3>Proton</h3>
@@ -400,6 +407,9 @@
       {:else}
         <p class="small muted">None of its own. Your build defaults and All games options still apply.</p>
       {/each}
+      {#if setupVar}
+        <p class="small warnt">{setupVar} makes Proton set the prefix up differently each time the game starts. Proton Manager sets it back after the game closes, so shader compilers like SCSKiller can use it, but each start takes a little longer.</p>
+      {/if}
       <div class="add">
         <input class="field mono" placeholder="VARIABLE" bind:value={newKey} onkeydown={(e) => e.key === "Enter" && addVar()} aria-label="Variable name" />
         <input class="field mono val" bind:value={newVal} aria-label="Value" />
@@ -511,4 +521,5 @@
   .backups { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   .sched { margin-left: 8px; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; background: #eef1fb; color: #3b4fa0; }
   .backups li { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .warnt { color: var(--warn); }
 </style>

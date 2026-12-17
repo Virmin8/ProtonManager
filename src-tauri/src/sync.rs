@@ -77,7 +77,7 @@ pub fn update(ctx: &Ctx, g: &Game, want: i64, s: &Settings) -> (bool, String) {
     if g.src == "pm" {
         let Some(lg) = crate::library::Library::load(ctx).get(&g.id).cloned() else { return (false, format!("{} isn't in the library", g.name)) };
         let r = crate::library::create_prefix(ctx, &lg, s.hide_wineboot);
-        let ok = games::read_ts(Path::new(&g.pfx)) == Some(want) && games::set_up_for(Path::new(&g.proton_dir), Path::new(&g.compat));
+        let ok = games::read_ts(Path::new(&g.pfx)) == Some(want) && games::set_up_for(Path::new(&g.proton_dir), Path::new(&g.compat), true);
         return match r {
             Err(e) => (false, format!("{e:#}")),
             Ok(()) if !ok => (false, "Proton ran, but the prefix still isn't what it sets it up as".into()),
@@ -147,7 +147,7 @@ pub fn update(ctx: &Ctx, g: &Game, want: i64, s: &Settings) -> (bool, String) {
             }
         }
     }
-    let ok = games::read_ts(Path::new(&g.pfx)) == Some(want);
+    let ok = games::read_ts(Path::new(&g.pfx)) == Some(want) && games::set_up_for(Path::new(&g.proton_dir), Path::new(&g.compat), false);
     let tail: String = {
         let t = err.trim();
         let start = t.char_indices().rev().nth(599).map(|(i, _)| i).unwrap_or(0);

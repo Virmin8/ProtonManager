@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.6.0] - 2026-12-17 — Undo bad Proton updates, see disk space, SCSKiller verdicts
+
+- **Every prefix is kept ready for SCSKiller, automatically.** Proton Manager now checks each
+  game's prefix against everything SCSKiller compares before it compiles (Proton's prefix version,
+  its folders, Steam's client files, its default prefix, a Proton update that hasn't run yet, and
+  for Proton Manager's games the settings Proton chose), for Steam's games on a custom Proton as
+  well as its own, and the background sync sets up again whatever doesn't match.
+- Steam updating its client files, or a game's Proton changing in Proton Manager, now starts that
+  sync straight away instead of at the next 6-hourly check.
+- When one of Proton Manager's games closes and its start left its prefix other than SCSKiller
+  expects, it's set up again right away. A game variable that does this each time (such as
+  `PROTON_USE_WINED3D` or `dxgi=b`) is pointed out in the game's settings.
+- The background sync also keeps SCSKiller's list of your games current when the app isn't open.
+- **Go back after a bad Proton update.** When one of your games closes within a minute of starting,
+  on a build that was updated since it last ran properly, Proton Manager offers to put the build
+  back on the release that game last ran on. Auto-updates then skip the release(s) in between until
+  a newer one comes out; the build's card in Proton builds shows what's skipped, with a way to stop.
+- **SCSKiller's verdict on each game**: in the library (grid and list) and in the game's settings:
+  shaders compiled, ready to compile, needs a recording, or can't, with SCSKiller's reason.
+- **Disk space** in Settings: measures every game's prefix, Steam's prefixes and shader caches,
+  Proton builds, the installers' prefix and backups. What Steam left behind for games you
+  uninstalled, and the installers' prefix, can be removed there (checked again before removing);
+  unused builds can be uninstalled.
+
 ## [1.5.1] - 2026-12-17 — SCSKiller sees your games again
 
 - **SCSKiller sees your games again.** SCSKiller finds games through their launchers, so games

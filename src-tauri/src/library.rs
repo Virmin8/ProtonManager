@@ -96,6 +96,9 @@ pub struct LibGame {
     /// Unix seconds.
     pub added: u64,
     pub last_played: u64,
+    /// The release its Proton build was on the last time it ran a minute or more ("" not known):
+    /// what to go back to when an update stops it starting.
+    pub proton_tag: String,
     /// Seconds played: through Proton Manager, plus what the launcher it came from had counted.
     pub playtime: u64,
 }
@@ -457,6 +460,7 @@ pub fn import(ctx: &Ctx, reqs: &[ImportRequest]) -> Result<Vec<Imported>> {
             steam_name: String::new(),
             added: now(),
             last_played: c.last_played,
+            proton_tag: String::new(),
             playtime: c.playtime,
         });
         out.push(Imported {
@@ -1898,12 +1902,33 @@ pub fn stop(id: &str, group: Option<i32>) {
 }
 
 /// Note a finished session.
+/// A session this long (seconds) or more counts as the game running properly.
+pub const RAN_PROPERLY: u64 = 60;
+
+/// A game that ended this soon after starting on an auto-updated build that moved to a new release
+/// since it last ran: the build it runs on and the release it last ran properly on ("" not known).
+pub fn suspect_update(ctx: &Ctx, id: &str, started: u64, ended: u64, played_before: u64) -> Option<(String, String, String)> {
+    if ended.saturating_sub(started) >= RAN_PROPERLY || played_before == 0 {
+        return None;
+    }
+    let g = Library::load(ctx).get(id)?.clone();
+    let dir = Path::new(&g.proton);
+    let b = crate::installer::identify(dir);
+    if !b.latest || b.source.is_none() || b.tag.is_empty() || b.tag == g.proton_tag {
+        return None;
+    }
+    (crate::installer::installed_at(dir)? > played_before).then(|| (g.proton.clone(), b.tag, g.proton_tag))
+}
+
 pub fn record_play(ctx: &Ctx, id: &str, started: u64, ended: u64) -> Result<()> {
     let _w = write_lock();
     let mut lib = Library::load(ctx);
     if let Some(g) = lib.get_mut(id) {
         g.last_played = started;
         g.playtime += ended.saturating_sub(started);
+        if ended.saturating_sub(started) >= crate::library::RAN_PROPERLY {
+            g.proton_tag = crate::installer::identify(Path::new(&g.proton)).tag;
+        }
         lib.save(ctx)?;
     }
     Ok(())

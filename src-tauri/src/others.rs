@@ -5,6 +5,7 @@
 use crate::ctx::{Ctx, read_lossy, write_atomic};
 use crate::library::Candidate;
 use anyhow::{Context, Result, anyhow, bail};
+use serde::Serialize;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -370,6 +371,50 @@ pub fn faugus_set_prefix(ctx: &Ctx, id: &str, prefix: &Path) -> Result<()> {
     g["prefix"] = Value::String(prefix.to_string_lossy().into_owned());
     crate::ctx::backup_once(&f)?;
     write_atomic(&f, serde_json::to_string_pretty(&v)?.as_bytes())
+}
+
+/// SCSKiller's verdict on a game: "compiled", "ready" (to compile), "recording" (needs a recording
+/// first) or "unsupported", with its reason.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ScsStatus {
+    pub state: String,
+    pub reason: String,
+    /// When its shaders were last compiled (as SCSKiller wrote it).
+    pub compiled_at: String,
+}
+
+/// SCSKiller's verdicts, by our "src:id" key, read from its last check (scan.json) and each game's
+/// state; empty when SCSKiller isn't installed. Its files are only read.
+pub fn scskiller_status(ctx: &Ctx, games: &[crate::games::Game]) -> std::collections::HashMap<String, ScsStatus> {
+    let mut out = std::collections::HashMap::new();
+    let data = ctx.home.join(".local/share/SCSKiller");
+    let Some(scan) = read_lossy(&data.join("scan.json")).and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return out };
+    for g in games {
+        let keys: Vec<String> = match g.src.as_str() {
+            "pm" => vec![format!("faugus:{}", faugus_id(&g.id))],
+            "steam" => vec![format!("steam:{}", g.id)],
+            "heroic" => ["heroic", "epic", "gog", "amazon"].iter().map(|p| format!("{p}:{}", g.id)).collect(),
+            _ => vec![],
+        };
+        let Some((key, check)) = keys.iter().find_map(|k| scan.get(k).and_then(|e| e.get("Check")).map(|c| (k, c))) else { continue };
+        let readiness = check.get("Readiness").and_then(Value::as_str).unwrap_or("");
+        let reason = check.get("Reason").and_then(Value::as_str).unwrap_or("").to_string();
+        let state = read_lossy(&data.join("games").join(key.replace(':', "_")).join("state.json")).and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        let field = |k: &str| state.as_ref().and_then(|s| s.get(k)).cloned().unwrap_or(Value::Null);
+        let compiled_at = field("WarmedAt").as_str().unwrap_or("").to_string();
+        let plan = field("PlanVersion").as_i64().unwrap_or(0);
+        let current =
+            !compiled_at.is_empty() && plan > 0 && field("WarmedPlanVersion").as_i64() == Some(plan) && field("WarmedIndexHash") == field("IndexContentHash");
+        let s = match readiness {
+            "Ready" if current => "compiled",
+            "Ready" => "ready",
+            "NeedsRecording" => "recording",
+            "Unsupported" => "unsupported",
+            _ => continue,
+        };
+        out.insert(format!("{}:{}", g.src, g.id), ScsStatus { state: s.into(), reason, compiled_at });
+    }
+    out
 }
 
 #[cfg(test)]

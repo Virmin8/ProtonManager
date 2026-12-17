@@ -12,6 +12,7 @@ pub mod protondb;
 pub mod selfupdate;
 pub mod services;
 pub mod steam;
+pub mod storage;
 pub mod sync;
 pub mod system;
 pub mod upgrades;
@@ -544,6 +545,11 @@ pub fn run_gui() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            roll_back_build,
+            stop_skipping,
+            scskiller_status,
+            storage_scan,
+            storage_remove,
             get_overview,
             start_view,
             option_notes,
@@ -615,6 +621,8 @@ pub fn run_gui() {
                 library::prune(&ctx);
                 // SCSKiller may have been installed or removed since the library last changed
                 let _ = others::list_for_scskiller(&ctx, &library::Library::load(&ctx));
+                // an install from before the path unit watched the library
+                services::refresh_path_unit(&ctx);
             });
             let at_login = std::env::args().any(|a| a == "--autostart" || a == "--minimized");
             set_tray(app.handle(), prefs.tray);
@@ -853,6 +861,84 @@ async fn set_library_prefs(app: AppHandle, prefs: library::Prefs) -> CmdResult<(
     Ok(())
 }
 
+/// A game ended soon after starting on a build that was updated since it last ran.
+#[derive(Serialize, Clone)]
+struct ProtonSuspect {
+    id: String,
+    name: String,
+    /// The build's folder.
+    dir: String,
+    /// The release it's on now.
+    tag: String,
+    /// The release the game last ran properly on ("" not known: the one before).
+    back_to: String,
+}
+
+#[derive(Serialize, Clone)]
+struct RolledBack {
+    ok: bool,
+    text: String,
+}
+
+/// Set the build's new release(s) aside and put its copies back on the release before, then bring
+/// prefixes up to date for it. The end comes as "rolled-back".
+#[tauri::command]
+async fn roll_back_build(app: AppHandle, dir: String, to: String) -> CmdResult<String> {
+    let ctx = Ctx::from_env();
+    if installer::in_use(Path::new(&dir)) {
+        return Err("a game is still running on this build: close it first".into());
+    }
+    let back = installer::set_aside(&ctx, Path::new(&dir), &to).map_err(err)?;
+    let back2 = back.clone();
+    std::thread::spawn(move || {
+        let ctx = Ctx::from_env();
+        let mut lines = Vec::new();
+        installer::update_all(&ctx, false, &mut |l| lines.push(l));
+        let id = installer::identify(Path::new(&dir));
+        let ok = id.tag == back2;
+        if ok && !SYNC_RUNNING.swap(true, Ordering::SeqCst) {
+            let r = sync::sync(&ctx, sync::Options { dry_run: false, settle: Some(0), only: None, on_event: &mut |_| {} });
+            SYNC_RUNNING.store(false, Ordering::SeqCst);
+            let _ = app.emit("sync-done", r);
+        }
+        let text = if ok {
+            format!("Back on {back2}. It stays there until a newer release than the one set aside is out.")
+        } else {
+            format!("Couldn't go back to {back2}: {}", lines.last().cloned().unwrap_or_default())
+        };
+        let _ = app.emit("rolled-back", RolledBack { ok, text });
+    });
+    Ok(back)
+}
+
+/// SCSKiller's verdict per game ("src:id"); empty when it isn't installed.
+#[tauri::command]
+async fn scskiller_status() -> CmdResult<std::collections::HashMap<String, others::ScsStatus>> {
+    let ctx = Ctx::from_env();
+    Ok(others::scskiller_status(&ctx, &games::all(&ctx)))
+}
+
+/// Where the disk space goes (takes a while: every folder is measured).
+#[tauri::command]
+async fn storage_scan() -> CmdResult<Vec<storage::Item>> {
+    tauri::async_runtime::spawn_blocking(|| storage::scan(&Ctx::from_env())).await.map_err(|e| e.to_string())
+}
+
+/// Remove a leftover Steam prefix or shader cache, or the installers' prefix.
+#[tauri::command]
+async fn storage_remove(path: String) -> CmdResult<()> {
+    storage::remove(&Ctx::from_env(), &path).map_err(err)
+}
+
+/// Let auto-updates install a family's set-aside releases again.
+#[tauri::command]
+async fn stop_skipping(source: String) -> CmdResult<()> {
+    let ctx = Ctx::from_env();
+    let mut s = Settings::load(&ctx);
+    s.skipped.retain(|k| !k.starts_with(&format!("{source}:")));
+    s.save(&ctx).map_err(err)
+}
+
 #[derive(Serialize, Clone)]
 struct GameExit {
     id: String,
@@ -913,9 +999,46 @@ fn start_game(app: &AppHandle, id: &str) -> anyhow::Result<()> {
 fn finished(app: &AppHandle, id: String, start: u64, code: Option<i32>) {
     let end = unix_now();
     RUNNING.lock().unwrap().remove(&id);
-    let _ = library::record_play(&Ctx::from_env(), &id, start, end);
-    let _ = app.emit("game-exit", GameExit { id, seconds: end.saturating_sub(start), code });
+    let ctx = Ctx::from_env();
+    let played_before = library::Library::load(&ctx).get(&id).map(|g| g.last_played).unwrap_or(0);
+    let suspect = library::suspect_update(&ctx, &id, start, end, played_before);
+    let _ = library::record_play(&ctx, &id, start, end);
+    if let Some((dir, tag, back_to)) = suspect {
+        let name = library::Library::load(&ctx).get(&id).map(|g| g.name.clone()).unwrap_or_default();
+        sync::notify(&format!("{name} closed right after starting"), &format!("Its Proton was updated to {tag}. Open Proton Manager to go back."), false);
+        let _ = app.emit("proton-suspect", ProtonSuspect { id: id.clone(), name, dir, tag, back_to });
+    }
+    let _ = app.emit("game-exit", GameExit { id: id.clone(), seconds: end.saturating_sub(start), code });
     refresh_tray(app);
+    let app = app.clone();
+    std::thread::spawn(move || set_up_after_play(&app, &id));
+}
+
+/// After a game of Proton Manager's ends, set its prefix up again if the game's start left it other
+/// than SCSKiller compiles in (its variables chose other settings, or its Proton was updated while
+/// it ran), so SCSKiller never has to wait for its next start.
+fn set_up_after_play(app: &AppHandle, id: &str) {
+    let ctx = Ctx::from_env();
+    let Some(g) = games::all(&ctx).into_iter().find(|g| g.src == "pm" && g.id == id) else { return };
+    // Wine's server stays a few seconds after the game
+    let mut state = "running";
+    for _ in 0..60 {
+        state = games::prefix_state(&g, &games::active_prefixes(), 0).0;
+        if state != "running" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    if state != "update" || SYNC_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let mut on_event = |e: sync::Event| {
+        let _ = app.emit("sync-event", e);
+    };
+    let only = HashSet::from([games::Target { src: "pm".into(), id: id.into() }]);
+    let r = sync::sync(&ctx, sync::Options { dry_run: false, settle: Some(0), only: Some(only), on_event: &mut on_event });
+    SYNC_RUNNING.store(false, Ordering::SeqCst);
+    let _ = app.emit("sync-done", r);
 }
 
 /// Games still running from before this start, after a restart say: followed
@@ -1639,6 +1762,10 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
     }
     if has("--sync") || has("--dry-run") {
         let settle = value("--settle").and_then(|v| v.parse().ok());
+        if !has("--dry-run") {
+            // keep SCSKiller's list of our games current when the app isn't opened
+            let _ = others::list_for_scskiller(&ctx, &library::Library::load(&ctx));
+        }
         return Some(print_sync(&ctx, has("--dry-run"), settle));
     }
     None

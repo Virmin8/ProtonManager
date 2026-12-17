@@ -6,10 +6,12 @@
   import { app } from "./state.svelte";
   import GamePanel from "./GamePanel.svelte";
   import ProtonDb from "./ProtonDb.svelte";
+  import Scs from "./Scs.svelte";
   import ImportGames from "./ImportGames.svelte";
   import AddGame from "./AddGame.svelte";
 
   const view = $derived(app.libView);
+  const hasScs = $derived(Object.keys(app.scs).length > 0);
   const setView = (v: "grid" | "list") => {
     app.libView = v;
     localStorage.setItem("pm.libView", v);
@@ -136,6 +138,7 @@
               {#if isRunning(g)}<span class="badge run">Running</span>{/if}
               <span class="badge src" class:steam={g.src === "steam"}>{g.src === "steam" ? "Steam" : "In-house"}</span>
               <ProtonDb rating={app.ratings[key(g)]} overlay />
+              <Scs status={app.scs[key(g)]} overlay />
             </button>
             <div class="tname" title={g.name}>{g.name}</div>
             <div class="tmeta small muted">{e?.playtime ? playtime(e.playtime) : g.tool_label || "—"}</div>
@@ -150,6 +153,7 @@
           <th scope="col">Runs through</th>
           <th scope="col">Proton</th>
           <th scope="col">ProtonDB</th>
+          {#if hasScs}<th scope="col">SCSKiller</th>{/if}
           <th scope="col">Played</th>
           <th scope="col">Last played</th>
           <th scope="col"><span class="sr">Actions</span></th>
@@ -168,6 +172,7 @@
               <td><span class="srcchip" class:steam={g.src === "steam"}>{g.src === "steam" ? "Steam" : "In-house"}</span></td>
               <td class="muted">{g.tool_label || "—"}</td>
               <td>{#if app.ratings[key(g)]}<ProtonDb rating={app.ratings[key(g)]} />{:else}<span class="muted">—</span>{/if}</td>
+              {#if hasScs}<td>{#if app.scs[key(g)]}<Scs status={app.scs[key(g)]} />{:else}<span class="muted">—</span>{/if}</td>{/if}
               <td class="muted">{g.src === "steam" ? "In Steam" : playtime(e?.playtime ?? 0) || "—"}</td>
               <td class="muted">{g.src === "steam" ? "—" : ago(e?.last_played ?? 0)}</td>
               <td class="acts">

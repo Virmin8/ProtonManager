@@ -5,6 +5,7 @@ use crate::ctx::{Ctx, read_lossy, subdirs, write_atomic};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, Sha512};
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -655,6 +656,7 @@ pub fn default_variant(ctx: &Ctx, source: &str) -> Option<String> {
 pub fn updates(ctx: &Ctx, force: bool) -> (Vec<UpdateInfo>, Vec<String>) {
     let mut out = Vec::new();
     let mut errors = Vec::new();
+    let skipped: HashSet<String> = crate::ctx::Settings::load(ctx).skipped.into_iter().collect();
     for b in crate::builds::list(ctx).into_iter().filter(|b| b.location != "system") {
         let id = identify(&b.dir);
         let (Some(sid), true) = (id.source.clone(), id.latest) else { continue };
@@ -664,9 +666,11 @@ pub fn updates(ctx: &Ctx, force: bool) -> (Vec<UpdateInfo>, Vec<String>) {
         let variant_change = want.is_some_and(|w| w != id.variant);
         match releases(ctx, src, force) {
             Ok(rels) => {
-                let Some(n) = newest(&rels) else { continue };
+                // marked broken by its maker, or set aside because a game stopped working on it
+                let bad = |r: &Release| r.bad() || skipped.contains(&format!("{sid}:{}", r.tag_name));
+                let Some(n) = rels.iter().find(|r| !r.prerelease && !bad(r)) else { continue };
                 let current = rels.iter().find(|r| r.tag_name == id.tag);
-                let current_bad = current.is_some_and(Release::bad);
+                let current_bad = current.is_some_and(bad);
                 // Never step back to an older release unless the installed one is marked broken.
                 let current_newer = current.is_some() && rels.iter().position(|r| r.tag_name == id.tag) < rels.iter().position(|r| r.tag_name == n.tag_name);
                 let tag_change = n.tag_name != id.tag && (current_bad || !current_newer);
@@ -692,6 +696,42 @@ pub fn updates(ctx: &Ctx, force: bool) -> (Vec<UpdateInfo>, Vec<String>) {
         }
     }
     (out, errors)
+}
+
+/// When the build in `dir` was installed (its metadata, else its version file's time).
+pub fn installed_at(dir: &Path) -> Option<u64> {
+    if let Some(m) = read_lossy(&dir.join(META)).and_then(|t| serde_json::from_str::<Meta>(&t).ok()) {
+        return Some(m.installed_at);
+    }
+    let m = fs::metadata(dir.join("version")).ok()?.modified().ok()?;
+    m.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())
+}
+
+/// A game stopped working after its auto-updated build moved to a new release: set that release
+/// aside, and every release since `to` (the one the game last ran properly on) when it's known, so
+/// `update_all` puts the build's copies back. Returns the release they go back to.
+pub fn set_aside(ctx: &Ctx, dir: &Path, to: &str) -> Result<String> {
+    let id = identify(dir);
+    let (Some(sid), true) = (id.source.clone(), id.latest) else { bail!("{} isn't a build Proton Manager keeps updated", dir.display()) };
+    let src = source(&sid)?;
+    let rels = releases(ctx, src, false)?;
+    let Some(cur) = rels.iter().position(|r| r.tag_name == id.tag) else { bail!("{} isn't among {}'s releases", id.tag, src.title) };
+    // newest first: the current release and every one after `to`
+    let end = rels.iter().position(|r| r.tag_name == to).filter(|&j| j > cur).unwrap_or(cur + 1);
+    let mut s = crate::ctx::Settings::load(ctx);
+    for r in &rels[cur..end] {
+        let k = format!("{sid}:{}", r.tag_name);
+        if !s.skipped.contains(&k) {
+            s.skipped.push(k);
+        }
+    }
+    let skipped: HashSet<String> = s.skipped.iter().cloned().collect();
+    let Some(back) = rels.iter().find(|r| !r.prerelease && !r.bad() && !skipped.contains(&format!("{sid}:{}", r.tag_name))) else {
+        bail!("{} has no other release to go back to", src.title)
+    };
+    let back = back.tag_name.clone();
+    s.save(ctx)?;
+    Ok(back)
 }
 
 /// Update every auto-updated build in place, each launcher's copy; returns how many were updated.

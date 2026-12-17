@@ -157,6 +157,21 @@ fn per_launcher_copies_and_broken_releases() {
     fs::write(heroic_ge.join(".proton-manager.json"), serde_json::to_string(&good).unwrap()).unwrap();
     let (ups, _) = installer::updates(&m.ctx, false);
     assert!(!ups.iter().any(|u| u.dir == heroic_ge));
+
+    // a game stopped working on 11-17 after last running properly on 11-16: 11-17 is set aside and
+    // both copies go back; a release that's not a newer one isn't set aside
+    assert_eq!(installer::set_aside(&m.ctx, &heroic_ge, "GE-Proton11-16").unwrap(), "GE-Proton11-16");
+    let s = proton_manager_lib::ctx::Settings::load(&m.ctx);
+    assert_eq!(s.skipped, vec!["ge:GE-Proton11-17".to_string()]);
+    fs::write(steam_ge.join(".proton-manager.json"), serde_json::to_string(&good).unwrap()).unwrap();
+    let (ups, _) = installer::updates(&m.ctx, false);
+    for d in [&steam_ge, &heroic_ge] {
+        let u = ups.iter().find(|u| &u.dir == d).unwrap_or_else(|| panic!("no rollback for {}", d.display()));
+        assert_eq!((u.newest.as_str(), u.rollback), ("GE-Proton11-16", true));
+    }
+    // nothing older left to go back to
+    fs::write(heroic_ge.join(".proton-manager.json"), serde_json::to_string(&Meta { tag: "GE-Proton11-16".into(), ..good.clone() }).unwrap()).unwrap();
+    assert!(installer::set_aside(&m.ctx, &heroic_ge, "").is_err());
 }
 
 /// A build another tool installed has an unknown variant; once you pick a default variant for its

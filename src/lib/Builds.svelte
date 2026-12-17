@@ -27,6 +27,17 @@
   // Proton Manager's own games: how many use each build folder, and the build new ones get.
   const pmUses = (dir: string) => (app.lib?.games ?? []).filter((x) => x.proton === dir).length;
   const pmDefault = $derived(app.lib?.default_proton ?? "");
+  async function stopSkipping(source: string, tags: string[]) {
+    if (!(await app.confirm("Stop skipping?", `Auto-updates will install ${tags.join(", ")} again when it's the newest release. Do this once the game works on it, or when you want to try again.`, "Stop skipping"))) return;
+    try {
+      await api.stopSkipping(source);
+      await app.refresh();
+      void app.checkUpdates(false, true);
+    } catch (e) {
+      app.fail(e);
+    }
+  }
+
   async function setPmDefault(e: Event & { currentTarget: HTMLSelectElement }) {
     if (!app.lib) return;
     const g = app.groups.find((x) => x.name === e.currentTarget.value);
@@ -119,11 +130,14 @@
         {@const allGames = Object.keys(first.global).length}
         {@const upd = app.updates.find((u) => g.copies.some((c) => c.dir === u.dir))}
         {@const used = g.copies.reduce((n, c) => n + c.used_by, 0)}
+        {@const fam = g.copies.find((c) => c.installed.latest && c.installed.source)?.installed.source ?? ""}
+        {@const held = fam ? (app.ov?.settings.skipped ?? []).filter((k) => k.startsWith(fam + ":")).map((k) => k.slice(fam.length + 1)) : []}
         <div class="card pad build">
           <strong class="bname">{g.label}</strong>
           <div class="row" style="gap:6px">
             {#if g.copies.some((c) => c.installed.latest)}<span class="pill info" title="Kept on the newest good release automatically">Auto-updates</span>{/if}
-            {#if upd}<button class="pill warn as-btn" title={upd.rollback ? `${upd.current} is marked broken by its maker` : `Install ${upd.newest}`} onclick={() => (app.view = { name: "install", source: upd.source })}>{upd.rollback ? `Roll back: ${upd.newest}` : upd.variant_change ? "Switch to default variant" : `Update: ${upd.newest}`}</button>{/if}
+            {#if upd}<button class="pill warn as-btn" title={upd.rollback ? (held.includes(upd.current) ? `${upd.current} is set aside: a game stopped working on it` : `${upd.current} is marked broken by its maker`) : `Install ${upd.newest}`} onclick={() => (app.view = { name: "install", source: upd.source })}>{upd.rollback ? `Roll back: ${upd.newest}` : upd.variant_change ? "Switch to default variant" : `Update: ${upd.newest}`}</button>{/if}
+            {#if held.length}<button class="pill dim as-btn" title={`Auto-updates skip ${held.join(", ")} because a game stopped working on it. Click to stop skipping.`} disabled={app.busy} onclick={() => stopSkipping(fam, held)}>Skipping {held.join(", ")} ✕</button>{/if}
             {#if g.copies.some((c) => c.steam_default)}<span class="pill dim" title="Steam games without their own Proton setting use this">Steam default</span>{/if}
             {#if g.copies.some((c) => pmUses(c.dir) > 0)}{@const n = g.copies.reduce((s, c) => s + pmUses(c.dir), 0)}<span class="pill pm" title={`${n} game${n === 1 ? "" : "s"} in Proton Manager's Games tab run with ${g.copies.find((c) => pmUses(c.dir) > 0)?.location === "steam" ? "Steam's copy of " : ""}this build`}>Proton Manager · {n}</span>{/if}
           </div>

@@ -188,6 +188,9 @@ pub struct Settings {
     /// Default variant per Proton family (source id -> variant id, e.g. "cachyos" -> "x86_64_v3"):
     /// installs use it, and Latest builds are switched to it on their next update.
     pub variants: BTreeMap<String, String>,
+    /// Releases auto-updated builds don't install ("source:tag"), because a game stopped working on
+    /// them: their builds stay on the release before until a newer one is out.
+    pub skipped: Vec<String>,
     /// Anything else in the file (kept as is).
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
@@ -204,6 +207,7 @@ impl Default for Settings {
             global_options: BTreeMap::new(),
             presets: BTreeMap::new(),
             variants: BTreeMap::new(),
+            skipped: Vec::new(),
             other: BTreeMap::new(),
         }
     }
