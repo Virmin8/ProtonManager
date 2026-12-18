@@ -240,6 +240,12 @@ fn ours(g: &Value) -> bool {
 /// running by the FAUGUSID it's started with. So while SCSKiller is installed, Proton Manager's
 /// games are listed there too, hidden from Faugus itself, and started with their FAUGUSID. Faugus's
 /// own games in the list are left as they are; ours go when SCSKiller does.
+///
+/// Amethyst Mod Manager finds installed games the same way, by matching the exe its game handler
+/// names against the end of each entry's path, so the list is also kept while Amethyst is
+/// installed. Its handlers for Unreal Engine games name the real game in <Project>/Binaries/Win64,
+/// not the small launcher stub in the game folder, so such a game is listed by that exe
+/// (`real_exe`). SCSKiller already knows these games by the same exe.
 pub fn list_for_scskiller(ctx: &Ctx, lib: &crate::library::Library) -> Result<()> {
     let file = ctx.home.join(".local/share/faugus-launcher/games.json");
     let before: Vec<Value> = match read_lossy(&file) {
@@ -251,13 +257,13 @@ pub fn list_for_scskiller(ctx: &Ctx, lib: &crate::library::Library) -> Result<()
             _ => return Ok(()),
         },
     };
-    let scskiller = ctx.home.join(".local/share/SCSKiller").is_dir();
+    let wanted = ctx.home.join(".local/share/SCSKiller").is_dir() || ctx.home.join(".config/AmethystModManager").is_dir();
     let settings = crate::ctx::Settings::load(ctx);
-    let mine = lib.games.iter().filter(|g| scskiller && !g.exe.is_empty() && !g.prefix.is_empty() && !g.proton.is_empty()).map(|g| {
+    let mine = lib.games.iter().filter(|g| wanted && !g.exe.is_empty() && !g.prefix.is_empty() && !g.proton.is_empty()).map(|g| {
         serde_json::json!({
             "gameid": faugus_id(&g.id),
             "title": g.name,
-            "path": g.exe,
+            "path": real_exe(Path::new(&g.exe)).map_or_else(|| g.exe.clone(), |p| p.to_string_lossy().into_owned()),
             "prefix": g.prefix,
             "runner": g.proton,
             // the game's own shader cache first, as the launch sets it: SCSKiller compiles into it
@@ -276,6 +282,30 @@ pub fn list_for_scskiller(ctx: &Ctx, lib: &crate::library::Library) -> Result<()
     }
     fs::create_dir_all(file.parent().unwrap())?;
     write_atomic(&file, serde_json::to_string_pretty(&Value::Array(after))?.as_bytes())
+}
+
+/// The real game behind an Unreal Engine launcher stub: for `<game>/Stub.exe`, the exe in
+/// `<game>/<Project>/Binaries/Win64` named `Stub_.exe`, `Stub-Win64-Shipping.exe` or
+/// `Stub<anything>-Shipping.exe` (case ignored). None when the exe is not such a stub.
+fn real_exe(exe: &Path) -> Option<PathBuf> {
+    let stem = exe.file_stem()?.to_str()?.to_lowercase();
+    let root = exe.parent()?;
+    let matches = |name: &str| {
+        let n = name.to_lowercase();
+        n.strip_suffix(".exe").is_some_and(|b| b == format!("{stem}_") || (b.starts_with(&stem) && b.ends_with("-shipping")))
+    };
+    let mut found: Vec<PathBuf> = fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter(|d| d.file_type().is_ok_and(|t| t.is_dir()) && !d.file_name().eq_ignore_ascii_case("Engine"))
+        .filter_map(|d| fs::read_dir(d.path().join("Binaries/Win64")).ok())
+        .flat_map(|r| r.flatten())
+        .filter(|f| f.file_name().to_str().is_some_and(matches) && f.path().is_file())
+        .map(|f| f.path())
+        .collect();
+    found.sort();
+    // only when it is unambiguous
+    (found.len() == 1).then(|| found.remove(0))
 }
 
 /// Variables as the KEY=VALUE words of Faugus's launch arguments, quoted for the shell where needed.
@@ -584,6 +614,48 @@ mod tests {
         fs::create_dir_all(t.path().join(".local/share/SCSKiller")).unwrap();
         list_for_scskiller(&ctx, &lib).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "{not json");
+    }
+
+    #[test]
+    fn unreal_stubs_are_listed_by_the_real_game() {
+        use crate::library::{LibGame, Library};
+        let (t, ctx) = home();
+        let g = t.path().join("games");
+        let touch = |p: &str| {
+            let p = g.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, "").unwrap();
+        };
+        touch("FF7R/ff7rebirth.exe");
+        touch("FF7R/End/Binaries/Win64/ff7rebirth_.exe");
+        touch("FF7R/Engine/Binaries/Win64/ff7rebirth_.exe");
+        touch("SB/SB.exe");
+        touch("SB/SB/Binaries/Win64/SB-Win64-Shipping.exe");
+        touch("SB/SB/Binaries/Win64/crs-handler.exe");
+        touch("CP/bin/x64/Cyberpunk2077.exe");
+        touch("Two/Game.exe");
+        touch("Two/A/Binaries/Win64/Game-Win64-Shipping.exe");
+        touch("Two/B/Binaries/Win64/Game-Win64-Shipping.exe");
+        let s = |p: &str| g.join(p).to_string_lossy().into_owned();
+        let r = |p: &str| real_exe(&g.join(p)).map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(r("FF7R/ff7rebirth.exe"), Some(s("FF7R/End/Binaries/Win64/ff7rebirth_.exe")));
+        assert_eq!(r("SB/SB.exe"), Some(s("SB/SB/Binaries/Win64/SB-Win64-Shipping.exe")));
+        // not a stub, or not clear which: the exe as it is
+        assert_eq!(r("CP/bin/x64/Cyberpunk2077.exe"), None);
+        assert_eq!(r("Two/Game.exe"), None);
+        // Amethyst alone is enough for the list, and it names the real game
+        fs::create_dir_all(t.path().join(".config/AmethystModManager")).unwrap();
+        let game = LibGame {
+            id: "sb".into(),
+            name: "Stellar Blade".into(),
+            exe: s("SB/SB.exe"),
+            prefix: "/pfx".into(),
+            proton: "/proton".into(),
+            ..Default::default()
+        };
+        list_for_scskiller(&ctx, &Library { games: vec![game], ..Default::default() }).unwrap();
+        let v: Value = serde_json::from_str(&fs::read_to_string(t.path().join(".local/share/faugus-launcher/games.json")).unwrap()).unwrap();
+        assert_eq!(v[0]["path"].as_str(), Some(s("SB/SB/Binaries/Win64/SB-Win64-Shipping.exe").as_str()));
     }
 
     #[test]

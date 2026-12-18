@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.8.1] - 2026-12-18 — Unreal Engine games in Amethyst Mod Manager
+
+- **Amethyst Mod Manager finds more of Proton Manager's games.** Amethyst detects installed games
+  through the hidden Faugus entries Proton Manager keeps for SCSKiller. For Unreal Engine games
+  started through a small launcher stub (for example Final Fantasy VII Rebirth, Final Fantasy VII
+  Remake Intergrade and Stellar Blade), those entries now name the real game executable in
+  `<Project>/Binaries/Win64`, which is the executable Amethyst's game handlers look for. Games
+  launched from Proton Manager still start through the stub.
+- The entries are now also kept while Amethyst is installed, not only SCSKiller.
+
 ## [1.8.0] - 2026-12-18 — Themes, dark mode and clearer wording
 
 - **Appearance settings.** Choose between the Classic look and Flat, a flatter, Graphite-style look
