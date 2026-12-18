@@ -370,7 +370,7 @@ fn move_dir(from: &Path, to: &Path) -> Result<()> {
 /// Point a Heroic game at its new prefix (Heroic must be closed).
 fn heroic_set_prefix(ctx: &Ctx, app: &str, prefix: &Path) -> Result<()> {
     let f = ctx.heroic.join("GamesConfig").join(format!("{app}.json"));
-    let mut v: Value = serde_json::from_str(&read_lossy(&f).ok_or_else(|| anyhow!("can't read {}", f.display()))?)?;
+    let mut v: Value = serde_json::from_str(&read_lossy(&f).ok_or_else(|| anyhow!("cannot read {}", f.display()))?)?;
     if let Some(o) = v.get_mut(app).and_then(Value::as_object_mut) {
         o.insert("winePrefix".into(), Value::String(prefix.to_string_lossy().into_owned()));
         write_atomic(&f, serde_json::to_string_pretty(&v)?.as_bytes())?;
@@ -396,7 +396,10 @@ pub fn import(ctx: &Ctx, reqs: &[ImportRequest]) -> Result<Vec<Imported>> {
     let mut taken: HashSet<PathBuf> = lib.games.iter().map(|g| canon(Path::new(&g.prefix))).collect();
     let mut out = Vec::new();
     for r in reqs {
-        let c = cands.iter().find(|c| c.launcher == r.launcher && c.id == r.id).ok_or_else(|| anyhow!("{} {} isn't there to import", r.launcher, r.id))?;
+        let c = cands
+            .iter()
+            .find(|c| c.launcher == r.launcher && c.id == r.id)
+            .ok_or_else(|| anyhow!("{} {} does not exist and cannot be imported", r.launcher, r.id))?;
         if c.imported {
             continue;
         }
@@ -434,7 +437,7 @@ pub fn import(ctx: &Ctx, reqs: &[ImportRequest]) -> Result<Vec<Imported>> {
             }
             "fresh" => {
                 fs::create_dir_all(&dest)?;
-                note += "New prefix: it's set up on the first launch.";
+                note += "New prefix: it is created on the first launch.";
                 dest
             }
             other => bail!("unknown prefix choice {other:?}"),
@@ -519,7 +522,7 @@ pub fn create_prefix(_ctx: &Ctx, g: &LibGame, hidden: bool) -> Result<()> {
     if g.proton.is_empty() || !Path::new(&g.proton).join("proton").is_file() {
         bail!("{} has no Proton build to create its prefix with", g.name);
     }
-    let umu = which("umu-run").ok_or_else(|| anyhow!("umu-run isn't installed (pacman -S umu-launcher)"))?;
+    let umu = which("umu-run").ok_or_else(|| anyhow!("umu-run is not installed (pacman -S umu-launcher)"))?;
     fs::create_dir_all(&g.prefix)?;
     let xvfb = if hidden { which("xvfb-run") } else { None };
     let mut cmd = match &xvfb {
@@ -586,7 +589,7 @@ fn sgdb_get(key: &str, path: &str) -> Result<Value> {
     use crate::installer::{UA, agent};
     match agent().get(&format!("{SGDB}{path}")).header("Authorization", &format!("Bearer {key}")).header("User-Agent", UA).call() {
         Ok(mut r) => Ok(r.body_mut().read_json()?),
-        Err(ureq::Error::StatusCode(401 | 403)) => bail!("SteamGridDB didn't accept that key"),
+        Err(ureq::Error::StatusCode(401 | 403)) => bail!("SteamGridDB rejected the API key"),
         Err(e) => Err(anyhow!(e).context("asking SteamGridDB")),
     }
 }
@@ -603,7 +606,7 @@ pub fn set_sgdb_key(ctx: &Ctx, key: &str) -> Result<()> {
         return Ok(());
     }
     if key.len() > 100 || !key.chars().all(|c| c.is_ascii_alphanumeric()) {
-        bail!("That doesn't look like a SteamGridDB API key");
+        bail!("This does not appear to be a valid SteamGridDB API key");
     }
     sgdb_get(key, "/search/autocomplete/control")?;
     fs::create_dir_all(file.parent().unwrap())?;
@@ -780,7 +783,7 @@ fn image_ext(bytes: &[u8]) -> Option<&'static str> {
 /// it's kept in ~/.local/share/proton-manager/covers; returns the saved file.
 pub fn set_cover(ctx: &Ctx, id: &str, src: &str) -> Result<PathBuf> {
     if Library::load(ctx).get(id).is_none() {
-        bail!("{id} isn't in the library");
+        bail!("{id} is not in the library");
     }
     put_cover(ctx, id, &cover_bytes(src)?, false)?.ok_or_else(|| anyhow!("{id} has a cover already"))
 }
@@ -805,7 +808,7 @@ fn cover_bytes(src: &str) -> Result<Vec<u8>> {
     } else {
         let p = Path::new(src);
         if fs::metadata(p).map(|m| m.len() > 20 << 20).unwrap_or(true) {
-            bail!("{src} isn't a picture under 20 MB");
+            bail!("{src} is not an image under 20 MB");
         }
         fs::read(p)?
     })
@@ -813,7 +816,7 @@ fn cover_bytes(src: &str) -> Result<Vec<u8>> {
 
 /// Save a picture as a game's cover (only if it has none, when asked): the file, or None if skipped.
 fn put_cover(ctx: &Ctx, id: &str, bytes: &[u8], only_if_none: bool) -> Result<Option<PathBuf>> {
-    let ext = image_ext(bytes).ok_or_else(|| anyhow!("that isn't a PNG, JPEG or WebP picture"))?;
+    let ext = image_ext(bytes).ok_or_else(|| anyhow!("the file is not a PNG, JPEG or WebP image"))?;
     let dir = ctx.home.join(".local/share/proton-manager/covers");
     fs::create_dir_all(&dir)?;
     let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
@@ -893,7 +896,7 @@ fn prefix_users(ctx: &Ctx, lib: &Library, id: &str, prefix: &Path) -> Vec<String
 
 pub fn removal_info(ctx: &Ctx, id: &str) -> Result<RemovalInfo> {
     let lib = Library::load(ctx);
-    let g = lib.get(id).ok_or_else(|| anyhow!("{id} isn't in the library"))?;
+    let g = lib.get(id).ok_or_else(|| anyhow!("{id} is not in the library"))?;
     let prefix = canon(Path::new(&g.prefix));
     let exists = !g.prefix.is_empty() && has_prefix(&prefix);
     let bs = backups(ctx, id);
@@ -912,7 +915,7 @@ fn deletable_prefix(ctx: &Ctx, lib: &Library, prefix: &Path) -> Result<()> {
     let home = canon(&ctx.home);
     let root = canon(&prefix_root(ctx, &lib.prefs));
     if !prefix.is_absolute() || prefix.components().count() < 3 || !has_prefix(prefix) {
-        bail!("{} doesn't look like a prefix", prefix.display());
+        bail!("{} does not appear to be a prefix", prefix.display());
     }
     if home.starts_with(prefix) || root.starts_with(prefix) || prefix.starts_with(canon(&ctx.steam)) {
         bail!("{} holds more than this game's prefix", prefix.display());
@@ -922,7 +925,7 @@ fn deletable_prefix(ctx: &Ctx, lib: &Library, prefix: &Path) -> Result<()> {
 
 /// Delete a folder: moved out of sight first, so a half-deleted prefix is never left in its place.
 fn delete_dir(p: &Path) -> Result<()> {
-    let (Some(parent), Some(name)) = (p.parent(), p.file_name()) else { bail!("{} can't be deleted", p.display()) };
+    let (Some(parent), Some(name)) = (p.parent(), p.file_name()) else { bail!("{} cannot be deleted", p.display()) };
     let gone = parent.join(format!(".{}.deleting-{}", name.to_string_lossy(), std::process::id()));
     fs::rename(p, &gone).with_context(|| format!("deleting {}", p.display()))?;
     // never follows links (a prefix's z: drive links to /)
@@ -933,7 +936,7 @@ fn delete_dir(p: &Path) -> Result<()> {
 /// asked. Its own files stay (unless they're inside the prefix). Returns what couldn't be deleted.
 pub fn remove(ctx: &Ctx, id: &str, delete_prefix: bool, delete_backups: bool) -> Result<Vec<String>> {
     let lib = Library::load(ctx);
-    let g = lib.get(id).ok_or_else(|| anyhow!("{id} isn't in the library"))?.clone();
+    let g = lib.get(id).ok_or_else(|| anyhow!("{id} is not in the library"))?.clone();
     let (mut _lock, mut _busy) = (None, None);
     let prefix = canon(Path::new(&g.prefix));
     let delete_prefix = delete_prefix && !g.prefix.is_empty() && has_prefix(&prefix);
@@ -948,7 +951,7 @@ pub fn remove(ctx: &Ctx, id: &str, delete_prefix: bool, delete_backups: bool) ->
     if delete_prefix {
         let users = prefix_users(ctx, &lib, id, &prefix);
         if !users.is_empty() {
-            bail!("{}'s prefix is also used by {}, so it can't be deleted", g.name, users.join(", "));
+            bail!("{}'s prefix is also used by {}, so it cannot be deleted", g.name, users.join(", "));
         }
         deletable_prefix(ctx, &lib, &prefix)?;
     }
@@ -961,7 +964,7 @@ pub fn remove(ctx: &Ctx, id: &str, delete_prefix: bool, delete_backups: bool) ->
         let n = lib.games.len();
         lib.games.retain(|x| x.id != id);
         if lib.games.len() == n {
-            bail!("{id} isn't in the library");
+            bail!("{id} is not in the library");
         }
         lib.save(ctx)?;
     }
@@ -975,7 +978,7 @@ pub fn remove(ctx: &Ctx, id: &str, delete_prefix: bool, delete_backups: bool) ->
     if delete_backups {
         for b in backups(ctx, id) {
             if let Err(e) = remove_backup(Path::new(&b.file)) {
-                problems.push(format!("couldn't delete the backup {}: {e}", b.file));
+                problems.push(format!("could not delete the backup {}: {e}", b.file));
             }
         }
         // the folders go (with the note of which game they were of) only if nothing else is in them
@@ -1047,7 +1050,7 @@ pub struct Busy(String);
 impl Busy {
     pub fn claim(id: &str) -> Result<Busy> {
         if !PREFIX_BUSY.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string()) {
-            bail!("its prefix is busy: it's being backed up or restored");
+            bail!("its prefix is busy being backed up or restored");
         }
         Ok(Busy(id.to_string()))
     }
@@ -1163,7 +1166,7 @@ pub fn restore_game_settings(ctx: &Ctx, id: &str, file: &str, adding: bool) -> R
     {
         let _w = write_lock();
         let mut lib = Library::load(ctx);
-        let g = lib.get_mut(id).ok_or_else(|| anyhow!("{id} isn't in the library"))?;
+        let g = lib.get_mut(id).ok_or_else(|| anyhow!("{id} is not in the library"))?;
         g.env = s.env;
         g.mangohud = s.mangohud;
         g.gamemode = s.gamemode;
@@ -1306,10 +1309,10 @@ fn backups_cancelled() -> bool {
 /// With `only_if_changed`, a prefix unchanged since the newest backup in `dir` is left (None).
 fn backup_into(ctx: &Ctx, id: &str, dir: &Path, only_if_changed: bool) -> Result<Option<Backup>> {
     let lib = Library::load(ctx);
-    let g = lib.get(id).ok_or_else(|| anyhow!("{id} isn't in the library"))?;
+    let g = lib.get(id).ok_or_else(|| anyhow!("{id} is not in the library"))?;
     let prefix = canon(Path::new(&g.prefix));
     if g.prefix.is_empty() || !has_prefix(&prefix) {
-        bail!("{} has no prefix to back up yet: it's made on the first launch", g.name);
+        bail!("{} has no prefix to back up yet; it is created on the first launch", g.name);
     }
     // Claimed first: a game starting holds the claim until it's running, so it's seen below.
     let _busy = Busy::claim(id)?;
@@ -1366,7 +1369,7 @@ fn backup_into(ctx: &Ctx, id: &str, dir: &Path, only_if_changed: bool) -> Result
             }
             match other {
                 Ok(o) => bail!("backing up {} failed: {}", g.name, tar_error(&o)),
-                Err(e) => bail!("couldn't run tar: {e}"),
+                Err(e) => bail!("could not run tar: {e}"),
             }
         }
     }
@@ -1424,7 +1427,7 @@ pub fn backup_all(ctx: &Ctx, progress: &dyn Fn(usize, usize, &str)) -> BackupRun
     let loc = lib.prefs.backup_location.trim();
     if !loc.is_empty() && !Path::new(loc).is_dir() {
         // Not made here: on a drive that isn't plugged in, that would fill the disk under it.
-        out.error = format!("the backup location {loc} isn't there (is its drive connected?)");
+        out.error = format!("the backup location {loc} does not exist (check that its drive is connected)");
     }
     let lock = if out.error.is_empty() { BackupLock::take(ctx).map_err(|e| out.error = format!("{e:#}")).ok() } else { None };
     if lock.is_some() {
@@ -1477,20 +1480,20 @@ pub fn backup_all(ctx: &Ctx, progress: &dyn Fn(usize, usize, &str)) -> BackupRun
 
 /// One of this game's backups (and nothing else): its file, checked.
 fn own_backup(ctx: &Ctx, lib: &Library, id: &str, file: &str) -> Result<PathBuf> {
-    let f = fs::canonicalize(file).with_context(|| format!("{file} isn't there"))?;
+    let f = fs::canonicalize(file).with_context(|| format!("{file} does not exist"))?;
     let mine = [backup_dir(ctx, &lib.prefs, id), scheduled_root(ctx, &lib.prefs).join(safe_id(id))].iter().any(|d| f.parent() == Some(canon(d).as_path()));
     if !mine || backup_info(&f, false).is_none() {
-        bail!("{file} isn't one of this game's backups");
+        bail!("{file} is not one of this game's backups");
     }
     Ok(f)
 }
 
 /// A backup archive to restore from: one of a game's own, or one you keep elsewhere.
 fn backup_archive(file: &str) -> Result<PathBuf> {
-    let f = fs::canonicalize(file).with_context(|| format!("{file} isn't there"))?;
+    let f = fs::canonicalize(file).with_context(|| format!("{file} does not exist"))?;
     let name = f.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     if !f.is_file() || ![".tar.zst", ".tar.gz", ".tgz", ".tar.xz", ".tar"].iter().any(|e| name.ends_with(e)) {
-        bail!("{file} isn't a prefix backup (a .tar.zst or .tar.gz file)");
+        bail!("{file} is not a prefix backup (a .tar.zst or .tar.gz file)");
     }
     Ok(f)
 }
@@ -1499,7 +1502,7 @@ fn backup_archive(file: &str) -> Result<PathBuf> {
 /// prefix first and swapped in only once that worked, so a failed restore leaves it as it was.
 pub fn restore_prefix(ctx: &Ctx, id: &str, file: &str) -> Result<()> {
     let lib = Library::load(ctx);
-    let g = lib.get(id).ok_or_else(|| anyhow!("{id} isn't in the library"))?;
+    let g = lib.get(id).ok_or_else(|| anyhow!("{id} is not in the library"))?;
     let file = backup_archive(file)?;
     if g.prefix.is_empty() {
         bail!("{} has no prefix folder set", g.name);
@@ -1511,7 +1514,7 @@ pub fn restore_prefix(ctx: &Ctx, id: &str, file: &str) -> Result<()> {
     }
     let prefix = PathBuf::from(&g.prefix);
     let (Some(parent), Some(name)) = (prefix.parent(), prefix.file_name().map(|n| n.to_string_lossy().into_owned())) else {
-        bail!("{} isn't a prefix folder that can be replaced", prefix.display());
+        bail!("{} is not a prefix folder that can be replaced", prefix.display());
     };
     fs::create_dir_all(parent)?;
     let pid = std::process::id();
@@ -1524,7 +1527,7 @@ pub fn restore_prefix(ctx: &Ctx, id: &str, file: &str) -> Result<()> {
     let unpacked = match out {
         Ok(o) if o.status.success() => has_prefix(&tmp).then_some(()).ok_or_else(|| anyhow!("that backup has no prefix in it")),
         Ok(o) => Err(anyhow!("unpacking the backup failed: {}", tar_error(&o))),
-        Err(e) => Err(anyhow!("couldn't run tar: {e}")),
+        Err(e) => Err(anyhow!("could not run tar: {e}")),
     };
     if let Err(e) = unpacked {
         let _ = fs::remove_dir_all(&tmp);
@@ -1533,14 +1536,14 @@ pub fn restore_prefix(ctx: &Ctx, id: &str, file: &str) -> Result<()> {
     let had = fs::symlink_metadata(&prefix).is_ok();
     if had && let Err(e) = fs::rename(&prefix, &old) {
         let _ = fs::remove_dir_all(&tmp);
-        bail!("couldn't set the current prefix aside: {e}");
+        bail!("could not move the current prefix aside: {e}");
     }
     if let Err(e) = fs::rename(&tmp, &prefix) {
         if had {
             let _ = fs::rename(&old, &prefix);
         }
         let _ = fs::remove_dir_all(&tmp);
-        bail!("couldn't put the restored prefix in place: {e}");
+        bail!("could not move the restored prefix into place: {e}");
     }
     if had {
         // A symlink is removed itself, never followed.
@@ -1570,7 +1573,7 @@ pub fn set_backup_prefs(ctx: &Ctx, schedule: &str, keep: u32, location: &str) ->
     if !loc.is_empty() {
         let p = Path::new(loc);
         if !p.is_absolute() || !p.is_dir() {
-            bail!("{loc} isn't a folder that's there");
+            bail!("{loc} is not an existing folder");
         }
         let c = canon(p);
         if let Some(g) = lib.games.iter().find(|g| !g.prefix.is_empty() && c.starts_with(canon(Path::new(&g.prefix)))) {
@@ -1697,7 +1700,7 @@ pub fn add(ctx: &Ctx, n: &NewGame) -> Result<(LibGame, bool)> {
         bail!("give the game a name");
     }
     if !Path::new(&n.exe).is_file() {
-        bail!("{} isn't a file", n.exe);
+        bail!("{} is not a file", n.exe);
     }
     let _w = write_lock();
     let mut lib = Library::load(ctx);
@@ -1705,7 +1708,7 @@ pub fn add(ctx: &Ctx, n: &NewGame) -> Result<(LibGame, bool)> {
     // A backup to restore goes into a new prefix.
     if !n.restore.is_empty() {
         if !n.prefix.trim().is_empty() {
-            bail!("a backup is restored into a new prefix, not one you have");
+            bail!("a backup is restored into a new prefix, not an existing one");
         }
         backup_archive(&n.restore)?;
     }
@@ -1796,7 +1799,7 @@ fn which(cmd: &str) -> Option<PathBuf> {
 /// Proton and settings in the environment.
 pub fn command(ctx: &Ctx, g: &LibGame) -> Result<Command> {
     if g.exe.is_empty() {
-        bail!("{} has no program yet: pick it in its settings", g.name);
+        bail!("{} has no executable set; choose one in its settings", g.name);
     }
     run_command(ctx, g, &g.exe, &split_args(&g.args), &g.id)
 }
@@ -1827,7 +1830,7 @@ fn installer_args(installer: &str) -> (String, Vec<String>) {
 /// The command that runs an installer of yours (setup.exe, .msi) with your default Proton.
 pub fn installer_command(ctx: &Ctx, installer: &str) -> Result<Command> {
     if !Path::new(installer).is_file() {
-        bail!("{installer} isn't a file");
+        bail!("{installer} is not a file");
     }
     let lib = Library::load(ctx);
     let proton = default_proton(ctx, &lib.prefs);
@@ -1877,9 +1880,9 @@ fn run_command(ctx: &Ctx, g: &LibGame, exe: &str, args: &[String], log_name: &st
         bail!("{} has no Proton build: pick one in Game settings", g.name);
     }
     if exe != "msiexec" && !Path::new(exe).is_file() {
-        bail!("{exe} isn't there any more");
+        bail!("{exe} no longer exists");
     }
-    let umu = which("umu-run").ok_or_else(|| anyhow!("umu-run isn't installed (pacman -S umu-launcher)"))?;
+    let umu = which("umu-run").ok_or_else(|| anyhow!("umu-run is not installed (pacman -S umu-launcher)"))?;
     // GameMode: Proton Manager registers the game with gamemoded itself (launched.rs), as gamemoderun's
     // library can't reach it from inside the runtime container; gamemoderun only when that can't be done
     let mut cmd = if g.gamemode && !crate::launched::gamemode_available() && which("gamemoderun").is_some() {
@@ -2068,7 +2071,7 @@ pub fn record_play(ctx: &Ctx, id: &str, started: u64, ended: u64) -> Result<()> 
 /// Start a Steam game through the Steam client (which opens Steam first if it's closed).
 pub fn steam_command(appid: &str) -> Result<Command> {
     if !appid.chars().all(|c| c.is_ascii_digit()) {
-        bail!("{appid:?} isn't a Steam app id");
+        bail!("{appid:?} is not a Steam app ID");
     }
     let url = format!("steam://rungameid/{appid}");
     let mut cmd = if which("steam").is_some() {
@@ -2186,7 +2189,7 @@ mod tests {
         assert_eq!(installer_args("/dl/My Game.MSI"), ("msiexec".to_string(), vec!["/i".to_string(), "Z:\\dl\\My Game.MSI".to_string()]));
         let t = tempfile::tempdir().unwrap();
         let (ctx, _) = mock_game_named(t.path(), "Celeste");
-        assert!(installer_command(&ctx, "/nowhere/setup.exe").unwrap_err().to_string().contains("isn't a file"));
+        assert!(installer_command(&ctx, "/nowhere/setup.exe").unwrap_err().to_string().contains("is not a file"));
         assert_eq!(installer_prefix(&ctx, &Library::load(&ctx).prefs), t.path().join("Games/Prefixes/.installers"));
     }
 
@@ -2307,7 +2310,7 @@ mod tests {
         assert_eq!(s.env.len(), 2);
         assert!(s.mangohud && !s.gamemode);
         assert!(s.cover.ends_with(".cover.png") && Path::new(&b.file).with_file_name(&s.cover).is_file());
-        assert_eq!(backups(&ctx, &g.id).len(), 1, "the files beside it aren't backups");
+        assert_eq!(backups(&ctx, &g.id).len(), 1, "the files alongside it are not backups");
 
         // changed since, cover gone
         {
@@ -2529,7 +2532,7 @@ mod tests {
         // the location gone (drive unplugged): nothing is done, and it says why
         fs::remove_dir_all(&loc).unwrap();
         let r = backup_all(&ctx, &|_, _, _| {});
-        assert!(r.made == 0 && r.error.contains("isn't there") && !loc.exists(), "{r:?}");
+        assert!(r.made == 0 && r.error.contains("does not exist") && !loc.exists(), "{r:?}");
         // one run at a time, across processes
         let _held = BackupLock::take(&ctx).unwrap();
         assert!(backup_prefix(&ctx, &g.id).is_err());
@@ -2648,7 +2651,7 @@ mod tests {
         }
         backup_prefix(&ctx, &g.id).unwrap();
         remove(&ctx, &g.id, true, false).unwrap();
-        let never = |_: &str| -> Option<String> { panic!("no Steam lookup for a game that isn't on Steam") };
+        let never = |_: &str| -> Option<String> { panic!("no Steam lookup is available for a game that is not on Steam") };
         let why = |name: &str, exe: &str| backups_matching(&ctx, name, exe, &never).first().map(|b| b.why.clone());
         // named differently from before ("AW2"), found by its folder's name, or its program's
         assert_eq!(why("Alan Wake II", "").as_deref(), Some("the game folder's name"));

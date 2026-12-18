@@ -191,7 +191,7 @@ fn yaml_quote(s: &str) -> String {
 /// Point a Lutris game at its new prefix: the `prefix:` line in its `game:` section (Lutris must be closed).
 pub fn lutris_set_prefix(ctx: &Ctx, configpath: &str, prefix: &Path) -> Result<()> {
     let f = lutris_config(ctx, configpath).ok_or_else(|| anyhow!("Lutris has no settings file for {configpath}"))?;
-    let text = read_lossy(&f).ok_or_else(|| anyhow!("can't read {}", f.display()))?;
+    let text = read_lossy(&f).ok_or_else(|| anyhow!("cannot read {}", f.display()))?;
     let mut in_game = false;
     let mut done = false;
     let lines: Vec<String> = text
@@ -368,7 +368,7 @@ pub fn faugus(ctx: &Ctx, imported: &std::collections::HashSet<String>) -> Vec<Ca
 /// Point a Faugus game at its new prefix (Faugus must be closed).
 pub fn faugus_set_prefix(ctx: &Ctx, id: &str, prefix: &Path) -> Result<()> {
     let f = faugus_dir(ctx).join("games.json");
-    let mut v: Value = serde_json::from_str(&read_lossy(&f).ok_or_else(|| anyhow!("can't read {}", f.display()))?).context("reading Faugus's games.json")?;
+    let mut v: Value = serde_json::from_str(&read_lossy(&f).ok_or_else(|| anyhow!("cannot read {}", f.display()))?).context("reading Faugus's games.json")?;
     let g = v.as_array_mut().and_then(|a| a.iter_mut().find(|g| g["gameid"].as_str() == Some(id))).ok_or_else(|| anyhow!("Faugus has no game {id}"))?;
     g["prefix"] = Value::String(prefix.to_string_lossy().into_owned());
     crate::ctx::backup_once(&f)?;

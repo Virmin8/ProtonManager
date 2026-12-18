@@ -170,16 +170,16 @@ export function optiscalerReason(f: Found | undefined, sys: SystemInfo | undefin
   if (!has.length) return null; // nothing found to work with
   if (amd) {
     if (f.fsr?.upgradable) return null; // FSR 3.1+: the FSR 4 upgrade does it, no OptiScaler needed
-    if (f.fsr) return `It only has ${f.fsr.label}, which the FSR 4 upgrade can't replace. OptiScaler can put FSR 4 in its place${f.dlss !== null ? " (through the game's DLSS option)" : ""}.`;
-    return `It has ${has.join(" and ")} but no FSR 3.1. OptiScaler lets your AMD card run FSR 4 through the game's ${has[0]} option.`;
+    if (f.fsr) return `It only has ${f.fsr.label}, which the FSR 4 upgrade cannot replace. OptiScaler can substitute FSR 4${f.dlss !== null ? " (through the game's DLSS option)" : ""}.`;
+    return `It has ${has.join(" and ")} but no FSR 3.1. OptiScaler allows an AMD GPU to run FSR 4 through the game's ${has[0]} option.`;
   }
   if (nvidia) {
     if (f.dlss !== null) return null;
-    return `It has no DLSS. OptiScaler lets your NVIDIA card use DLSS through the game's ${has[0]} option.`;
+    return `It has no DLSS. OptiScaler allows an NVIDIA GPU to use DLSS through the game's ${has[0]} option.`;
   }
   if (intel) {
     if (f.xess !== null) return null;
-    return `It has no XeSS. OptiScaler lets your Intel card use XeSS through the game's ${has[0]} option.`;
+    return `It has no XeSS. OptiScaler allows an Intel GPU to use XeSS through the game's ${has[0]} option.`;
   }
   return null;
 }
@@ -210,8 +210,8 @@ export function fgChips(f: Found | undefined, plan: Plan = {}): Chip[] {
  */
 export function mlfgBlocker(f: Found | undefined, optiscaler: boolean): string | null {
   if (optiscaler) return null;
-  if (!f) return "Its upscalers haven't been read yet";
+  if (!f) return "Upscalers have not been scanned yet";
   if (f.fsr_fg_version) return null; // its own FSR 3.1+ frame generation DLL
-  if (f.fsr_fg_legacy) return "It only has FSR 3.0 frame interpolation, too old to replace. Turn on OptiScaler to use ML frame generation here.";
-  return "No FSR frame generation found in its folder. Turn on OptiScaler to use ML frame generation here.";
+  if (f.fsr_fg_legacy) return "It only has FSR 3.0 frame interpolation, which is too old to replace. Enable OptiScaler to use ML frame generation.";
+  return "No FSR frame generation was found in the game folder. Enable OptiScaler to use ML frame generation.";
 }

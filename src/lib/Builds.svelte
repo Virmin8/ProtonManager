@@ -17,7 +17,7 @@
     const others = (app.launchers.find((l) => l.id === "steam")?.apps ?? []).filter((a) => a !== "Steam");
     const list = others.length > 1 ? `${others.slice(0, -1).join(", ")} and ${others[others.length - 1]}` : others[0];
     const folder = app.has("steam") ? "Steam's" : "Steam's compatibility tools folder";
-    return (hasHeroic ? "Each launcher gets its own copy · " : "") + `${list} ${others.length > 1 ? "use" : "uses"} ${folder}`;
+    return (hasHeroic ? "Each launcher receives its own copy · " : "") + `${list} ${others.length > 1 ? "use" : "uses"} ${folder}`;
   });
   /** What Heroic can pick: its own copy of a build, else Steam's. */
   const heroicChoices = $derived(
@@ -28,7 +28,7 @@
   const pmUses = (dir: string) => (app.lib?.games ?? []).filter((x) => x.proton === dir).length;
   const pmDefault = $derived(app.lib?.default_proton ?? "");
   async function stopSkipping(source: string, tags: string[]) {
-    if (!(await app.confirm("Stop skipping?", `Auto-updates will install ${tags.join(", ")} again when it's the newest release. Do this once the game works on it, or when you want to try again.`, "Stop skipping"))) return;
+    if (!(await app.confirm("Stop skipping?", `Automatic updates will install ${tags.join(", ")} again when it is the newest release. Do this once the game works with it, or to test it again.`, "Stop skipping"))) return;
     try {
       await api.stopSkipping(source);
       await app.refresh();
@@ -90,13 +90,13 @@
     <section class="card pad newgames" aria-labelledby="ng-h">
       <div>
         <h2 id="ng-h" class="h2">New games use</h2>
-        <div class="small muted">The Proton a launcher gives games you install from now on. Changing it restarts that launcher.</div>
+        <div class="small muted">The Proton build a launcher assigns to newly installed games. Changing it restarts the launcher.</div>
       </div>
       {#if app.has("steam")}
       <label class="pick">
         <span class="lname">Steam</span>
-        <select class="field" value={steamDefault} disabled={app.busy} onchange={(e) => setDefault("steam", e)} title="Also used by Steam games that have no Proton of their own">
-          {#if !steamDefault}<option value="">Steam’s own choice</option>{/if}
+        <select class="field" value={steamDefault} disabled={app.busy} onchange={(e) => setDefault("steam", e)} title="Also used by Steam games without their own Proton setting">
+          {#if !steamDefault}<option value="">Steam’s default</option>{/if}
           {#each steamChoices as b (b.dir)}<option value={b.dir}>{b.display_name}{b.location === "system" ? " (system)" : ""}</option>{/each}
         </select>
       </label>
@@ -105,7 +105,7 @@
         <label class="pick">
           <span class="lname">Heroic</span>
           <select class="field" value={heroicDefault} disabled={app.busy} onchange={(e) => setDefault("heroic", e)}>
-            {#if !heroicDefault}<option value="">Wine, or not set</option>{/if}
+            {#if !heroicDefault}<option value="">Wine or not set</option>{/if}
             {#if heroicCurrentMissing}<option value={heroicDefault}>{heroicDefault.split("/").pop()} (Steam’s)</option>{/if}
             {#each heroicChoices as b (b.dir)}<option value={b.dir}>{b.name}</option>{/each}
           </select>
@@ -114,7 +114,7 @@
       {#if app.lib}
         <label class="pick">
           <span class="lname">Proton Manager</span>
-          <select class="field" value={app.groups.find((g) => g.copies.some((c) => c.dir === pmDefault))?.name ?? ""} disabled={app.busy} onchange={setPmDefault} title="Games you add to the Games tab">
+          <select class="field" value={app.groups.find((g) => g.copies.some((c) => c.dir === pmDefault))?.name ?? ""} disabled={app.busy} onchange={setPmDefault} title="Games added to the Games tab">
             {#if !app.groups.some((g) => g.copies.some((c) => c.dir === pmDefault))}<option value="">Not set</option>{/if}
             {#each app.groups as g (g.name)}<option value={g.name}>{g.label}</option>{/each}
           </select>
@@ -135,11 +135,11 @@
         <div class="card pad build">
           <strong class="bname">{g.label}</strong>
           <div class="row" style="gap:6px">
-            {#if g.copies.some((c) => c.installed.latest)}<span class="pill info" title="Kept on the newest good release automatically">Auto-updates</span>{/if}
-            {#if upd}<button class="pill warn as-btn" title={upd.rollback ? (held.includes(upd.current) ? `${upd.current} is set aside: a game stopped working on it` : `${upd.current} is marked broken by its maker`) : `Install ${upd.newest}`} onclick={() => (app.view = { name: "install", source: upd.source })}>{upd.rollback ? `Roll back: ${upd.newest}` : upd.variant_change ? "Switch to default variant" : `Update: ${upd.newest}`}</button>{/if}
-            {#if held.length}<button class="pill dim as-btn" title={`Auto-updates skip ${held.join(", ")} because a game stopped working on it. Click to stop skipping.`} disabled={app.busy} onclick={() => stopSkipping(fam, held)}>Skipping {held.join(", ")} ✕</button>{/if}
+            {#if g.copies.some((c) => c.installed.latest)}<span class="pill info" title="Kept on the newest working release automatically">Auto-updates</span>{/if}
+            {#if upd}<button class="pill warn as-btn" title={upd.rollback ? (held.includes(upd.current) ? `${upd.current} is on hold because a game stopped working with it` : `${upd.current} has been marked as broken by its developer`) : `Install ${upd.newest}`} onclick={() => (app.view = { name: "install", source: upd.source })}>{upd.rollback ? `Roll back: ${upd.newest}` : upd.variant_change ? "Switch to default variant" : `Update: ${upd.newest}`}</button>{/if}
+            {#if held.length}<button class="pill dim as-btn" title={`Automatic updates skip ${held.join(", ")} because a game stopped working with it. Click to stop skipping.`} disabled={app.busy} onclick={() => stopSkipping(fam, held)}>Skipping {held.join(", ")} ✕</button>{/if}
             {#if g.copies.some((c) => c.steam_default)}<span class="pill dim" title="Steam games without their own Proton setting use this">Steam default</span>{/if}
-            {#if g.copies.some((c) => pmUses(c.dir) > 0)}{@const n = g.copies.reduce((s, c) => s + pmUses(c.dir), 0)}<span class="pill pm" title={`${n} game${n === 1 ? "" : "s"} in Proton Manager's Games tab run with ${g.copies.find((c) => pmUses(c.dir) > 0)?.location === "steam" ? "Steam's copy of " : ""}this build`}>Proton Manager · {n}</span>{/if}
+            {#if g.copies.some((c) => pmUses(c.dir) > 0)}{@const n = g.copies.reduce((s, c) => s + pmUses(c.dir), 0)}<span class="pill pm" title={`${n} game${n === 1 ? "" : "s"} in Proton Manager's Games tab use ${g.copies.find((c) => pmUses(c.dir) > 0)?.location === "steam" ? "Steam's copy of " : ""}this build`}>Proton Manager · {n}</span>{/if}
           </div>
           <ul class="copies" aria-label={`${g.label}: installed for`}>
             {#each app.launchers as l (l.id)}
@@ -158,10 +158,10 @@
             {/each}
           </ul>
           <div class="links">
-            <button class="link" title="Every option this build understands, and what it does" onclick={() => (app.view = { name: "guide", build: g.name })}>{settingCount(first)} options</button>
+            <button class="link" title="Every option this build supports, with descriptions" onclick={() => (app.view = { name: "guide", build: g.name })}>{settingCount(first)} options</button>
             <span class="muted small">·</span>
             <button class="link" onclick={() => (app.view = { name: "build", dir: first.dir })}>
-              {builtin} defaults · {yours ? `${yours} of yours` : "none of yours"}{allGames ? ` · ${allGames} for all games` : ""}
+              {builtin} defaults · {yours ? `${yours} set by you` : "none set by you"}{allGames ? ` · ${allGames} for all games` : ""}
             </button>
           </div>
           <div class="row foot">
@@ -187,12 +187,12 @@
 </div>
 
 <style>
-  .pill.pm { background: #e3f3ea; color: #1d6b48; }
+  .pill.pm { background: var(--pm-soft); color: var(--pm-ink); }
   .newgames > div:first-child { flex: 1 1 100%; }
   .newgames { display: flex; flex-wrap: wrap; row-gap: 14px; align-items: center; gap: 24px; margin-bottom: 16px; }
   .newgames .h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
   .pick { display: flex; align-items: center; gap: 8px; }
-  .pick .field { width: 250px; }
+  .pick .field { width: min(250px, 100%); }
   .page { max-width: 1480px; margin: 0 auto; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 18px; }
   .phead { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
   .title { font-family: var(--display); font-size: 22px; font-weight: 600; }
@@ -200,7 +200,7 @@
   .build { display: flex; flex-direction: column; gap: 8px; }
   .bname { font-size: 15px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
   .copies { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  .copies li { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 4px 0 10px; border-radius: 8px; background: #f6f7f9; }
+  .copies li { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 4px 0 10px; border-radius: 8px; background: var(--tint); }
   .copies li.missing { background: transparent; border: 1px dashed var(--field); }
   .lcol { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; padding: 5px 0; }
   .unk { color: var(--warn); }

@@ -326,6 +326,7 @@ export const key = (t: Target) => `${t.src}:${t.id}`;
 export const api = {
   overview: () => invoke<Overview>("get_overview"),
   startView: () => invoke<string | null>("start_view"),
+  startTheme: () => invoke<string | null>("start_theme"),
   setProton: (targets: Target[], buildDir: string | null) => invoke<number>("set_proton", { targets, buildDir }),
   launchPreview: (targets: Target[], change: LaunchChange) => invoke<Record<string, string>>("launch_preview", { targets, change }),
   applyLaunch: (targets: Target[], change: LaunchChange) => invoke<number>("apply_launch", { targets, change }),

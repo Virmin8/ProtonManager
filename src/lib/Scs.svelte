@@ -5,7 +5,7 @@
 
   let { status, overlay = false, full = false }: { status?: ScsStatus; overlay?: boolean; full?: boolean } = $props();
 
-  const LABELS = { compiled: "Shaders compiled", ready: "Shaders to compile", recording: "Needs recording", unsupported: "SCSKiller can't" } as const;
+  const LABELS = { compiled: "Shaders compiled", ready: "Shaders to compile", recording: "Needs recording", unsupported: "Not supported by SCSKiller" } as const;
   const when = $derived.by(() => {
     if (!status?.compiled_at) return "";
     const d = new Date(status.compiled_at);
@@ -21,7 +21,7 @@
           ? "SCSKiller is ready to compile this game's shaders"
           : status.state === "recording"
             ? "SCSKiller needs a recording of this game first"
-            : "SCSKiller can't compile this game's shaders";
+            : "SCSKiller cannot compile this game's shaders";
     return reason ? `${head}. ${reason}.` : `${head}.`;
   });
 </script>

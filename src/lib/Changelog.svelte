@@ -34,9 +34,8 @@
 </dialog>
 
 <style>
-  dialog { border: 1px solid var(--line); border-radius: 14px; padding: 0; width: min(760px, 92vw); max-height: 84vh; box-shadow: 0 20px 60px rgba(20, 24, 40, 0.25); }
+  dialog { border: 1px solid var(--line); border-radius: var(--r-card); padding: 0; width: min(760px, 92vw); max-height: 84vh; box-shadow: var(--elev-3); }
   dialog[open] { display: flex; flex-direction: column; }
-  dialog::backdrop { background: rgba(20, 24, 40, 0.35); }
   header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 22px 12px; border-bottom: 1px solid var(--line-soft); }
   h2 { margin: 0; font-size: 17px; }
   footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 22px; border-top: 1px solid var(--line-soft); }
@@ -47,16 +46,16 @@
   .notes :global(li) { margin: 2px 0; }
   .notes :global(li.sub) { margin-left: 20px; }
   .notes :global(p) { margin: 6px 0; }
-  .notes :global(code) { font-family: var(--mono, monospace); font-size: 12px; background: #f1f3f8; border-radius: 4px; padding: 1px 4px; }
-  .notes :global(pre) { font-family: var(--mono, monospace); font-size: 12px; background: #f1f3f8; border-radius: 8px; padding: 10px 12px; overflow-x: auto; white-space: pre; }
+  .notes :global(code) { font-family: var(--mono, monospace); font-size: 12px; background: var(--code); border-radius: 4px; padding: 1px 4px; }
+  .notes :global(pre) { font-family: var(--mono, monospace); font-size: 12px; background: var(--code); border-radius: 8px; padding: 10px 12px; overflow-x: auto; white-space: pre; }
   .notes :global(blockquote) { margin: 8px 0; padding: 4px 12px; border-left: 3px solid var(--line); color: var(--muted, #667); }
   .notes :global(blockquote.alert) { border-radius: 0 8px 8px 0; color: inherit; }
   .notes :global(blockquote.alert > strong) { display: block; margin-top: 4px; font-size: 12.5px; }
-  .notes :global(blockquote.note), .notes :global(blockquote.tip) { border-left-color: #3b82f6; background: #f3f7ff; }
-  .notes :global(blockquote.important) { border-left-color: #8b5cf6; background: #f7f4ff; }
-  .notes :global(blockquote.important > strong) { color: #6d28d9; }
-  .notes :global(blockquote.warning), .notes :global(blockquote.caution) { border-left-color: #f59e0b; background: #fffaf0; }
-  .notes :global(blockquote.warning > strong), .notes :global(blockquote.caution > strong) { color: #b45309; }
+  .notes :global(blockquote.note), .notes :global(blockquote.tip) { border-left-color: var(--note-line); background: var(--note-soft); }
+  .notes :global(blockquote.important) { border-left-color: var(--imp-line); background: var(--imp-soft); }
+  .notes :global(blockquote.important > strong) { color: var(--imp-ink); }
+  .notes :global(blockquote.warning), .notes :global(blockquote.caution) { border-left-color: var(--caut-line); background: var(--caut-soft); }
+  .notes :global(blockquote.warning > strong), .notes :global(blockquote.caution > strong) { color: var(--caut-ink); }
   .notes :global(hr) { border: 0; border-top: 1px solid var(--line-soft); margin: 12px 0; }
   .notes :global(.ref) { font-weight: 500; }
 </style>

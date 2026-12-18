@@ -390,10 +390,10 @@ pub fn verify(h: &Hashes, checksum_text: &str) -> Result<()> {
     let got = match want.len() {
         64 => &h.sha256,
         128 => &h.sha512,
-        _ => bail!("the published checksum isn't one I can read"),
+        _ => bail!("the published checksum is in an unrecognised format"),
     };
     if *got != want {
-        bail!("the download doesn't match its published checksum (it may be damaged); nothing was installed");
+        bail!("the download does not match its published checksum (it may be corrupted); nothing was installed");
     }
     Ok(())
 }
@@ -440,7 +440,7 @@ pub fn unpack(archive: &Path, into: &Path, progress: &mut dyn FnMut(Progress)) -
     if into.join("proton").is_file() {
         return Ok(into.to_path_buf());
     }
-    subdirs(into).into_iter().find(|d| d.join("proton").is_file()).ok_or_else(|| anyhow!("the archive doesn't contain a Proton build"))
+    subdirs(into).into_iter().find(|d| d.join("proton").is_file()).ok_or_else(|| anyhow!("the archive does not contain a Proton build"))
 }
 
 fn steam_vdf(name: &str) -> String {
@@ -585,7 +585,7 @@ pub fn copy_into(from: &Path, target: &Path, latest: bool, meta: &Meta) -> Resul
 pub fn add_to_launcher(ctx: &Ctx, dir: &Path, launcher: &str) -> Result<PathBuf> {
     let dest = crate::launchers::dir_for(ctx, launcher).ok_or_else(|| anyhow!("unknown launcher {launcher}"))?;
     if !dir.join("proton").is_file() {
-        bail!("{} isn't a Proton build", dir.display());
+        bail!("{} is not a Proton build", dir.display());
     }
     let name = dir.file_name().ok_or_else(|| anyhow!("bad folder"))?;
     let target = dest.join(name);
@@ -606,10 +606,10 @@ pub fn uninstall(ctx: &Ctx, dir: &Path) -> Result<()> {
         bail!("Proton Manager only removes builds from Steam's or Heroic's folders; system builds come from packages");
     }
     if !dir.join("proton").is_file() {
-        bail!("{} isn't a Proton build", dir.display());
+        bail!("{} is not a Proton build", dir.display());
     }
     if in_use(dir) {
-        bail!("it's in use by a running game; try again after it closes");
+        bail!("it is in use by a running game; try again after the game closes");
     }
     // move aside first so a half-deleted build never looks installed
     let gone = parent.join(format!(".pm-del-{}-{}", dir.file_name().unwrap().to_string_lossy(), now()));
@@ -712,10 +712,10 @@ pub fn installed_at(dir: &Path) -> Option<u64> {
 /// `update_all` puts the build's copies back. Returns the release they go back to.
 pub fn set_aside(ctx: &Ctx, dir: &Path, to: &str) -> Result<String> {
     let id = identify(dir);
-    let (Some(sid), true) = (id.source.clone(), id.latest) else { bail!("{} isn't a build Proton Manager keeps updated", dir.display()) };
+    let (Some(sid), true) = (id.source.clone(), id.latest) else { bail!("{} is not a build that Proton Manager updates", dir.display()) };
     let src = source(&sid)?;
     let rels = releases(ctx, src, false)?;
-    let Some(cur) = rels.iter().position(|r| r.tag_name == id.tag) else { bail!("{} isn't among {}'s releases", id.tag, src.title) };
+    let Some(cur) = rels.iter().position(|r| r.tag_name == id.tag) else { bail!("{} is not one of {}'s releases", id.tag, src.title) };
     // newest first: the current release and every one after `to`
     let end = rels.iter().position(|r| r.tag_name == to).filter(|&j| j > cur).unwrap_or(cur + 1);
     let mut s = crate::ctx::Settings::load(ctx);
@@ -740,7 +740,7 @@ pub fn update_all(ctx: &Ctx, force: bool, log: &mut dyn FnMut(String)) -> usize 
     clean_leftovers(ctx);
     let (ups, errors) = updates(ctx, force);
     for e in errors {
-        log(format!("couldn't check {e}"));
+        log(format!("could not check {e}"));
     }
     let mut n = 0;
     let mut fresh: std::collections::HashMap<(String, String, String), PathBuf> = Default::default();
@@ -754,7 +754,7 @@ pub fn update_all(ctx: &Ctx, force: bool, log: &mut dyn FnMut(String)) -> usize 
         let what = if u.rollback {
             "rolling back (installed release is marked broken)".to_string()
         } else if u.variant_change {
-            format!("switching to your default variant {}", u.variant)
+            format!("switching to the default variant {}", u.variant)
         } else {
             "updating".to_string()
         };

@@ -78,7 +78,7 @@
   function addVar() {
     const k = newKey.trim();
     if (!validKey(k)) {
-      app.flash(`${k || "That"} isn't a valid variable name: letters, digits and _ only, not starting with a digit.`, "bad");
+      app.flash(`${k || "This"} is not a valid variable name. Use letters, digits and underscores only, and do not start with a digit.`, "bad");
       return;
     }
     stage(k, { kind: "set", value: newVal });
@@ -146,7 +146,7 @@
   }
 
   async function deletePreset(name: string) {
-    if (!(await app.confirm(`Delete preset “${name}”?`, "Games keep the settings they already have.", "Delete"))) return;
+    if (!(await app.confirm(`Delete preset “${name}”?`, "Games keep their current settings.", "Delete"))) return;
     try {
       await api.deletePreset(name);
       await app.refresh();
@@ -169,7 +169,7 @@
   </div>
 
   {#if !games.length}
-    <div class="card pad muted">Select games on the Game settings page first, then open Launch settings.</div>
+    <div class="card pad muted">Select games on the Game settings page, then open Launch settings.</div>
   {:else}
     <section class="card presets" aria-label="Presets">
       <strong class="small">Presets</strong>
@@ -179,12 +179,12 @@
           <button class="btn sm ghost" aria-label={`Delete preset ${name}`} onclick={() => deletePreset(name)}>×</button>
         </span>
       {:else}
-        <span class="small muted">Stage some changes, then save them as a preset to reuse on other games.</span>
+        <span class="small muted">Stage changes, then save them as a preset to reuse on other games.</span>
       {/each}
       <span class="grow"></span>
       <label class="sr" for="preset-name">Preset name</label>
       <input id="preset-name" class="field" style="width:180px" placeholder="Preset name" bind:value={presetName} onkeydown={(e) => e.key === "Enter" && savePreset()} />
-      <button class="btn sm" disabled={!pending || !presetName.trim()} onclick={savePreset}>Save staged as preset</button>
+      <button class="btn sm" disabled={!pending || !presetName.trim()} onclick={savePreset}>Save staged changes as preset</button>
     </section>
     <div class="split">
       <section class="card main" aria-labelledby="env-h">
@@ -227,7 +227,7 @@
                     <td class="c" title={v !== undefined ? `${r.key}=${v}` : r.inh[i] ? `${r.key}=${r.inhVal} *\n${ALL_GAMES_NOTE}` : "not set"}>
                       {#if s?.kind === "remove" && v !== undefined}<span class="minus">remove</span>
                       {:else if s?.kind === "set" && v !== s.value}<span class="plus">{v === undefined ? "+ add" : "change"}</span>
-                      {:else if v !== undefined && !(r.inh[i] && v === r.inhVal)}<svg role="img" aria-label="Set" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2f9e57" stroke-width="3"><path d="M5 12l5 5L20 7" /></svg>
+                      {:else if v !== undefined && !(r.inh[i] && v === r.inhVal)}<svg role="img" aria-label="Set" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="color: var(--ok-dot)" stroke-width="3"><path d="M5 12l5 5L20 7" /></svg>
                       {:else if r.inh[i]}<span class="star" title={ALL_GAMES_NOTE} aria-label="On for all games">✓*</span>
                       {:else}<span class="faint">–</span>{/if}
                     </td>
@@ -238,7 +238,7 @@
                     {:else}
                       <div class="row" style="gap:6px;flex-wrap:nowrap">
                         {#if r.count < games.length || r.value === null}
-                          <button class="btn sm" title="Set it on every selected game" onclick={() => stage(r.key, { kind: "set", value: r.value ?? r.vals.find((v) => v !== undefined) ?? "1" })}>Set on all</button>
+                          <button class="btn sm" title="Set this value on every selected game" onclick={() => stage(r.key, { kind: "set", value: r.value ?? r.vals.find((v) => v !== undefined) ?? "1" })}>Set on all</button>
                         {/if}
                         {#if r.count}<button class="btn sm" onclick={() => stage(r.key, { kind: "remove" })}>Remove</button>{/if}
                       </div>
@@ -246,7 +246,7 @@
                   </td>
                 </tr>
               {:else}
-                <tr><td colspan={games.length + 3} class="muted" style="height:60px">None of these games set any variables yet.</td></tr>
+                <tr><td colspan={games.length + 3} class="muted" style="height:60px">None of the selected games set any variables.</td></tr>
               {/each}
             </tbody>
           </table>
@@ -262,8 +262,8 @@
           <button class="btn dark" type="submit" style="align-self:flex-end">Add to all {games.length}</button>
           <datalist id="var-suggestions">{#each suggestions as s (s)}<option value={s} label={VARS[s]?.d}></option>{/each}</datalist>
           <div class="small muted" style="flex-basis:100%">
-            {#if newInfo}<span class="mono">{newKey.trim()}</span>: {newInfo.d}{#if newInfo.v}{" "}Usual value: <button type="button" class="vlink mono" onclick={() => (newVal = newInfo.v ?? "1")}>{newInfo.v}</button>{/if}
-            {:else}Adding a variable a game already has changes its value there.{/if}
+            {#if newInfo}<span class="mono">{newKey.trim()}</span>: {newInfo.d}{#if newInfo.v}{" "}Typical value: <button type="button" class="vlink mono" onclick={() => (newVal = newInfo.v ?? "1")}>{newInfo.v}</button>{/if}
+            {:else}Adding a variable that a game already has replaces its value.{/if}
           </div>
         </form>
       </section>
@@ -282,8 +282,8 @@
               {/if}
             </label>
           {/each}
-          {#if count((g) => g.gamescope)}<div class="small muted">{count((g) => g.gamescope)} use gamescope: change its options in the launcher for now.</div>{/if}
-          <div class="small muted">{#if app.has("steam")}Steam: written as <span class="mono">gamemoderun</span> / <span class="mono">mangohud</span> before %command%.{" "}{/if}{#if app.has("heroic")}Heroic: its own switches.{" "}{/if}Proton Manager: its own switches.</div>
+          {#if count((g) => g.gamescope)}<div class="small muted">{count((g) => g.gamescope)} use gamescope. Change its options in the launcher.</div>{/if}
+          <div class="small muted">{#if app.has("steam")}Steam: written as <span class="mono">gamemoderun</span> / <span class="mono">mangohud</span> before %command%.{" "}{/if}{#if app.has("heroic")}Heroic: its own settings.{" "}{/if}Proton Manager: its own settings.</div>
         </section>
 
         {#if steamGames.length}
@@ -301,7 +301,7 @@
                 {/if}
               </div>
             {/each}
-            {#if app.ov?.steam_running}<div class="small" style="color:var(--warn)">Steam is running: it will be restarted to save.</div>{/if}
+            {#if app.ov?.steam_running}<div class="small" style="color:var(--warn)">Steam is running and will be restarted to save the changes.</div>{/if}
           </section>
         {/if}
       </aside>
@@ -320,9 +320,9 @@
   .main { flex: 999 1 640px; min-width: 0; overflow: hidden; }
   .side { flex: 1 1 300px; max-width: 380px; }
   .gcol { min-width: 110px; font-size: 11px; line-height: 1.2; }
-  tr.adding { background: #f5f7ff; }
-  tr.removing { background: #fff7f7; }
-  .strike { text-decoration: line-through; color: #8a5a5a; }
+  tr.adding { background: var(--sel); }
+  tr.removing { background: var(--bad-tint); }
+  .strike { text-decoration: line-through; color: var(--strike); }
   .plus { font-size: 12px; font-weight: 600; color: var(--accent); }
   .minus { font-size: 12px; font-weight: 600; color: var(--bad); }
   .faint { color: var(--faint); }

@@ -78,7 +78,7 @@
       await api.setDefaultVariant(src.id, variant);
       await app.refresh();
       await app.checkUpdates(false);
-      app.flash(`${vlabel(variant)} is now the default for ${src.title}. Latest builds switch to it on their next update.`);
+      app.flash(`${vlabel(variant)} is now the default for ${src.title}. Latest builds will switch to it on their next update.`);
     } catch (e) {
       app.fail(e);
     }
@@ -88,8 +88,8 @@
     if (!src) return;
     if (r.bad) {
       const ok = await app.confirm(
-        "Install a release marked as bad?",
-        `Its maker marked it “${r.name}”. Install it anyway? (Latest builds never get it.)`,
+        "Install a release marked as broken?",
+        `The developer marked it “${r.name}”. Install it anyway? Latest builds never receive it.`,
         "Install anyway",
       );
       if (!ok) return;
@@ -97,7 +97,7 @@
     if (latest && latestBuild && latestBuild.used_by > 0) {
       const ok = await app.confirm(
         `Replace ${latestBuild.display_name}?`,
-        `${latestBuild.used_by} game${latestBuild.used_by === 1 ? " uses" : "s use"} it. They keep using the same folder and get ${r.tag}; their prefixes update on the next sync.`,
+        `${latestBuild.used_by} game${latestBuild.used_by === 1 ? " uses" : "s use"} it. They continue to use the same folder and receive ${r.tag}. Their prefixes are updated on the next sync.`,
         "Replace",
       );
       if (!ok) return;
@@ -105,7 +105,7 @@
     // a Latest update goes to every launcher that has a copy, plus the ticked ones
     const launchers = latest ? [...new Set([...latestCopies.map((b) => b.location), ...targets])] : targets;
     if (!launchers.length) {
-      app.flash("Tick at least one launcher to install it for.", "bad");
+      app.flash("Select at least one launcher to install for.", "bad");
       return;
     }
     // Latest builds always get your default variant
@@ -129,7 +129,7 @@
   <div class="row">
     <button class="btn" onclick={() => (app.view = { name: "builds" })}>← Proton builds</button>
     <h1 class="title">Install Proton</h1>
-    <span class="small muted">Each ticked launcher gets its own copy</span>
+    <span class="small muted">Each selected launcher receives its own copy</span>
     <span class="grow"></span>
     <button class="btn" onclick={checkAll} disabled={checking}>{checking ? "Checking…" : "Check Latest builds for updates"}</button>
   </div>
@@ -178,7 +178,7 @@
               </select>
             </label>
             {#if variant !== defaultVariant}
-              <button class="btn sm soft" onclick={makeDefault} title="Installs use it, and Latest builds switch to it on their next update">Make default</button>
+              <button class="btn sm soft" onclick={makeDefault} title="Used for new installs. Latest builds switch to it on their next update.">Make default</button>
             {/if}
           {/if}
           <fieldset class="row small for">
@@ -197,9 +197,9 @@
             <strong>{src.latest_name}</strong>
             <span class="small muted">
               {#if latestBuild}
-                Has {latestCopies.map((b) => `${b.installed.tag || b.version}${b.installed.variant_label ? ` (${b.installed.variant_label})` : ""} for ${app.launcherApps(b.location)}`).join("; ")}.{#if variantOff}{" "}Your default is {vlabel(defaultVariant!)}, so it gets switched to that.{/if}{#if latestOnBad}{" "}Its maker marked that release broken, so it goes back to the newest good one.{/if} Kept on the newest good release automatically, in the same folder, so games set to it never need switching.
+                Has {latestCopies.map((b) => `${b.installed.tag || b.version}${b.installed.variant_label ? ` (${b.installed.variant_label})` : ""} for ${app.launcherApps(b.location)}`).join("; ")}.{#if variantOff}{" "}The default is {vlabel(defaultVariant!)}, so it will be switched to that.{/if}{#if latestOnBad}{" "}The developer marked that release as broken, so it will revert to the newest working release.{/if} It is kept on the newest working release automatically, in the same folder, so games using it never need to be switched.
               {:else}
-                A folder that's kept on the newest release automatically, so games set to it never need switching.
+                A folder that is kept on the newest release automatically, so games using it never need to be switched.
               {/if}
             </span>
           </div>
@@ -216,7 +216,7 @@
         </div>
 
         {#if error}
-          <div class="pad err">Couldn't read releases: {error}</div>
+          <div class="pad err">Could not load releases: {error}</div>
         {:else if loading && !releases.length}
           <div class="pad muted">Reading releases from GitHub…</div>
         {:else}
@@ -237,7 +237,7 @@
                     <th scope="row" class="name">
                       <span class="mono">{r.tag}</span>
                       {#if r.prerelease}<span class="pill dim">pre-release</span>{/if}
-                      {#if r.bad}<span class="pill bad" title={`${r.name}: Latest builds skip it`}>marked broken</span>{/if}
+                      {#if r.bad}<span class="pill bad" title={`${r.name}: skipped by Latest builds`}>marked broken</span>{/if}
                       {#if r.name && r.name !== r.tag}<div class="small muted rname">{r.name}</div>{/if}
                     </th>
                     <td class="muted">{date(r.published)}</td>
@@ -250,7 +250,7 @@
                       {:else if busyTag.has(r.tag)}
                         <span class="pill info"><span class="dot"></span>Installing…</span>
                       {:else}
-                        <button class="btn sm" disabled={!size} title={size ? `Install as its own folder (${r.tag})` : "No download for this variant"} onclick={() => install(r, false)}>Install this version</button>
+                        <button class="btn sm" disabled={!size} title={size ? `Install in a separate folder (${r.tag})` : "No download available for this variant"} onclick={() => install(r, false)}>Install this version</button>
                       {/if}
                       </span>
                     </td>
@@ -275,11 +275,11 @@
   .title { font-family: var(--display); font-size: 20px; font-weight: 600; }
   .split { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
   .list { flex: 0 0 240px; display: flex; flex-direction: column; padding: 6px; gap: 2px; }
-  .src { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; text-align: left; }
-  .src:hover { background: #f5f6f8; }
+  .src { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border: 0; border-radius: var(--r-btn); background: transparent; cursor: pointer; text-align: left; }
+  .src:hover { background: var(--hover); }
   .src.on { background: var(--accent-soft); color: var(--accent-ink); }
-  .main { flex: 1 1 600px; min-width: 0; overflow: hidden; }
-  .latest { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 14px 16px; background: #fafbff; border-bottom: 1px solid var(--line-soft); }
+  .main { flex: 1 1 460px; min-width: 0; overflow: hidden; }
+  .latest { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 14px 16px; background: var(--head); border-bottom: 1px solid var(--line-soft); }
   .rname { font-weight: 400; overflow-wrap: anywhere; }
   .pad { padding: 18px; }
   .for { border: 0; margin: 0; padding: 0; gap: 10px; }

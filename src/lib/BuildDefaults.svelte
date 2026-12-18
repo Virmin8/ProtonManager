@@ -42,7 +42,7 @@
   function add() {
     const k = newKey.trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) {
-      app.flash(`${k || "That"} isn't a valid variable name.`, "bad");
+      app.flash(`${k || "This"} is not a valid variable name.`, "bad");
       return;
     }
     setDraft(k, newVal);
@@ -57,7 +57,7 @@
       // Builds with the same folder name (Steam's and Heroic's copies) share the defaults.
       for (const x of twins) await api.setBuildDefaults(x.name, x.dir, vars);
       app.note(`Saved ${draft.length} default${draft.length === 1 ? "" : "s"} for ${b.display_name}`, "ok");
-      app.flash(`Saved your defaults for ${b.display_name}`);
+      app.flash(`Defaults saved for ${b.display_name}`);
       loadedFor = "";
       await app.refresh();
     } catch (e) {
@@ -70,8 +70,8 @@
     if (!gs.length) return;
     const ok = await app.confirm(
       `Clear ${k} from ${gs.length} game${gs.length === 1 ? "" : "s"}?`,
-      `They'll follow this build's default instead. Games: ${gs.map((g) => g.name).join(", ")}.`,
-      "Clear it",
+      `They will use this build's default instead. Games: ${gs.map((g) => g.name).join(", ")}.`,
+      "Clear",
     );
     if (!ok) return;
     const targets = gs.map((g) => ({ src: g.src, id: g.id }));
@@ -89,7 +89,7 @@
 </script>
 
 {#if !b}
-  <div class="page"><div class="card pad muted">That Proton build isn't installed any more. <button class="btn sm" onclick={() => (app.view = { name: "builds" })}>Back</button></div></div>
+  <div class="page"><div class="card pad muted">This Proton build is no longer installed. <button class="btn sm" onclick={() => (app.view = { name: "builds" })}>Back</button></div></div>
 {:else}
   <div class="page">
     <div class="row">
@@ -108,12 +108,12 @@
         <section class="card" aria-labelledby="mine-h">
           <div class="card-head">
             <div>
-              <h2 id="mine-h">Your defaults for this build</h2>
-              <div class="small muted">Every game on it gets these unless the game sets its own. Kept in user_settings.py and put back after each update.</div>
+              <h2 id="mine-h">Defaults for this build</h2>
+              <div class="small muted">Every game using this build receives these unless the game sets its own. They are stored in user_settings.py and restored after each update.</div>
             </div>
           </div>
           {#if fromFileOnly}
-            <div class="note">Its user_settings.py already has these. Press Save to keep them after updates too.</div>
+            <div class="note">These values are already in the build's user_settings.py. Select Save to keep them after updates.</div>
           {/if}
           {#if b && Object.keys(b.global).length}
             <div class="note">Also on for all games, from <button class="link" onclick={() => (app.view = { name: "guide", build: b.name })}>Proton options</button>: <span class="mono">{Object.entries(b.global).map(([k, v]) => `${k}=${v}`).join(", ")}</span>. A value set here wins for this build.</div>
@@ -123,7 +123,7 @@
               <thead><tr>
                 <th scope="col" style="width:36%">Variable</th>
                 <th scope="col" style="width:22%">Value</th>
-                <th scope="col" style="width:26%">Games setting their own</th>
+                <th scope="col" style="width:26%">Games with their own value</th>
                 <th scope="col" style="width:16%"><span class="sr">Actions</span></th>
               </tr></thead>
               <tbody>
@@ -141,7 +141,7 @@
                     <td><button class="btn sm" onclick={() => setDraft(k, null)}>Remove</button></td>
                   </tr>
                 {:else}
-                  <tr><td colspan="4" class="muted" style="height:56px">None yet. Add one below, or override a built-in default.</td></tr>
+                  <tr><td colspan="4" class="muted" style="height:56px">No defaults set. Add one below or override a built-in default.</td></tr>
                 {/each}
               </tbody>
             </table>
@@ -158,7 +158,7 @@
           <div class="card-head">
             <div>
               <h2 id="bi-h">Built into this build</h2>
-              <div class="small muted">Read from its Proton scripts. A game or your defaults can override any of these.</div>
+              <div class="small muted">Read from its Proton scripts. A game or the defaults above can override any of these.</div>
             </div>
           </div>
           <div class="scroll-x">
@@ -166,7 +166,7 @@
               <thead><tr>
                 <th scope="col" style="width:36%">Variable</th>
                 <th scope="col" style="width:22%">Default</th>
-                <th scope="col" style="width:26%">Games setting their own</th>
+                <th scope="col" style="width:26%">Games with their own value</th>
                 <th scope="col" style="width:16%"><span class="sr">Actions</span></th>
               </tr></thead>
               <tbody>
@@ -195,18 +195,18 @@
 
       <aside class="col side">
         <section class="card pad col" aria-labelledby="wins-h">
-          <h2 id="wins-h">Which setting wins</h2>
+          <h2 id="wins-h">Setting precedence</h2>
           <ol class="wins">
             <li>The game's own variables <span class="muted">({[app.has("steam") && "Steam launch options", app.has("heroic") && "Heroic settings", "Proton Manager's game settings"].filter(Boolean).join(", ")})</span></li>
             {#if /wineland/i.test(b.name)}<li>Wineland's ~/.config/proton/config.ini <span class="muted">(per game, then global)</span></li>{/if}
-            <li>Your defaults for this build</li>
+            <li>Defaults for this build</li>
             <li>Built into the build</li>
           </ol>
         </section>
         {#if twins.length > 1}
           <section class="card pad col">
             <h2>Shared name</h2>
-            <div class="small muted">Steam's and Heroic's folders both have a “{b.name}”. Your defaults are saved to both, and the game counts here cover both.</div>
+            <div class="small muted">Steam's and Heroic's folders both have a “{b.name}”. Defaults are saved to both, and the game counts include both.</div>
           </section>
         {/if}
       </aside>

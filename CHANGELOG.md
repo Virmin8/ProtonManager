@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.8.0] - 2026-12-18 — Themes, dark mode and clearer wording
+
+- **Appearance settings.** Choose between the Classic look and Flat, a flatter, Graphite-style look
+  with thin lines instead of shadows. Each look has light and dark modes, or follows the desktop
+  setting. The window title bar follows the chosen mode.
+- **Themed menus and controls.** Drop-down lists, buttons, checkboxes, switches and progress bars are
+  drawn in the app's own theme instead of the GTK theme, with full keyboard support in drop-downs.
+- **Narrow windows.** Below 1100 px the sidebar becomes an icon rail. Search boxes, tables and
+  settings rows adapt to the window width.
+- **Clearer wording.** All text, messages and errors have been reviewed for a consistent, plain and
+  professional tone.
+
 ## [1.7.2] - 2026-12-17 — A shader cache for each game
 
 - **Own shader cache for each game** (Settings). Each of your games keeps its Mesa shaders in a

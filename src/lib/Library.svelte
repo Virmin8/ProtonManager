@@ -69,7 +69,7 @@
     if (isRunning(g)) void app.stop(g);
     else void app.play(g);
   }
-  const intro = $derived(app.has("steam") ? "Steam games start through Steam; everything else runs here, each with its own prefix." : "Your games run here, each with its own prefix.");
+  const intro = $derived(app.has("steam") ? "Steam games launch through Steam. All other games run here, each with its own prefix." : "Games run here, each with its own prefix.");
 </script>
 
 <div class="page">
@@ -83,8 +83,8 @@
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="menuscrim" onclick={() => (addMenu = false)}></div>
         <div class="menu card" role="menu">
-          <button role="menuitem" onclick={() => { adding = true; addMenu = false; }}><strong>It's already installed</strong><span class="small muted">Pick its program</span></button>
-          <button role="menuitem" onclick={() => { addMenu = false; void app.runInstaller(); }}><strong>Run an installer</strong><span class="small muted">A setup.exe or .msi of yours; add the game afterwards</span></button>
+          <button role="menuitem" onclick={() => { adding = true; addMenu = false; }}><strong>The game is already installed</strong><span class="small muted">Select its executable</span></button>
+          <button role="menuitem" onclick={() => { addMenu = false; void app.runInstaller(); }}><strong>Run an installer</strong><span class="small muted">Run a setup.exe or .msi, then add the game</span></button>
         </div>
       {/if}
     </div>
@@ -98,7 +98,7 @@
     <section class="card hint">
       <div class="col" style="gap:4px; flex:1; min-width:0">
         <strong>Games from outside Steam play here too</strong>
-        <span class="small muted">GOG, itch.io, a disc or any Windows game: add it with Add a game. Each gets a prefix of its own and runs on your Proton builds, with the same switches and options as your Steam games.</span>
+        <span class="small muted">Add GOG, itch.io, disc-based or any other Windows games with Add a game. Each game receives its own prefix and runs on the installed Proton builds, with the same switches and options as Steam games.</span>
       </div>
       <div class="row hint-btns">
         <button class="btn sm primary" onclick={() => (adding = true)}>Add a game</button>
@@ -128,7 +128,7 @@
     </div>
 
     {#if !shown.length}
-      <div class="empty muted">{app.loading ? "Reading your games…" : games.length ? "No games match." : "No games yet. Add one with Add a game."}</div>
+      <div class="empty muted">{app.loading ? "Loading games…" : games.length ? "No games match." : "No games added. Use Add a game to add one."}</div>
     {:else if view === "grid"}
       <div class="grid">
         {#each shown as g (key(g))}
@@ -207,38 +207,38 @@
   .phead { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
   .title { font-family: var(--display); font-size: 22px; font-weight: 600; }
   .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line-soft); }
-  .search { display: flex; align-items: center; height: 32px; width: 220px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--field); }
+  .search { display: flex; align-items: center; height: var(--field-h); width: 220px; max-width: 100%; padding: 0 10px; border-radius: var(--r-field); border: 1px solid var(--field); }
   .search input { border: 0; outline: 0; flex: 1; min-width: 0; background: transparent; font: inherit; }
   .empty { padding: 48px; text-align: center; }
   .hint { display: flex; align-items: center; gap: 16px; padding: 14px 18px; border-left: 3px solid var(--accent, #3b5bdb); }
   .hint-btns { display: flex; gap: 6px; flex: none; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 18px; padding: 18px; }
   .tile { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-  .cover { position: relative; aspect-ratio: 2 / 3; border: 0; padding: 0; border-radius: 10px; overflow: hidden; background: #e9ecf2; cursor: pointer; box-shadow: 0 1px 3px rgba(20, 24, 40, 0.12); transition: transform 0.12s, box-shadow 0.12s; }
-  .cover:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(20, 24, 40, 0.18); }
+  .cover { position: relative; aspect-ratio: 2 / 3; border: 0; padding: 0; border-radius: 10px; overflow: hidden; background: var(--cover); cursor: pointer; box-shadow: var(--elev-1); transition: transform 0.12s, box-shadow 0.12s; }
+  .cover:hover { transform: translateY(-2px); box-shadow: var(--elev-1h); }
   .tile.sel .cover { outline: 3px solid var(--accent); outline-offset: 2px; }
   .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .letter { display: grid; place-items: center; height: 100%; font-size: 48px; font-weight: 600; color: #9aa3b5; }
+  .letter { display: grid; place-items: center; height: 100%; font-size: 48px; font-weight: 600; color: var(--letter); }
   .badge { position: absolute; font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px; }
   .badge.src { left: 8px; bottom: 8px; background: rgba(29, 107, 72, 0.9); color: #fff; }
   .badge.src.steam { background: rgba(23, 26, 33, 0.82); }
-  .badge.run { left: 8px; top: 8px; background: var(--accent); color: #fff; }
-  .btn.stop { background: #fff; border-color: #d93a3a; color: #b42323; }
+  .badge.run { left: 8px; top: 8px; background: var(--accent); color: var(--on-accent); }
+  .btn.stop { background: var(--panel); border-color: var(--stop-line); color: var(--stop-ink); }
   .addwrap { position: relative; }
   .menuscrim { position: fixed; inset: 0; z-index: 30; }
-  .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 31; display: flex; flex-direction: column; padding: 6px; min-width: 250px; box-shadow: 0 12px 32px rgba(20, 24, 40, 0.18); }
+  .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 31; display: flex; flex-direction: column; padding: 6px; min-width: 250px; box-shadow: var(--elev-2); }
   .menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; border: 0; background: transparent; padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; }
-  .menu button:hover { background: #f5f7ff; }
+  .menu button:hover { background: var(--sel); }
   .tname { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tmeta { margin-top: -4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .play { width: 100%; }
   .lt th, .lt td { white-space: nowrap; }
-  .lt tr.sel th, .lt tr.sel td { background: #f5f7ff; }
+  .lt tr.sel th, .lt tr.sel td { background: var(--sel); }
   .lrow { display: flex; align-items: center; gap: 10px; }
   .licon { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; flex: none; }
   .licon.none { display: inline-grid; place-items: center; background: var(--line-soft); color: var(--muted); font-weight: 600; }
   .lname { font-weight: 500; }
   .acts { text-align: right; display: flex; gap: 6px; justify-content: flex-end; }
-  .srcchip { font-size: 11px; padding: 1px 7px; border-radius: 5px; background: #e6f4ee; color: #1d6b48; }
-  .srcchip.steam { background: #eef1f6; color: var(--muted); }
+  .srcchip { font-size: 11px; padding: 1px 7px; border-radius: 5px; background: var(--pm-soft); color: var(--pm-ink); }
+  .srcchip.steam { background: var(--chip); color: var(--muted); }
 </style>

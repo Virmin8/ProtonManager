@@ -251,7 +251,7 @@ pub fn write_user_settings(dir: &Path, vars: &BTreeMap<String, String>) -> Resul
     }
     for k in vars.keys() {
         if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            bail!("{k:?} isn't a valid variable name");
+            bail!("{k:?} is not a valid variable name");
         }
     }
     let mut s = String::from(
@@ -387,7 +387,7 @@ pub fn sync_proton_ini(ctx: &Ctx, settings: &mut Settings) -> Result<bool> {
     }
     for v in want.values() {
         if v.contains(['\n', '\r', '\0']) {
-            bail!("a value with a line break can't go into Proton's config.ini");
+            bail!("a value containing a line break cannot be written to Proton's config.ini");
         }
     }
     let have = proton_ini_global(&text);
@@ -470,13 +470,13 @@ pub fn reapply_defaults(ctx: &Ctx, settings: &Settings) -> Vec<String> {
     let mut s = settings.clone();
     let mut log = Vec::new();
     match sync_proton_ini(ctx, &mut s) {
-        Ok(true) => log.push(format!("wrote your All games options into {}", proton_ini_path(ctx).display())),
+        Ok(true) => log.push(format!("wrote the All games options to {}", proton_ini_path(ctx).display())),
         Ok(false) => {}
         Err(e) => log.push(format!("could not write {}: {e}", proton_ini_path(ctx).display())),
     }
     for b in list(ctx) {
         match write_effective(ctx, &b, &mut s) {
-            Ok(true) => log.push(format!("wrote your options into {} ({})", b.name, b.location)),
+            Ok(true) => log.push(format!("wrote the options to {} ({})", b.name, b.location)),
             Ok(false) => {}
             Err(e) => log.push(format!("could not write options into {}: {e}", b.name)),
         }

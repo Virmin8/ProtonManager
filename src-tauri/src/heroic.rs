@@ -337,7 +337,7 @@ fn apply_one(cfg: &mut Map<String, Value>, ch: &HeroicChange) {
 /// Apply a change to the given games; returns the ones changed. Keeps one backup of each file.
 pub fn apply(ctx: &Ctx, apps: &[String], ch: &HeroicChange) -> Result<Vec<String>> {
     if ctx.check_running && running() {
-        bail!("Heroic is running. Close it first so it doesn't overwrite the change.");
+        bail!("Heroic is running. Close it first so that it does not overwrite the change.");
     }
     let wanted: HashSet<&str> = apps.iter().map(String::as_str).collect();
     let mut changed = Vec::new();
@@ -362,7 +362,7 @@ pub fn apply(ctx: &Ctx, apps: &[String], ch: &HeroicChange) -> Result<Vec<String
 
 /// Point games at a Proton build by folder.
 pub fn tool_for_dir(ctx: &Ctx, dir: &Path) -> Result<(String, PathBuf)> {
-    tools(ctx).into_iter().find(|(_, d)| d == dir).ok_or_else(|| anyhow!("Heroic can't use {}", dir.display()))
+    tools(ctx).into_iter().find(|(_, d)| d == dir).ok_or_else(|| anyhow!("Heroic cannot use {}", dir.display()))
 }
 
 /// Start Heroic again after its game settings were changed.
@@ -371,7 +371,7 @@ pub fn start() -> Result<()> {
         return crate::ctx::spawn_detached(&bin, &[]).map_err(|e| anyhow::anyhow!("starting Heroic: {e}"));
     }
     // the Flatpak
-    let flatpak = crate::ctx::which("flatpak").ok_or_else(|| anyhow::anyhow!("couldn't find Heroic to start it"))?;
+    let flatpak = crate::ctx::which("flatpak").ok_or_else(|| anyhow::anyhow!("could not find Heroic to start it"))?;
     crate::ctx::spawn_detached(&flatpak, &["run", "com.heroicgameslauncher.hgl"]).map_err(|e| anyhow::anyhow!("starting Heroic: {e}"))
 }
 
@@ -392,10 +392,10 @@ pub fn default_tool(ctx: &Ctx) -> Option<PathBuf> {
 /// Make a Proton build Heroic's default for games it hasn't set up yet. Keeps one backup.
 pub fn set_default_tool(ctx: &Ctx, (name, dir): &(String, PathBuf)) -> Result<()> {
     if ctx.check_running && running() {
-        bail!("Heroic is running. Close it first so it doesn't overwrite the change.");
+        bail!("Heroic is running. Close it first so that it does not overwrite the change.");
     }
     let f = global_config(ctx);
-    let Some(Value::Object(mut d)) = load(&f) else { bail!("couldn't read {}", f.display()) };
+    let Some(Value::Object(mut d)) = load(&f) else { bail!("could not read {}", f.display()) };
     let defaults = d.entry("defaultSettings").or_insert_with(|| json!({}));
     let Value::Object(defaults) = defaults else { bail!("{} has no defaultSettings", f.display()) };
     defaults.insert("wineVersion".into(), json!({"bin": dir.join("proton").to_string_lossy(), "name": name, "type": "proton"}));

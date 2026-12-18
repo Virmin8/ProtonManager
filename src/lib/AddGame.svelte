@@ -80,14 +80,14 @@
   }
 
   async function browse() {
-    const file = await openFile({ title: "The game's program", filters: [{ name: "Windows programs", extensions: ["exe", "bat"] }, { name: "All files", extensions: ["*"] }] });
+    const file = await openFile({ title: "The game's executable", filters: [{ name: "Windows programs", extensions: ["exe", "bat"] }, { name: "All files", extensions: ["*"] }] });
     if (typeof file !== "string") return;
     exe = file;
     if (!name.trim()) name = folderName(file);
   }
 
   async function browsePrefix() {
-    const dir = await openFile({ title: "A prefix you already have", directory: true });
+    const dir = await openFile({ title: "An existing prefix", directory: true });
     if (typeof dir === "string") prefix = dir;
   }
 
@@ -124,17 +124,17 @@
 <div class="card dlg" role="dialog" aria-label="Add a game">
   <div class="intro">
     <strong>Add a game</strong>
-    <span class="small muted">A game that's installed already: it runs here with a prefix of its own, like the games you import.</span>
+    <span class="small muted">An installed game. It runs here with its own prefix, like imported games.</span>
   </div>
 
-  <label class="f"><span class="small muted">Program</span>
+  <label class="f"><span class="small muted">Executable</span>
     <span class="row">
       <input class="field mono grow" bind:value={exe} placeholder="/path/to/Game.exe" />
       <button class="btn" onclick={browse}>Browse…</button>
     </span>
   </label>
 
-  <label class="f"><span class="small muted">Name</span><input class="field" bind:value={name} placeholder="The game's name" /></label>
+  <label class="f"><span class="small muted">Name</span><input class="field" bind:value={name} placeholder="Game name" /></label>
 
   <label class="f"><span class="small muted">Arguments (optional)</span><input class="field mono" bind:value={args} placeholder="-dx11 -skipintro" /></label>
 
@@ -148,31 +148,31 @@
     <span class="small muted">Prefix</span>
     {#if backups.length}
       <label class="opt"><input type="radio" name="add-pfx" checked={pfx === "restore"} onchange={() => choosePfx("restore")} />
-        <span>{#if backups.length === 1}Restore it from {of(backups[0])} backup of {when(backups[0])} ({bytes(backups[0].size)}){:else}Restore it from one of {backups.length} backups{/if}</span>
+        <span>{#if backups.length === 1}Restore from the {of(backups[0])} backup of {when(backups[0])} ({bytes(backups[0].size)}){:else}Restore from one of {backups.length} backups{/if}</span>
       </label>
-      <span class="small muted indent">Matched by {backups[0].why || "the name"}{backups[0].game ? `: ${backups[0].game}` : ""}{backups.length > 1 && backups.some((b) => b.game !== backups[0].game) ? ", and others" : ""}. Its saves and settings come back, in a new prefix.</span>
+      <span class="small muted indent">Matched by {backups[0].why || "the name"}{backups[0].game ? `: ${backups[0].game}` : ""}{backups.length > 1 && backups.some((b) => b.game !== backups[0].game) ? ", and others" : ""}. Its saves and settings are restored into a new prefix.</span>
       {#if pfx === "restore" && backups.length > 1}
         <select class="field indent" bind:value={restore}>
           {#each backups as b (b.file)}<option value={b.file}>{b.game ? `${b.game} · ` : ""}{when(b)} · {bytes(b.size)}{b.scheduled ? " · scheduled" : ""}</option>{/each}
         </select>
       {/if}
     {/if}
-    <label class="opt"><input type="radio" name="add-pfx" checked={pfx === "new"} onchange={() => choosePfx("new")} /> A new one in {root}/{name.trim() || "…"}</label>
-    <label class="opt"><input type="radio" name="add-pfx" checked={pfx === "own"} onchange={() => choosePfx("own")} /> One I already have</label>
+    <label class="opt"><input type="radio" name="add-pfx" checked={pfx === "new"} onchange={() => choosePfx("new")} /> Create a new prefix in {root}/{name.trim() || "…"}</label>
+    <label class="opt"><input type="radio" name="add-pfx" checked={pfx === "own"} onchange={() => choosePfx("own")} /> Use an existing prefix</label>
     {#if pfx === "own"}
       <span class="row indent"><input class="field mono grow" bind:value={prefix} placeholder="/path/to/prefix" /><button class="btn" onclick={browsePrefix}>Browse…</button></span>
     {/if}
-    <label class="opt"><input type="radio" name="add-pfx" checked={pfx === "file"} onchange={() => choosePfx("file")} /> Restore it from a backup file of mine</label>
+    <label class="opt"><input type="radio" name="add-pfx" checked={pfx === "file"} onchange={() => choosePfx("file")} /> Restore from a backup file</label>
     {#if pfx === "file"}
       <span class="row indent"><input class="field mono grow" bind:value={backupFile} placeholder="/path/to/backup.tar.zst" /><button class="btn" onclick={browseBackup}>Browse…</button></span>
-      <span class="small muted indent">Its saves and settings come back, in a new prefix in {root}/{name.trim() || "…"}.</span>
+      <span class="small muted indent">Its saves and settings are restored into a new prefix in {root}/{name.trim() || "…"}.</span>
     {/if}
     {#if snap}
       <label class="opt indent"><input type="checkbox" bind:checked={withSettings} />
-        <span>Also bring back its launch options{snap.env.length ? ` (${snap.env.length})` : ""}, MangoHud and GameMode switches{snap.cover ? ", and cover" : ""} from the backup</span>
+        <span>Also restore its launch options{snap.env.length ? ` (${snap.env.length})` : ""}, MangoHud and GameMode switches{snap.cover ? ", and cover" : ""} from the backup</span>
       </label>
     {:else if restoreFrom}
-      <span class="small muted indent">This backup is from before Proton Manager kept a game's settings with it: only the prefix comes back.</span>
+      <span class="small muted indent">This backup predates game settings being included in backups, so only the prefix is restored.</span>
     {/if}
   </div>
 
@@ -184,8 +184,8 @@
 </div>
 
 <style>
-  .dlg { position: fixed; z-index: 41; top: 6vh; left: 50%; transform: translateX(-50%); width: min(640px, 94vw); max-height: 88vh; overflow-y: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 20px 60px rgba(20, 24, 40, 0.25); }
-  .scrim { position: fixed; inset: 0; background: rgba(20, 24, 40, 0.3); z-index: 40; }
+  .dlg { position: fixed; z-index: 41; top: 6vh; left: 50%; transform: translateX(-50%); width: min(640px, 94vw); max-height: 88vh; overflow-y: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; box-shadow: var(--elev-3); }
+  .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 40; }
   .intro { display: flex; flex-direction: column; gap: 3px; }
   .intro strong { font-size: 16px; }
   .f { display: flex; flex-direction: column; gap: 5px; }

@@ -211,7 +211,7 @@ pub fn remove(ctx: &Ctx, path: &str) -> Result<()> {
             bail!("an installer is still running in it");
         }
     } else if !leftover(ctx, p, &installed_appids(ctx)) {
-        bail!("{path} isn't the leftover of a Steam game that's no longer installed");
+        bail!("{path} is not left over from an uninstalled Steam game");
     }
     fs::remove_dir_all(p)?;
     Ok(())

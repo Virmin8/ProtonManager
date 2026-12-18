@@ -135,7 +135,7 @@
     finding = true;
     try {
       covers = await api.coverOptions(lib.id);
-      if (!covers.length) app.note(`No cover art found for ${g.name}. You can choose a picture of your own.`);
+      if (!covers.length) app.note(`No cover art was found for ${g.name}. You can choose an image of your own.`);
     } catch (e) {
       app.fail(e);
     } finally {
@@ -158,7 +158,7 @@
   }
 
   async function pickCover() {
-    const file = await openFile({ title: `Cover art for ${g.name}`, filters: [{ name: "Pictures", extensions: ["png", "jpg", "jpeg", "webp"] }] });
+    const file = await openFile({ title: `Cover art for ${g.name}`, filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }] });
     if (typeof file === "string") await useCover(file);
   }
 
@@ -192,7 +192,7 @@
       await api.setSteamMatch(lib.id, appid, steamName);
       searching = false;
       found = null;
-      app.note(appid ? `${g.name} matched to ${steamName} on Steam` : `${g.name} set as not on Steam`, "ok");
+      app.note(appid ? `${g.name} matched to ${steamName} on Steam` : `${g.name} marked as not on Steam`, "ok");
       await app.loadLibrary();
     } catch (e) {
       app.fail(e);
@@ -232,8 +232,8 @@
       const users = info.prefix_users;
       options.push({
         id: "prefix",
-        label: info.game_inside ? "Also delete its prefix, and the game installed in it" : "Also delete its prefix",
-        hint: users.length ? `Can't: ${users.join(", ")} ${users.length === 1 ? "uses" : "use"} it too.` : lib.prefix,
+        label: info.game_inside ? "Also delete its prefix, including the game installed in it" : "Also delete its prefix",
+        hint: users.length ? `Not available: ${users.join(", ")} also ${users.length === 1 ? "uses" : "use"} it.` : lib.prefix,
         checked: false,
         disabled: users.length > 0,
       });
@@ -242,11 +242,11 @@
       options.push({
         id: "backups",
         label: `Also delete its ${info.backups === 1 ? "backup" : `${info.backups} backups`} (${bytes(info.backups_size)})`,
-        hint: "Kept, they show up again if you add the game back.",
+        hint: "If kept, they are offered again when the game is added back.",
         checked: false,
       });
     }
-    const keeps = info?.game_inside ? "Its prefix, with the game installed in it, stays unless you tick it below." : `Its files in ${lib.dir || "its folder"} stay where they are.`;
+    const keeps = info?.game_inside ? "Its prefix, including the game installed in it, is kept unless selected below." : `Its files in ${lib.dir || "its folder"} are not changed.`;
     const r = await app.choose(`Remove ${gname} from the library?`, `${keeps} You can add or import it again later.`, "Remove", options);
     if (!r) return;
     try {
@@ -254,7 +254,7 @@
       const also = [r.prefix && "its prefix", r.backups && "its backups"].filter(Boolean).join(" and ");
       app.note(`Removed ${gname} from the library${also ? `, and deleted ${also}` : ""}`, "ok");
       for (const p of problems) app.note(p, "bad");
-      if (problems.length) app.flash(`Removed ${gname}, but: ${problems[0]}`, "bad");
+      if (problems.length) app.flash(`Removed ${gname}, with a problem: ${problems[0]}`, "bad");
       onclose();
       await app.refresh();
     } catch (e) {
@@ -268,10 +268,10 @@
     return true;
   }
   const WRAP_HELP: Record<Wrap, string> = {
-    mangohud: "Performance overlay (set it up in Goverlay)",
-    gamemode: "Feral GameMode: CPU governor and priority while playing",
-    optiscaler: "Use another upscaler through the game's own",
-    mlfg: "AMD's ML frame generation in place of FSR frame generation",
+    mangohud: "Performance overlay, configured in Goverlay",
+    gamemode: "Feral GameMode: higher CPU performance and priority while playing",
+    optiscaler: "Replaces the game's upscaler with another one",
+    mlfg: "Uses AMD's ML frame generation instead of FSR frame generation",
   };
   const playtime = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.round(s / 60)} min`);
   const running = $derived(pm && app.running.has(g.id));
@@ -327,13 +327,13 @@
     const gname = g.name;
     const none = g.state === "no-prefix" || g.state === "not-custom";
     const title = `Restore ${gname}'s prefix from ${label}?`;
-    const body = none ? `Its prefix is made from the backup, with the saves and settings it had then. The backup itself is kept.` : `Its prefix is replaced by the one in the backup: saves, settings and anything installed in it since then go back to how they were. The backup itself is kept.`;
+    const body = none ? `Its prefix is made from the backup, with the saves and settings it had then. The backup itself is kept.` : `The prefix is replaced with the backup. Saves, settings and anything installed since the backup was made are reverted. The backup itself is kept.`;
     let withSettings = false;
     const s = b.settings;
     if (s) {
       const diff = snapshotDiff(s);
       const pick = await app.choose(title, body, "Restore", [
-        { id: "settings", label: "Also put back its settings from then", hint: diff.length ? `Different now: ${diff.join(", ")}.` : "The same as now: launch options, switches, arguments, Proton and cover.", checked: diff.length > 0 },
+        { id: "settings", label: "Also put back its settings from then", hint: diff.length ? `Changed since the backup: ${diff.join(", ")}.` : "The same as now: launch options, switches, arguments, Proton and cover.", checked: diff.length > 0 },
       ]);
       if (!pick) return;
       withSettings = pick.settings;
@@ -353,7 +353,7 @@
   async function deleteBackup(b: Backup) {
     if (!lib) return;
     const { id } = lib;
-    const ok = await app.confirm(`Delete the backup from ${when(b)}?`, `It frees ${mb(b.size)}. ${g.name}'s prefix itself isn't touched.`, "Delete");
+    const ok = await app.confirm(`Delete the backup from ${when(b)}?`, `This frees ${mb(b.size)}. ${g.name}'s prefix is not affected.`, "Delete");
     if (!ok) return;
     try {
       await api.deleteBackup(id, b.file);
@@ -401,7 +401,7 @@
         {#if !current}<option value="">{g.tool_label || "Not set"}</option>{/if}
         {#each groups as gr (gr.name)}<option value={gr.name}>{gr.label}</option>{/each}
       </select>
-      {#if !pm}<p class="small muted">Steam is closed while this changes, then started again.</p>{/if}
+      {#if !pm}<p class="small muted">Steam is closed while this is changed, then restarted.</p>{/if}
     </section>
 
     <section>
@@ -427,7 +427,7 @@
           <label class="small muted" for="pm-exe">Program</label>
           <div class="row"><input id="pm-exe" class="field mono grow" bind:value={exe} /><button class="btn sm" onclick={browseExe}>Browse…</button></div>
         </div>
-        <label class="fl"><span class="small muted">Arguments</span><input class="field mono" bind:value={args} placeholder="e.g. -dx12 -skipintro" /></label>
+        <label class="fl"><span class="small muted">Arguments</span><input class="field mono" bind:value={args} placeholder="For example: -dx12 -skipintro" /></label>
         {#if launchChanged}<div class="row"><button class="btn sm primary" onclick={saveLaunch}>Save</button><button class="btn sm" onclick={() => { name = lib.name; exe = lib.exe; args = lib.args; }}>Undo</button></div>{/if}
               </section>
       <section>
@@ -451,7 +451,7 @@
                   <li><button class="hit" class:on={f.id === lib.steam_appid} onclick={() => setMatch(f.id, f.name)}><span>{f.name}</span><span class="small muted mono">{f.id}</span></button></li>
                 {/each}
               </ul>
-            {:else}<p class="small muted">Nothing on Steam by that name.</p>{/if}
+            {:else}<p class="small muted">No Steam game matches that name.</p>{/if}
           {/if}
         {/if}
       </section>
@@ -465,12 +465,12 @@
           <span class="mono">{it.text}{#if it.kind === "all"}<span class="star"> *</span>{/if}
             {#if it.kind === "override"}<span class="small ovnote"> set for this game only · {it.key}={gv} for all games</span>{/if}</span>
           {#if it.kind === "own"}<button class="btn sm ghost" aria-label={`Remove ${it.key}`} onclick={() => changeVars([], [it.key])}>✕</button>
-          {:else if it.kind === "all"}<button class="btn sm ghost" aria-label={`Turn ${it.key} off for this game`} title={`Turn it off for this game only (${it.key}=${offValue(gv) || '""'}); every other game keeps it`} onclick={() => changeVars([[it.key, offValue(gv)]], [])}>✕</button>
-          {:else if it.kind === "override"}<button class="btn sm ghost" aria-label={`Back to All games for ${it.key}`} title={`Follow All games again (${it.key}=${gv})`} onclick={() => { const c = app.followAll(g, it.key); changeVars(c.set, c.remove); }}>↺</button>
+          {:else if it.kind === "all"}<button class="btn sm ghost" aria-label={`Turn ${it.key} off for this game`} title={`Turn it off for this game only (${it.key}=${offValue(gv) || '""'}). Other games keep it.`} onclick={() => changeVars([[it.key, offValue(gv)]], [])}>✕</button>
+          {:else if it.kind === "override"}<button class="btn sm ghost" aria-label={`Use the All games setting for ${it.key}`} title={`Use the All games setting again (${it.key}=${gv})`} onclick={() => { const c = app.followAll(g, it.key); changeVars(c.set, c.remove); }}>↺</button>
           {:else}<span class="small muted">{it.kind === "wrap" ? "wrapper" : "in Steam's launch options"}</span>{/if}
         </div>
       {:else}
-        <p class="small muted">None. Your build defaults still apply.</p>
+        <p class="small muted">None. The build's defaults still apply.</p>
       {/each}
       {#if items.some((i) => i.kind === "all")}<p class="small muted">* {ALL_NOTE}</p>{/if}
       {#if setupVar}
@@ -482,7 +482,7 @@
         <button class="btn sm" onclick={addVar} disabled={!newKey.trim()}>Add</button>
       </div>
       <div class="seen">
-        <h4>Did they reach the game?</h4>
+        <h4>Checked at last launch</h4>
         {#if !seen}
           <p class="small muted">Start it with Play here{pm ? "" : " (not from Steam)"} and Proton Manager reads, from the game's own program, which options it really got, including the ones Proton adds itself.</p>
         {:else}
@@ -490,18 +490,18 @@
           {#each seenRows as r (r.k)}
             <div class="seenrow">
               {#if r.got === r.want}<span class="okt" aria-label="reached the game">✓</span>
-              {:else}<span class="badt" aria-label="didn't reach the game">✗</span>{/if}
+              {:else}<span class="badt" aria-label="not applied to the game">✗</span>{/if}
               <span class="mono">{r.k}={r.want}</span>
               {#if r.got === undefined}<span class="small badt">not set in the game</span>
               {:else if r.got !== r.want}<span class="small badt">the game had {r.got}</span>{/if}
             </div>
           {:else}
-            <p class="small muted">It had no launch options to check.</p>
+            <p class="small muted">There were no launch options to check.</p>
           {/each}
           {#if seen.radv}<div class="seenrow"><span class="okt">✓</span><span>Proton switched to its own RADV driver <span class="mono">{seen.radv}</span></span></div>
-          {:else if seen.got.PROTON_RADV === "1"}<div class="seenrow"><span class="badt">✗</span><span class="small">PROTON_RADV reached it, but Proton didn't switch to its own RADV driver (its log says why).</span></div>{/if}
-          {#if seen.gamemode !== null}<div class="seenrow">{#if seen.gamemode}<span class="okt">✓</span><span>GameMode on for the game</span>{:else}<span class="badt">✗</span><span class="small">GameMode was switched on, but gamemoded didn't take the game (is gamemoded installed and running?)</span>{/if}</div>{/if}
-          {#if seenStale}<p class="small warnt">Its options changed since: start it again to check these.</p>{/if}
+          {:else if seen.got.PROTON_RADV === "1"}<div class="seenrow"><span class="badt">✗</span><span class="small">PROTON_RADV was applied, but Proton did not switch to its RADV driver. The Proton log gives the reason.</span></div>{/if}
+          {#if seen.gamemode !== null}<div class="seenrow">{#if seen.gamemode}<span class="okt">✓</span><span>GameMode on for the game</span>{:else}<span class="badt">✗</span><span class="small">GameMode was enabled, but gamemoded did not register the game. Check that gamemoded is installed and running.</span>{/if}</div>{/if}
+          {#if seenStale}<p class="small warnt">The options have changed since then. Launch the game again to check them.</p>{/if}
         {/if}
       </div>
     </section>
@@ -514,7 +514,7 @@
           <ul class="backups">
             {#each l as b (b.file)}
               <li>
-                <span class="col" style="gap:1px; min-width:0"><span>{when(b)}{#if b.scheduled}<span class="sched" title="Made by the schedule or Back up all: only the newest few are kept">Scheduled</span>{/if}</span><span class="small muted">{mb(b.size)}</span></span>
+                <span class="col" style="gap:1px; min-width:0"><span>{when(b)}{#if b.scheduled}<span class="sched" title="Created by the schedule or by Back up all. Only the most recent ones are kept.">Scheduled</span>{/if}</span><span class="small muted">{mb(b.size)}</span></span>
                 <span class="grow"></span>
                 <button class="btn sm" disabled={!!app.prefixJob || !!app.backupProgress || running || app.creating.has(lib.id)} onclick={() => restore(b)}>{busyHere && app.prefixJob?.file === b.file ? "Restoring…" : "Restore"}</button>
                 <button class="btn sm ghost" disabled={!!app.prefixJob} aria-label={`Delete the backup from ${when(b)}`} onclick={() => deleteBackup(b)}>✕</button>
@@ -547,8 +547,8 @@
       <section>
         <h3>Cover art</h3>
         <div class="row">
-          <button class="btn sm" disabled={finding} onclick={findCovers}>{finding ? "Looking…" : covers ? "Look again" : "Find cover art"}</button>
-          <button class="btn sm" onclick={pickCover}>Choose a picture…</button>
+          <button class="btn sm" disabled={finding} onclick={findCovers}>{finding ? "Searching…" : covers ? "Search again" : "Find cover art"}</button>
+          <button class="btn sm" onclick={pickCover}>Choose an image…</button>
         </div>
         {#if covers}
           {@const shown = covers.filter((c) => !broken.has(c.src))}
@@ -562,9 +562,9 @@
               {/each}
             </div>
           {/if}
-          {#if !app.lib?.steamgriddb_key}<p class="small muted">Add your SteamGridDB key in Settings for many more choices.</p>{/if}
+          {#if !app.lib?.steamgriddb_key}<p class="small muted">Add a SteamGridDB key in Settings for more choices.</p>{/if}
         {:else}
-          <p class="small muted">Finds box art by the game's name on SteamGridDB and the Steam store{app.has("heroic") ? ", plus any Heroic already has" : ""}.</p>
+          <p class="small muted">Searches SteamGridDB and the Steam store for box art by the game's name{app.has("heroic") ? ", and includes any that Heroic already has" : ""}.</p>
         {/if}
       </section>
       <section>
@@ -575,8 +575,8 @@
 </aside>
 
 <style>
-  .scrim { position: fixed; inset: 0; background: rgba(20, 24, 40, 0.18); z-index: 40; }
-  .panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 92vw); background: var(--panel); border-left: 1px solid var(--line); box-shadow: -12px 0 40px rgba(20, 24, 40, 0.18); z-index: 41; display: flex; flex-direction: column; }
+  .scrim { position: fixed; inset: 0; background: var(--scrim-soft); z-index: 40; }
+  .panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 92vw); background: var(--panel); border-left: 1px solid var(--line); box-shadow: var(--elev-side); z-index: 41; display: flex; flex-direction: column; }
   header { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line-soft); }
   h2 { margin: 0; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .thumb { width: 44px; height: 66px; object-fit: cover; border-radius: 6px; flex: none; }
@@ -591,12 +591,12 @@
   .grow { flex: 1; min-width: 0; }
   .wrap { flex-wrap: wrap; }
   .hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  .hit { width: 100%; display: flex; justify-content: space-between; gap: 8px; text-align: left; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--line); background: #fff; cursor: pointer; color: inherit; font: inherit; }
-  .hit:hover, .hit.on { border-color: var(--accent, #3b5bdb); background: #f3f6ff; }
+  .hit { width: 100%; display: flex; justify-content: space-between; gap: 8px; text-align: left; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; color: inherit; font: inherit; }
+  .hit:hover, .hit.on { border-color: var(--accent, #3b5bdb); background: var(--sel); }
   .pdbrow { display: block; margin-top: 4px; }
   .covers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: start; }
   .cov { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 0; border: 0; background: none; cursor: pointer; text-align: left; color: inherit; }
-  .cov img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 6px; border: 2px solid transparent; background: #e8eaf0; }
+  .cov img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 6px; border: 2px solid transparent; background: var(--cover); }
   .cov:hover img, .cov:focus-visible img { border-color: var(--accent, #3b5bdb); }
   .cov span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
   .cov:disabled { cursor: wait; opacity: 0.7; }
@@ -609,15 +609,15 @@
   .badt { color: var(--bad); }
   .ovr { background: var(--warn-soft); }
   .ovnote { color: var(--warn); font-family: inherit; }
-  .var { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; background: #f5f6f9; border-radius: 7px; font-size: 12.5px; overflow-wrap: anywhere; }
+  .var { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; background: var(--tint); border-radius: 7px; font-size: 12.5px; overflow-wrap: anywhere; }
   .add { display: flex; gap: 6px; }
   .add .field { flex: 1; min-width: 0; height: 30px; font-size: 12.5px; }
   .add .val { flex: 0 0 70px; }
   .path { margin: 0; overflow-wrap: anywhere; color: var(--muted); }
   .mono { font-family: var(--mono, monospace); }
-  .btn.stop { background: #fff; border-color: #d93a3a; color: #b42323; }
+  .btn.stop { background: var(--panel); border-color: var(--stop-line); color: var(--stop-ink); }
   .backups { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  .sched { margin-left: 8px; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; background: #eef1fb; color: #3b4fa0; }
-  .backups li { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .sched { margin-left: 8px; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; background: var(--info-soft); color: var(--accent-ink); }
+  .backups li { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
   .warnt { color: var(--warn); }
 </style>

@@ -130,6 +130,12 @@ fn start_view() -> Option<String> {
     std::env::var("PM_START").ok()
 }
 
+/// For testing: PM_THEME="classic|flat:light|dark|system" shows that theme without saving it.
+#[tauri::command]
+fn start_theme() -> Option<String> {
+    std::env::var("PM_THEME").ok()
+}
+
 /// Turn off MangoHud for every game, so each game's own toggle decides.
 #[tauri::command]
 async fn disable_global_mangohud() -> CmdResult<usize> {
@@ -150,7 +156,7 @@ async fn set_proton(targets: Vec<Target>, build_dir: Option<String>) -> CmdResul
 #[tauri::command]
 async fn set_steam_default(build_dir: String) -> CmdResult<()> {
     let ctx = Ctx::from_env();
-    let tool = steam::tools(&ctx).into_values().find(|t| t.dir == Path::new(&build_dir)).ok_or_else(|| "Steam can't use that build".to_string())?;
+    let tool = steam::tools(&ctx).into_values().find(|t| t.dir == Path::new(&build_dir)).ok_or_else(|| "Steam cannot use this build".to_string())?;
     steam::set_tool(&ctx, &["0".into()], Some(&tool.internal)).map_err(err)
 }
 
@@ -209,7 +215,7 @@ async fn set_global_option(key: String, value: Option<String>, any: bool) -> Cmd
     let ctx = Ctx::from_env();
     let mut s = Settings::load(&ctx);
     if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Err(format!("{key:?} isn't a valid variable name"));
+        return Err(format!("{key:?} is not a valid variable name"));
     }
     match &value {
         Some(v) => s.global_options.insert(key.clone(), ctx::GlobalOption { value: v.clone(), any }),
@@ -567,6 +573,7 @@ pub fn run_gui() {
             storage_remove,
             get_overview,
             start_view,
+            start_theme,
             option_notes,
             set_proton,
             set_steam_default,
@@ -647,6 +654,13 @@ pub fn run_gui() {
             if let Some(w) = app.get_webview_window("main")
                 && !(at_login && prefs.start_in_tray && in_tray)
             {
+                // For testing: PM_SIZE=<width>x<height> opens the window at that size.
+                if let Some((wd, ht)) =
+                    std::env::var("PM_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(a, b)| Some((a.parse::<f64>().ok()?, b.parse::<f64>().ok()?))))
+                {
+                    let _ = w.set_min_size(None::<tauri::LogicalSize<f64>>);
+                    let _ = w.set_size(tauri::LogicalSize::new(wd, ht));
+                }
                 let _ = w.show();
                 if at_login && prefs.start_minimized {
                     let _ = w.minimize();
@@ -921,7 +935,7 @@ async fn roll_back_build(app: AppHandle, dir: String, to: String) -> CmdResult<S
         let text = if ok {
             format!("Back on {back2}. It stays there until a newer release than the one set aside is out.")
         } else {
-            format!("Couldn't go back to {back2}: {}", lines.last().cloned().unwrap_or_default())
+            format!("Could not roll back to {back2}: {}", lines.last().cloned().unwrap_or_default())
         };
         let _ = app.emit("rolled-back", RolledBack { ok, text });
     });
@@ -993,10 +1007,10 @@ fn start_game(app: &AppHandle, id: &str) -> anyhow::Result<()> {
     let ctx = Ctx::from_env();
     let mut running = RUNNING.lock().unwrap();
     if running.contains_key(id) {
-        anyhow::bail!("it's already running");
+        anyhow::bail!("it is already running");
     }
     let lib = library::Library::load(&ctx);
-    let g = lib.get(id).ok_or_else(|| anyhow::anyhow!("{id} isn't in the library"))?;
+    let g = lib.get(id).ok_or_else(|| anyhow::anyhow!("{id} is not in the library"))?;
     // Held until the game is running, so a backup or restore can't start under it.
     let _hold = library::Busy::claim(id).map_err(|_| anyhow::anyhow!("{}'s prefix is being backed up or restored: wait for it to finish", g.name))?;
     let mut child = library::command(&ctx, g)?.spawn().map_err(|e| anyhow::anyhow!("starting umu-run: {e}"))?;
@@ -1117,7 +1131,7 @@ fn adopt_running(app: &AppHandle) {
 #[tauri::command]
 async fn stop_game(app: AppHandle, id: String) -> CmdResult<()> {
     if !RUNNING.lock().unwrap().contains_key(&id) {
-        return Err(err(anyhow::anyhow!("it isn't running")));
+        return Err(err(anyhow::anyhow!("it is not running")));
     }
     tauri::async_runtime::spawn_blocking(move || stop_running(&app, &id)).await.map_err(|e| err(anyhow::anyhow!("{e}")))
 }
@@ -1135,7 +1149,7 @@ async fn add_game(app: AppHandle, game: library::NewGame) -> CmdResult<String> {
             library::restore_prefix(&ctx, &id, &file)?;
             // the prefix is in: settings that don't come back don't undo adding the game
             if with_settings && let Err(e) = library::restore_game_settings(&ctx, &id, &file, true) {
-                eprintln!("couldn't bring back the settings from {file}: {e:#}");
+                eprintln!("could not restore the settings from {file}: {e:#}");
             }
             Ok::<(), anyhow::Error>(())
         })
@@ -1149,7 +1163,7 @@ async fn add_game(app: AppHandle, game: library::NewGame) -> CmdResult<String> {
             // Not left half-added: the game goes again, and the prefix folder made for it if it's still empty.
             let _ = library::remove(&ctx, &g.id, false, false);
             let _ = std::fs::remove_dir(&g.prefix);
-            return Err(format!("restoring the backup failed, so {} wasn't added: {e}", g.name));
+            return Err(format!("restoring the backup failed, so {} was not added: {e}", g.name));
         }
     } else if fresh {
         create_prefixes(app.clone(), vec![g.id.clone()]);
@@ -1187,7 +1201,7 @@ async fn backup_prefix(id: String) -> CmdResult<library::Backup> {
 #[tauri::command]
 async fn restore_prefix(id: String, file: String, settings: bool) -> CmdResult<()> {
     if RUNNING.lock().unwrap().contains_key(&id) {
-        return Err(err(anyhow::anyhow!("it's running: close it first")));
+        return Err(err(anyhow::anyhow!("the game is running; close it first")));
     }
     tauri::async_runtime::spawn_blocking(move || {
         let ctx = Ctx::from_env();
@@ -1302,13 +1316,13 @@ async fn edit_library_game(id: String, edit: GameEdit) -> CmdResult<()> {
     let ctx = Ctx::from_env();
     let _w = library::write_lock();
     let mut lib = library::Library::load(&ctx);
-    let g = lib.get_mut(&id).ok_or_else(|| err(anyhow::anyhow!("{id} isn't in the library")))?;
+    let g = lib.get_mut(&id).ok_or_else(|| err(anyhow::anyhow!("{id} is not in the library")))?;
     if let Some(n) = edit.name.filter(|n| !n.trim().is_empty()) {
         g.name = n.trim().to_string();
     }
     if let Some(e) = edit.exe {
         if !std::path::Path::new(&e).is_file() {
-            return Err(err(anyhow::anyhow!("{e} isn't a file")));
+            return Err(err(anyhow::anyhow!("{e} is not a file")));
         }
         g.exe = e;
     }
@@ -1326,7 +1340,7 @@ async fn edit_library_game(id: String, edit: GameEdit) -> CmdResult<()> {
 async fn cover_options(id: String) -> CmdResult<Vec<library::CoverOption>> {
     let ctx = Ctx::from_env();
     let lib = library::Library::load(&ctx);
-    let g = lib.get(&id).ok_or_else(|| err(anyhow::anyhow!("{id} isn't in the library")))?;
+    let g = lib.get(&id).ok_or_else(|| err(anyhow::anyhow!("{id} is not in the library")))?;
     Ok(library::cover_options(&ctx, g))
 }
 
@@ -1391,7 +1405,7 @@ async fn set_steam_match(id: String, appid: String, name: String) -> CmdResult<(
     let ctx = Ctx::from_env();
     let _w = library::write_lock();
     let mut lib = library::Library::load(&ctx);
-    let g = lib.get_mut(&id).ok_or_else(|| err(anyhow::anyhow!("{id} isn't in the library")))?;
+    let g = lib.get_mut(&id).ok_or_else(|| err(anyhow::anyhow!("{id} is not in the library")))?;
     if appid.is_empty() {
         g.steam_appid = "-".into();
         g.steam_name.clear();
@@ -1399,7 +1413,7 @@ async fn set_steam_match(id: String, appid: String, name: String) -> CmdResult<(
         g.steam_appid = appid;
         g.steam_name = name;
     } else {
-        return Err(err(anyhow::anyhow!("{appid} isn't a Steam app id")));
+        return Err(err(anyhow::anyhow!("{appid} is not a Steam app ID")));
     }
     lib.save(&ctx).map_err(err)
 }
@@ -1421,7 +1435,7 @@ async fn set_cover(id: String, src: String) -> CmdResult<String> {
 #[tauri::command]
 async fn remove_library_game(app: AppHandle, id: String, delete_prefix: bool, delete_backups: bool) -> CmdResult<Vec<String>> {
     if (delete_prefix || delete_backups) && RUNNING.lock().unwrap().contains_key(&id) {
-        return Err(err(anyhow::anyhow!("it's running: close it first")));
+        return Err(err(anyhow::anyhow!("the game is running; close it first")));
     }
     let r = tauri::async_runtime::spawn_blocking(move || library::remove(&Ctx::from_env(), &id, delete_prefix, delete_backups))
         .await
@@ -1528,7 +1542,7 @@ fn prepare_gui() {
         if me.trim_end_matches(" (deleted)") == services::bin_path(&ctx).to_string_lossy() {
             use std::os::unix::process::CommandExt;
             let e = std::process::Command::new(&ctx.package_bin).args(std::env::args_os().skip(1)).exec();
-            eprintln!("proton-manager: couldn't start {}: {e}", ctx.package_bin.display());
+            eprintln!("proton-manager: could not start {}: {e}", ctx.package_bin.display());
         }
         if services::never_set_up(&ctx) {
             match services::setup(&ctx, false) {
@@ -1725,7 +1739,7 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
     }
     if has("--check-updates") {
         let (ups, errors) = installer::updates(&ctx, has("--force"));
-        errors.iter().for_each(|e| eprintln!("couldn't check {e}"));
+        errors.iter().for_each(|e| eprintln!("could not check {e}"));
         for u in &ups {
             println!(
                 "{} {}: {} -> {}{}",
@@ -1742,7 +1756,7 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
                 if u.rollback {
                     " (installed release is marked broken)".to_string()
                 } else if u.variant_change {
-                    format!(" (switch to your default variant {})", u.variant)
+                    format!(" (switch to the default variant {})", u.variant)
                 } else {
                     String::new()
                 }

@@ -75,12 +75,12 @@ pub fn notify(title: &str, body: &str, urgent: bool) {
 /// its own start and SCSKiller's Faugus launch record it.
 pub fn update(ctx: &Ctx, g: &Game, want: i64, s: &Settings) -> (bool, String) {
     if g.src == "pm" {
-        let Some(lg) = crate::library::Library::load(ctx).get(&g.id).cloned() else { return (false, format!("{} isn't in the library", g.name)) };
+        let Some(lg) = crate::library::Library::load(ctx).get(&g.id).cloned() else { return (false, format!("{} is not in the library", g.name)) };
         let r = crate::library::create_prefix(ctx, &lg, s.hide_wineboot);
         let ok = games::read_ts(Path::new(&g.pfx)) == Some(want) && games::set_up_for(Path::new(&g.proton_dir), Path::new(&g.compat), true);
         return match r {
             Err(e) => (false, format!("{e:#}")),
-            Ok(()) if !ok => (false, "Proton ran, but the prefix still isn't what it sets it up as".into()),
+            Ok(()) if !ok => (false, "Proton ran, but the prefix is still not fully set up".into()),
             Ok(()) => (true, String::new()),
         };
     }
@@ -225,7 +225,7 @@ pub fn sync(ctx: &Ctx, opts: Options) -> Option<SyncResult> {
             if s.notify {
                 notify(
                     &format!("{}: prefix update failed", g.name),
-                    &format!("Couldn't update it for {proton}. Details: journalctl --user -u proton-prefix-sync"),
+                    &format!("Could not update it for {proton}. Details: journalctl --user -u proton-prefix-sync"),
                     true,
                 );
             }

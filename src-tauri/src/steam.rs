@@ -208,11 +208,11 @@ pub fn set_tool(ctx: &Ctx, appids: &[String], tool: Option<&str>) -> Result<()> 
     if let Some(t) = tool
         && !tools(ctx).contains_key(t)
     {
-        bail!("Steam doesn't know a Proton called {t}");
+        bail!("Steam has no Proton build named {t}");
     }
     let path = config_path(ctx);
     // Read exactly (not lossily): the file is written back, and must come back byte for byte.
-    let mut text = fs::read_to_string(&path).map_err(|e| anyhow!("can't read Steam's config.vdf: {e}"))?;
+    let mut text = fs::read_to_string(&path).map_err(|e| anyhow!("cannot read Steam's config.vdf: {e}"))?;
     vdf::find(&vdf::parse(&text)?, &MAPPING).ok_or_else(|| anyhow!("Steam's config.vdf has no CompatToolMapping"))?;
     for aid in appids {
         let entry: Vec<&str> = MAPPING.iter().copied().chain([aid.as_str()]).collect();
@@ -279,7 +279,7 @@ pub fn set_launch_options(ctx: &Ctx, new: &BTreeMap<String, String>) -> Result<(
     }
     refuse_if_running(ctx)?;
     let path = localconfig_path(ctx).ok_or_else(|| anyhow!("no Steam account with a localconfig.vdf found"))?;
-    let mut text = fs::read_to_string(&path).map_err(|e| anyhow!("can't read {}: {e}", path.display()))?;
+    let mut text = fs::read_to_string(&path).map_err(|e| anyhow!("cannot read {}: {e}", path.display()))?;
     for (aid, opts) in new {
         let p: Vec<&str> = APPS.iter().copied().chain([aid.as_str(), "LaunchOptions"]).collect();
         let exists = vdf::find(&vdf::parse(&text)?, &p).is_some();
@@ -294,7 +294,7 @@ pub fn set_launch_options(ctx: &Ctx, new: &BTreeMap<String, String>) -> Result<(
 
 /// Start Steam again after its settings were changed (in the tray if that's how it was running).
 pub fn start() -> Result<()> {
-    let steam = crate::ctx::which("steam").ok_or_else(|| anyhow::anyhow!("couldn't find the steam command"))?;
+    let steam = crate::ctx::which("steam").ok_or_else(|| anyhow::anyhow!("could not find the steam command"))?;
     let args: &[&str] = if WAS_SILENT.load(std::sync::atomic::Ordering::SeqCst) { &["-silent"] } else { &[] };
     crate::ctx::spawn_detached(&steam, args).map_err(|e| anyhow::anyhow!("starting Steam: {e}"))
 }

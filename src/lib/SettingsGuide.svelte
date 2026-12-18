@@ -150,8 +150,8 @@
       ok = true;
       const c = covered(r);
       if (on) {
-        app.note(`${r.key}=${value} on for all games: written into ${n} build${n === 1 ? "" : "s"}; ${c.yes} of your games get it from their next launch`, "ok");
-        app.flash(`${r.key} on for all games (${c.yes} now, and new ones)`);
+        app.note(`${r.key}=${value} enabled for all games: written to ${n} build${n === 1 ? "" : "s"}. ${c.yes} games receive it from their next launch.`, "ok");
+        app.flash(`${r.key} enabled for all games (${c.yes} now, plus games added later)`);
       } else {
         app.note(`${r.key} off for all games`, "ok");
         app.flash(`${r.key} off for all games`);
@@ -185,8 +185,8 @@
     if (!gs.length) return;
     const ok = await app.confirm(
       `${k}=${globals[k].value} for all games?`,
-      (overriding(k).length ? `Undoes turning it off (or setting it otherwise) for ${overriding(k).map((g) => g.name).join(", ")}.` : "") +
-        (copies(k).length ? ` Removes the copy set on ${copies(k).map((g) => g.name).join(", ")} themselves: their Proton gives it to them already.` : ""),
+      (overriding(k).length ? `Removes the per-game override for ${overriding(k).map((g) => g.name).join(", ")}.` : "") +
+        (copies(k).length ? ` Removes the duplicate value set on ${copies(k).map((g) => g.name).join(", ")}, which already receive it from All games.` : ""),
       "Apply to all",
     );
     if (!ok) return;
@@ -219,7 +219,7 @@
     const tg = (gs: G[]) => gs.map((g) => ({ src: g.src, id: g.id }));
     const n = (gs: G[]) => `${gs.length} game${gs.length === 1 ? "" : "s"}`;
     if (!(await app.readyToWrite(tg(drop)))) {
-      app.note(on ? `${k} is still set on ${n(drop)} themselves too: “Apply to all games” in Proton options tidies that.` : `${k} is still set on ${n(drop)}: remove it on Game settings.`, "bad");
+      app.note(on ? `${k} is still set individually on ${n(drop)}. Use “Apply to all games” in Proton options to remove the duplicates.` : `${k} is still set on ${n(drop)}. Remove it on the Game settings page.`, "bad");
       return;
     }
     app.busy = true;
@@ -240,15 +240,15 @@
   <div class="row">
     <div>
       <h1 class="title">Proton options</h1>
-      <div class="small muted">Every option your Proton builds understand, found in their own scripts, and what it does. Switch one on under <em>All games</em> and every game whose Proton reads it gets it, including games you add later; a game’s own value still wins. To change only some games, select them on the Game settings page and use Launch settings.</div>
+      <div class="small muted">Every option supported by the installed Proton builds, as read from their scripts, with a description of each. Enabling an option under <em>All games</em> applies it to every game whose Proton build supports it, including games added later. A game’s own value always takes precedence. To change specific games only, select them on the Game settings page and use Launch settings.</div>
     </div>
   </div>
 
   {#if show === "rec"}
     <div class="card pad small recnote">
-      <strong>Your PC:</strong> {pcText}.
-      Try one on a few games first (select them on the Game settings page, then press <em>Use</em>), and switch it on under <em>All games</em> once you like it. Only options at least one of your builds understands are listed.
-      {#if app.ov?.system.ntsync}NTSYNC is already used by Proton 10 and newer on its own; nothing to set.{/if}
+      <strong>This PC:</strong> {pcText}.
+      Test an option on a few games first (select them on the Game settings page, then select <em>Use</em>), and enable it under <em>All games</em> once it works well. Only options supported by at least one installed build are listed.
+      {#if app.ov?.system.ntsync}Proton 10 and newer use NTSYNC automatically; no setting is needed.{/if}
     </div>
   {/if}
 
@@ -256,9 +256,9 @@
     <div class="card-head bar">
       <div class="seg" role="group" aria-label="Show">
         <button class:on={show === "all"} aria-pressed={show === "all"} onclick={() => (show = "all")}>All <span>{rows.length}</span></button>
-        <button class:on={show === "rec"} aria-pressed={show === "rec"} onclick={() => (show = "rec")}>Recommended for your PC <span>{recCount}</span></button>
+        <button class:on={show === "rec"} aria-pressed={show === "rec"} onclick={() => (show = "rec")}>Recommended for this PC <span>{recCount}</span></button>
         <button class:on={show === "on"} aria-pressed={show === "on"} onclick={() => (show = "on")}>On for all games <span>{Object.keys(globals).length}</span></button>
-        <button class:on={show === "used"} aria-pressed={show === "used"} onclick={() => (show = "used")}>Used by your games <span>{rows.filter((r) => r.games).length}</span></button>
+        <button class:on={show === "used"} aria-pressed={show === "used"} onclick={() => (show = "used")}>Used by games <span>{rows.filter((r) => r.games).length}</span></button>
       </div>
       <select class="field" bind:value={only} aria-label="Build">
         <option value="">Any build</option>
@@ -279,19 +279,19 @@
     <div class="scroll-x">
       <table class="t">
         <colgroup>
-          <col style="width:250px" />
+          <col style="width:210px" />
           <col />
-          {#each cols as c (c.name)}<col style="width:84px" />{/each}
-          <col style="width:96px" />
-          <col style="width:84px" />
-          <col style="width:72px" />
+          {#each cols as c (c.name)}<col style="width:76px" />{/each}
+          <col style="width:88px" />
+          <col style="width:76px" />
+          <col style="width:64px" />
         </colgroup>
         <thead><tr>
           <th scope="col">Setting</th>
           <th scope="col">What it does</th>
           {#each cols as c (c.name)}<th scope="col" class="c" class:hl={c.name === only} title={c.copy.display_name}>{c.short}</th>{/each}
-          <th scope="col" class="c" title="On for every game whose Proton reads it, including games you add later">All games</th>
-          <th scope="col" class="c">Your games</th>
+          <th scope="col" class="c" title="Enabled for every game whose Proton build supports it, including games added later">All games</th>
+          <th scope="col" class="c">Games</th>
           <th scope="col"><span class="sr">Actions</span></th>
         </tr></thead>
         {#each byCat as g (g.cat)}
@@ -301,44 +301,44 @@
               <tr>
                 <th scope="row" class="k">
                   <span class="mono kname">{r.key}</span>
-                  {#if r.isNew}<span class="pill info newb" title="A build you have started reading this since your last visit">New</span>{/if}
+                  {#if r.isNew}<span class="pill info newb" title="An installed build added support for this option since your last visit">New</span>{/if}
                   {#if r.v}<span class="small muted">= <span class="mono">{r.v}</span></span>{/if}
                 </th>
                 <td class="d">
-                  {#if r.d}{r.d}{#if r.from}<span class="small muted"> (From {r.from}.)</span>{/if}{:else}<span class="muted">No description yet. The build's scripts read it.</span>{/if}
-                  {#if r.any}<span class="small muted"> Works with any build.</span>{/if}
-                  {#if recs.has(r.key)}<div class="why"><span class="pill ok">For your PC</span> {recs.get(r.key)}</div>{/if}
+                  {#if r.d}{r.d}{#if r.from}<span class="small muted"> (From {r.from}.)</span>{/if}{:else}<span class="muted">No description available. The build's scripts use this option.</span>{/if}
+                  {#if r.any}<span class="small muted"> Supported by every build.</span>{/if}
+                  {#if recs.has(r.key)}<div class="why"><span class="pill ok">For this PC</span> {recs.get(r.key)}</div>{/if}
                 </td>
                 {#each cols as c (c.name)}
                   {@const bi = builtinOf(c.copy, r.key)}
                   <td class="c" class:hl={c.name === only}>
-                    {#if bi}<span class="mono def" title={`${c.copy.display_name} sets it to ${bi.values.join(" or ")} unless you do`}>{bi.values[0]}{bi.values.length > 1 ? "…" : ""}</span>
-                    {:else if supports(c, r)}<span class="yes" title={`${c.copy.display_name} reads it`}>✓</span>
-                    {:else}<span class="no" title={`${c.copy.display_name} doesn't read it`}>—</span>{/if}
+                    {#if bi}<span class="mono def" title={`${c.copy.display_name} sets this to ${bi.values.join(" or ")} by default`}>{bi.values[0]}{bi.values.length > 1 ? "…" : ""}</span>
+                    {:else if supports(c, r)}<span class="yes" title={`${c.copy.display_name} supports this`}>✓</span>
+                    {:else}<span class="no" title={`${c.copy.display_name} does not support this`}>—</span>{/if}
                   </td>
                 {/each}
                 <td class="c">
                   {#if plainValue(r) !== null || globals[r.key]}
                     {@const c = covered(r)}
                     <input class="switch sm" type="checkbox" checked={!!globals[r.key]} disabled={app.busy}
-                      aria-label={`${r.key} on for all games`}
+                      aria-label={`${r.key} enabled for all games`}
                       title={globals[r.key]
-                        ? `On for all games as ${r.key}=${globals[r.key].value}: ${c.yes} of your games get it${c.no ? `; ${c.no} run a Proton that can’t take it` : ""}. A game’s own value still wins.`
-                        : `Turn on for every game whose Proton reads it (${c.yes} of your games now), and games you add later`}
+                        ? `Enabled for all games as ${r.key}=${globals[r.key].value}. Applies to ${c.yes} games${c.no ? `; ${c.no} use a Proton build that does not support it` : ""}. A game’s own value takes precedence.`
+                        : `Enable for every game whose Proton build supports it (${c.yes} games now) and for games added later`}
                       onchange={(e) => setGlobal(r, e.currentTarget.checked)} />
                     {#if globals[r.key]}
                       {@const miss = copies(r.key)}
                       {@const ovr = overriding(r.key)}
                       <div class="tiny muted">{c.yes} game{c.yes === 1 ? "" : "s"}</div>
-                      {#if ovr.length}<div class="tiny warnt" title={ovr.map((g) => `${g.name}: ${r.key}=${g.env.find(([k]) => k === r.key)?.[1] || '""'}`).join("\n")}>{ovr.length} set otherwise</div>{/if}
+                      {#if ovr.length}<div class="tiny warnt" title={ovr.map((g) => `${g.name}: ${r.key}=${g.env.find(([k]) => k === r.key)?.[1] || '""'}`).join("\n")}>{ovr.length} set differently</div>{/if}
                       {#if miss.length || ovr.length}<button class="btn sm soft addsteam" disabled={app.busy}
-                        title={[miss.length ? `Set on the game too, though its Proton gives it already: ${miss.map((g) => g.name).join(", ")}` : "", ovr.length ? `Set otherwise: ${ovr.map((g) => g.name).join(", ")}` : ""].filter(Boolean).join("\n")}
+                        title={[miss.length ? `Also set on the game, although it already receives it: ${miss.map((g) => g.name).join(", ")}` : "", ovr.length ? `Set to a different value: ${ovr.map((g) => g.name).join(", ")}` : ""].filter(Boolean).join("\n")}
                         onclick={() => applyToAll(r.key)}>Apply to {miss.length + ovr.length} game{miss.length + ovr.length === 1 ? "" : "s"}</button>{/if}
                     {/if}
-                  {:else}<span class="no" title="Needs a value of its own: set it per game">—</span>{/if}
+                  {:else}<span class="no" title="Requires a specific value. Set it per game.">—</span>{/if}
                 </td>
-                <td class="c">{#if r.games}<span class="pill info" title={`${r.own} set on the game itself${r.inh ? `, ${r.inh} from All games (*)` : ""}`}>{r.games}{#if r.inh}<span class="star">*</span>{/if}</span>{:else}<span class="no">—</span>{/if}</td>
-                <td><button class="btn sm" disabled={!app.selected.size} title={app.selected.size ? `Add it to the ${app.selected.size} selected game${app.selected.size === 1 ? "" : "s"}` : "Select games on the Game settings page first"} onclick={() => useOnSelected(r)}>Use</button></td>
+                <td class="c">{#if r.games}<span class="pill info" title={`${r.own} set on the game${r.inh ? `, ${r.inh} from All games (*)` : ""}`}>{r.games}{#if r.inh}<span class="star">*</span>{/if}</span>{:else}<span class="no">—</span>{/if}</td>
+                <td><button class="btn sm" disabled={!app.selected.size} title={app.selected.size ? `Add to the ${app.selected.size} selected game${app.selected.size === 1 ? "" : "s"}` : "Select games on the Game settings page first"} onclick={() => useOnSelected(r)}>Use</button></td>
               </tr>
             {/each}
           </tbody>
@@ -348,7 +348,7 @@
       </table>
     </div>
     <div class="card-foot small muted">
-      ✓ the build reads it · <span class="mono">1</span> the build sets this value itself unless you set your own · — the build ignores it.
+      ✓ supported by the build · <span class="mono">1</span> default value set by the build unless overridden · — not supported by the build.
       <span class="star">*</span> {ALL_GAMES_NOTE}
       Settings marked “works with any build” are read by DXVK, VKD3D, Wine or a Vulkan layer.
     </div>
@@ -368,19 +368,19 @@
   .card { overflow: hidden; }
   .bar { gap: 10px; }
   .bar select.field { width: auto; }
-  .search { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid var(--field); border-radius: 8px; color: var(--muted); width: 280px; max-width: 100%; }
+  .search { display: inline-flex; align-items: center; gap: 6px; height: var(--field-h); padding: 0 10px; border: 1px solid var(--field); border-radius: var(--r-field); color: var(--muted); width: 280px; max-width: 100%; }
   .search input { border: 0; outline: 0; background: transparent; flex: 1; min-width: 0; font: inherit; color: var(--ink); }
   .search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
-  table { table-layout: fixed; min-width: 900px; }
+  table { table-layout: fixed; min-width: 940px; }
   .t td, .t th { height: auto; padding-top: 10px; padding-bottom: 10px; vertical-align: top; }
   .t thead th { vertical-align: middle; }
   .k { display: table-cell; }
   .kname { display: block; font-weight: 600; word-break: break-all; }
   .d { line-height: 1.45; font-size: 13px; }
-  .cat th { background: #f6f7f9; font-weight: 600; font-size: 12px; letter-spacing: 0.03em; text-transform: uppercase; color: var(--muted); padding-top: 8px; padding-bottom: 8px; }
+  .cat th { background: var(--tint); font-weight: 600; font-size: 12px; letter-spacing: 0.03em; text-transform: uppercase; color: var(--muted); padding-top: 8px; padding-bottom: 8px; }
   .yes { color: var(--ok); font-weight: 600; }
   .no { color: var(--faint); }
   .def { background: var(--ok-soft); color: var(--ok); padding: 1px 6px; border-radius: 5px; }
-  .hl { background: #f5f7ff; }
+  .hl { background: var(--sel); }
   .newb { margin-left: 6px; font-size: 10.5px; padding: 1px 6px; }
 </style>

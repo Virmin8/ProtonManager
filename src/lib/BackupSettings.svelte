@@ -33,8 +33,8 @@
     saving = true;
     try {
       await api.setBackupSettings(next.schedule, next.keep, next.location);
-      if (ch.schedule !== undefined) app.note(next.schedule === "off" ? "Scheduled prefix backups are off" : `Prefix backups scheduled: ${SCHEDULES[next.schedule].toLowerCase()}`, "ok");
-      if (ch.location !== undefined) app.note(next.location ? `Scheduled backups now go to ${next.location}` : "Scheduled backups now go beside your prefixes", "ok");
+      if (ch.schedule !== undefined) app.note(next.schedule === "off" ? "Scheduled prefix backups are disabled" : `Prefix backups scheduled: ${SCHEDULES[next.schedule].toLowerCase()}`, "ok");
+      if (ch.location !== undefined) app.note(next.location ? `Scheduled backups are now saved to ${next.location}` : "Scheduled backups are now saved alongside the prefixes", "ok");
     } catch (e) {
       app.fail(e);
     } finally {
@@ -44,7 +44,7 @@
   }
 
   async function pickLocation() {
-    const dir = await openDialog({ directory: true, title: "Where scheduled backups go", defaultPath: s?.location || undefined });
+    const dir = await openDialog({ directory: true, title: "Location for scheduled backups", defaultPath: s?.location || undefined });
     if (typeof dir === "string") await save({ location: dir });
   }
 
@@ -67,20 +67,20 @@
     <header class="sec-head">
       <div class="col" style="gap:4px">
         <h2 id="bk-h">Prefix backups</h2>
-        <p class="small muted">Each of your {games === 1 ? "game's" : `${games} games'`} prefixes in one file, to restore from its settings if an update or a mod breaks it. Games that haven't changed since their last backup are left as they are.</p>
+        <p class="small muted">Backs up the {games === 1 ? "game's prefix" : `prefixes of ${games} games`}, one file per game, so a prefix can be restored from the game's settings if an update or a mod breaks it. Games that have not changed since their last backup are skipped.</p>
       </div>
     </header>
     <label class="sec-row">
       <span class="txt">
         <span class="lbl">Back up automatically</span>
-        <span class="small muted">{s.schedule === "off" ? "Runs in the background, with Proton Manager closed too." : s.next_run && s.next_run !== "n/a" ? `Next: ${s.next_run}` : "Runs in the background, with Proton Manager closed too."}</span>
+        <span class="small muted">{s.schedule === "off" ? "Runs in the background, even when Proton Manager is closed." : s.next_run && s.next_run !== "n/a" ? `Next: ${s.next_run}` : "Runs in the background, even when Proton Manager is closed."}</span>
       </span>
       <select class="field" value={s.schedule} disabled={saving} onchange={(e) => save({ schedule: e.currentTarget.value })}>
         {#each Object.entries(SCHEDULES) as [v, l] (v)}<option value={v}>{l}</option>{/each}
       </select>
     </label>
     <label class="sec-row">
-      <span class="txt"><span class="lbl">Backups to keep of each game</span><span class="small muted">The newest; older scheduled ones are deleted. Backups you make from a game's settings are never deleted.</span></span>
+      <span class="txt"><span class="lbl">Backups to keep per game</span><span class="small muted">The newest are kept and older scheduled backups are deleted. Backups made manually from a game's settings are never deleted.</span></span>
       <select class="field" value={s.keep} disabled={saving} onchange={(e) => save({ keep: Number(e.currentTarget.value) })}>
         {#each KEEPS as k (k)}<option value={k}>{k}</option>{/each}
         {#if !KEEPS.includes(s.keep)}<option value={s.keep}>{s.keep}</option>{/if}
@@ -90,12 +90,12 @@
       <span class="txt">
         <span class="lbl">Backup location</span>
         <span class="small muted mono path">{s.folder}</span>
-        <span class="small muted">{s.location ? "Another drive works too: if it isn't connected when a backup is due, that one is skipped." : "Beside your prefixes. Pick another folder, on another drive say, to keep them safe if that drive fails."}</span>
+        <span class="small muted">{s.location ? "Another drive can be used. If it is not connected when a backup is due, that backup is skipped." : "Alongside the prefixes. Choose a folder on another drive to protect backups against a drive failure."}</span>
       </span>
       <span class="btns">
         <button class="btn sm" disabled={saving} onclick={pickLocation}>Choose…</button>
-        {#if s.location}<button class="btn sm ghost" disabled={saving} onclick={() => save({ location: "" })}>Beside prefixes</button>{/if}
-        <button class="btn sm ghost" onclick={() => revealItemInDir(s!.folder).catch(() => app.fail("No backups there yet"))}>Show</button>
+        {#if s.location}<button class="btn sm ghost" disabled={saving} onclick={() => save({ location: "" })}>Alongside prefixes</button>{/if}
+        <button class="btn sm ghost" onclick={() => revealItemInDir(s!.folder).catch(() => app.fail("No backups in this location"))}>Show</button>
       </span>
     </div>
     <div class="sec-row">
@@ -105,7 +105,7 @@
           <span class="small">{p.total ? `Backing up ${Math.min(p.done + 1, p.total)} of ${p.total}${p.name ? `: ${p.name}` : ""}…` : "Starting…"}</span>
           {#if p.total}<progress max={p.total} value={p.done}></progress>{/if}
         {:else}
-          <span class="small muted">{lastRun || "Into the backup location, like a scheduled run. Running games are skipped."}</span>
+          <span class="small muted">{lastRun || "Saves to the backup location, as a scheduled run does. Running games are skipped."}</span>
         {/if}
       </span>
       {#if p}

@@ -111,7 +111,7 @@
   <h2 id="rm-h">Uninstall {label}{forWhom}?</h2>
   {#if all.length > 1}
     <fieldset class="which">
-      <legend class="small muted">Uninstall it for</legend>
+      <legend class="small muted">Uninstall for</legend>
       {#each all as b (b.dir)}
         <label class="pick">
           <input type="checkbox" checked={!keep.has(b.dir)} onchange={(e) => { const k = new Set(keep); if (e.currentTarget.checked) k.delete(b.dir); else k.add(b.dir); keep = k; }} />
@@ -125,7 +125,7 @@
     </ul>
   {/if}
   {#if builds.some((b) => b.installed.latest)}
-    <p>This is an auto-updated Latest build. Removing it stops its updates too.</p>
+    <p>This is an automatically updated Latest build. Removing it also stops its updates.</p>
   {/if}
 
   {#if mustMove}
@@ -141,12 +141,12 @@
           {#each choices as c (c.key)}<option value={c.key}>{c.label}</option>{/each}
         </select>
       </label>
-      <p class="small muted">Their prefixes are updated for the new build afterwards.</p>
+      <p class="small muted">Their prefixes are then updated for the new build.</p>
     {:else}
-      <p class="err">No other build is installed for {needSteam && needHeroic ? "both Steam and Heroic" : needHeroic ? "Heroic" : "Steam"}. Add one first.</p>
+      <p class="err">No other build is installed for {needSteam && needHeroic ? "both Steam and Heroic" : needHeroic ? "Heroic" : "Steam"}. Install one first.</p>
     {/if}
   {:else if builds.length}
-    <p>No games use {builds.length === 1 && all.length > 1 ? "that copy" : "it"}.</p>
+    <p>No games use {builds.length === 1 && all.length > 1 ? "that copy" : "this build"}.</p>
   {/if}
 
   <div class="row" style="justify-content:flex-end">
@@ -158,15 +158,14 @@
 </dialog>
 
 <style>
-  dialog { border: 1px solid var(--line); border-radius: 14px; padding: 22px; width: min(540px, 92vw); box-shadow: 0 20px 60px rgba(20, 24, 40, 0.25); display: flex; flex-direction: column; gap: 12px; }
+  dialog { border: 1px solid var(--line); border-radius: var(--r-card); padding: 22px; width: min(540px, 92vw); box-shadow: var(--elev-3); display: flex; flex-direction: column; gap: 12px; }
   dialog:not([open]) { display: none; }
-  dialog::backdrop { background: rgba(20, 24, 40, 0.35); }
   p { margin: 0; color: var(--muted); line-height: 1.5; }
   .paths { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; color: var(--muted); }
   .tags { display: flex; flex-wrap: wrap; gap: 4px; max-height: 120px; overflow: auto; }
   .err { color: var(--bad); }
   .which { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
   .which legend { padding: 0; margin-bottom: 4px; }
-  .pick { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 8px; background: #f6f7f9; cursor: pointer; overflow-wrap: anywhere; }
+  .pick { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--tint); cursor: pointer; overflow-wrap: anywhere; }
   .pick input { margin-top: 3px; }
 </style>

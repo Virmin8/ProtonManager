@@ -192,7 +192,7 @@ pub fn set_backup_timer(ctx: &Ctx, schedule: &str) -> Result<()> {
         systemctl(&["daemon-reload"])?;
         let st = Command::new("systemctl").args(["--user", "enable", "--now", BACKUP_TIMER]).status().context("enabling the backup timer")?;
         if !st.success() {
-            bail!("systemctl couldn't turn on {BACKUP_TIMER}");
+            bail!("systemctl could not enable {BACKUP_TIMER}");
         }
     } else {
         if dir.join(BACKUP_TIMER).is_file() {
@@ -261,7 +261,7 @@ pub fn setup(ctx: &Ctx, disable_protonplus: bool) -> Result<Vec<String>> {
     systemctl(&["daemon-reload"])?;
     let st = Command::new("systemctl").args(["--user", "enable", "--now"]).args(UNITS).status().context("enabling the units")?;
     if !st.success() {
-        bail!("systemctl couldn't enable the units");
+        bail!("systemctl could not enable the units");
     }
     // pick up a rewritten path unit
     let _ = systemctl(&["restart", "proton-prefix-sync.path"]);
@@ -293,7 +293,7 @@ pub fn set_unit(unit: &str, on: bool) -> Result<()> {
     }
     let st = Command::new("systemctl").args(["--user", if on { "enable" } else { "disable" }, "--now", unit]).status()?;
     if !st.success() {
-        bail!("systemctl couldn't {} {unit}", if on { "enable" } else { "disable" });
+        bail!("systemctl could not {} {unit}", if on { "enable" } else { "disable" });
     }
     Ok(())
 }
@@ -344,7 +344,7 @@ pub fn adopt_package(ctx: &Ctx) -> Vec<String> {
                     let _ = systemctl(&["daemon-reload"]);
                 }
             }
-            Err(e) => log.push(format!("couldn't rewrite the services: {e:#}")),
+            Err(e) => log.push(format!("could not rewrite the services: {e:#}")),
         }
     }
     log.extend(remove_local_copy(ctx));

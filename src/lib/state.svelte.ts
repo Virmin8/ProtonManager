@@ -12,7 +12,7 @@ export type View = { name: "library" } | { name: "games" } | { name: "builds" } 
 
 export type Wrap = "mangohud" | "gamemode" | "optiscaler" | "mlfg";
 /** What the * after a launch setting means, wherever it shows. */
-export const ALL_GAMES_NOTE = "On for all games in Proton options: Proton gives it to every game on that build. A different value set on the game itself wins.";
+export const ALL_GAMES_NOTE = "Enabled for all games in Proton options, so Proton applies it to every game on that build. A different value set on the game takes precedence.";
 /** One of a game's launch settings: its own variable, a wrapper, Steam's other launch text, or an option on for all games. */
 /** own: set on the game; all: from All games (*); override: the game's own value of an All games
  * option (e.g. turned off for just this game); wrap/extra: the rest of Steam's launch options. */
@@ -116,7 +116,7 @@ class AppState {
     if (have) return have;
     const ok = await this.confirm(
       `Add ${g.label} for ${this.launcherApps(launcher)}?`,
-      `It isn't installed for ${this.launcherApps(launcher)} yet. Proton Manager copies it into that launcher's own folder (${this.launchers.find((l) => l.id === launcher)?.dir}).`,
+      `It is not yet installed for ${this.launcherApps(launcher)}. Proton Manager will copy it into that launcher's folder (${this.launchers.find((l) => l.id === launcher)?.dir}).`,
       "Add it",
     );
     if (!ok) return undefined;
@@ -220,7 +220,7 @@ class AppState {
     localStorage.setItem("pm.installerDir", file.slice(0, file.lastIndexOf("/")) || "/");
     try {
       await api.runInstaller(file);
-      this.note(`Running ${file.split("/").pop()}: install the game wherever you like, then add it with Add a game`, "ok");
+      this.note(`Running ${file.split("/").pop()}. Install the game to any location, then add it with Add a game.`, "ok");
       this.flash("Installer started");
     } catch (e) {
       this.fail(e);
@@ -228,7 +228,7 @@ class AppState {
   }
 
   onInstallerExit(e: InstallerExit) {
-    this.note(`${e.file.split("/").pop()} has closed. To play what it installed, add it with Add a game.`, "ok");
+    this.note(`${e.file.split("/").pop()} has closed. To play the installed game, add it with Add a game.`, "ok");
   }
 
   onGameExit(e: GameExit) {
@@ -244,14 +244,14 @@ class AppState {
     const to = e.back_to || "the release before";
     const ok = await this.confirm(
       `${e.name} closed right after starting`,
-      `It runs on ${build}, which was updated to ${e.tag} since ${e.name} last ran properly${e.back_to ? ` (on ${e.back_to})` : ""}. Go back to ${to}? ${build} then stays there until a release newer than ${e.tag} comes out, for every game that uses it.`,
-      `Go back to ${to}`,
+      `It uses ${build}, which has been updated to ${e.tag} since ${e.name} last ran successfully${e.back_to ? ` (on ${e.back_to})` : ""}. Roll back to ${to}? ${build} will then stay on that release, for every game that uses it, until a release newer than ${e.tag} is available.`,
+      `Roll back to ${to}`,
     );
     if (!ok) return;
     try {
       const back = await api.rollBackBuild(e.dir, e.back_to);
       this.rollingBack = back;
-      this.note(`Putting ${build} back on ${back} (downloading it)…`, "info");
+      this.note(`Rolling ${build} back to ${back} (downloading)…`, "info");
     } catch (err) {
       this.fail(err);
     }
@@ -426,7 +426,7 @@ class AppState {
     try {
       this.upscalers = await api.upscalers(force);
     } catch (e) {
-      this.note(`Couldn't look for upscalers: ${e}`, "bad");
+      this.note(`Could not scan for upscalers: ${e}`, "bad");
     } finally {
       this.upscalersLoaded = true;
     }
@@ -586,8 +586,8 @@ class AppState {
     const who = [steam && "Steam", heroic && "Heroic"].filter(Boolean).join(" and ");
     const ok = await this.confirm(
       `Restart ${who}?`,
-      `${who} ${steam && heroic ? "have" : "has"} to be closed while ${steam && heroic ? "their" : "its"} settings change, or ${steam && heroic ? "they write their" : "it writes its"} own copy back. Proton Manager closes ${steam && heroic ? "them" : "it"}, saves the change, then starts ${steam && heroic ? "them" : "it"} again.` +
-        (heroic ? " Closing Heroic's window isn't enough on its own: it keeps running in the tray." : ""),
+      `${who} must be closed while ${steam && heroic ? "their" : "its"} settings are changed; otherwise ${steam && heroic ? "they overwrite" : "it overwrites"} the change. Proton Manager will close ${steam && heroic ? "them" : "it"}, save the change and start ${steam && heroic ? "them" : "it"} again.` +
+        (heroic ? " Closing Heroic's window is not sufficient, because it continues running in the tray." : ""),
       `Restart ${who} and apply`,
     );
     if (!ok) return false;
@@ -596,7 +596,7 @@ class AppState {
       if (heroic) {
         this.busyText = "Closing Heroic…";
         if (!(await api.closeHeroic())) {
-          this.flash("Heroic didn't quit within 20 seconds. Quit it from its tray icon and try again.", "bad");
+          this.flash("Heroic did not quit within 20 seconds. Quit it from its tray icon and try again.", "bad");
           return false;
         }
         this.toReopen.add("heroic");
@@ -604,7 +604,7 @@ class AppState {
       if (steam) {
         this.busyText = "Closing Steam…";
         if (!(await api.closeSteam())) {
-          this.flash("Steam didn't close within 40 seconds. Close it and try again.", "bad");
+          this.flash("Steam did not close within 40 seconds. Close it and try again.", "bad");
           await this.reopenLaunchers();
           return false;
         }
@@ -627,8 +627,8 @@ class AppState {
         await (l === "steam" ? api.startSteam() : api.startHeroic());
         this.note(`Started ${name} again`, "ok");
       } catch (e) {
-        this.note(`Couldn't start ${name} again: ${e}`, "bad");
-        this.flash(`Couldn't start ${name} again. Start it yourself.`, "bad");
+        this.note(`Could not restart ${name}: ${e}`, "bad");
+        this.flash(`Could not restart ${name}. Start it manually.`, "bad");
       }
     }
     if (which.length) setTimeout(() => this.refresh(), 4000);

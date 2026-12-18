@@ -422,7 +422,7 @@ pub fn set_proton(ctx: &Ctx, targets: &[Target], build_dir: Option<&Path>) -> Re
                 steam::tools(ctx)
                     .into_values()
                     .find(|t| t.dir == dir)
-                    .ok_or_else(|| anyhow!("Steam can't use {}: it isn't in Steam's compatibilitytools.d", dir.display()))?
+                    .ok_or_else(|| anyhow!("Steam cannot use {}: it is not in Steam's compatibilitytools.d", dir.display()))?
                     .internal,
             ),
         };
@@ -488,7 +488,7 @@ pub fn steam_launch_preview(ctx: &Ctx, appids: &[String], ch: &LaunchChange) -> 
 pub fn apply_launch(ctx: &Ctx, targets: &[Target], ch: &LaunchChange) -> Result<usize> {
     for (k, _) in &ch.set {
         if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || k.chars().next().unwrap().is_ascii_digit() {
-            return Err(anyhow!("{k:?} isn't a valid variable name"));
+            return Err(anyhow!("{k:?} is not a valid variable name"));
         }
     }
     let (s, h) = split(targets);

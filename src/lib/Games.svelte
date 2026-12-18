@@ -100,8 +100,8 @@
   async function disableGlobalHud() {
     try {
       await api.disableGlobalMangohud();
-      app.note("MangoHud is no longer on for every game: each game's toggle decides", "ok");
-      app.flash(`Done. Log out and back in (or restart) so ${[app.has("steam") && "Steam", app.has("heroic") && "Heroic"].filter(Boolean).join(" and ") || "your games"} start without it.`);
+      app.note("MangoHud is no longer enabled globally. Each game's switch now controls it.", "ok");
+      app.flash(`Done. Log out and back in, or restart, so that ${[app.has("steam") && "Steam", app.has("heroic") && "Heroic"].filter(Boolean).join(" and ") || "games"} start without it.`);
       await app.refresh();
     } catch (e) {
       app.fail(e);
@@ -149,7 +149,7 @@
       case "failed": return ["Failed", "bad"];
       case "running": return ["Game running", "info"];
       case "unpacking": return ["Proton unpacking", "dim"];
-      case "no-prefix": return ["Not started yet", "dim"];
+      case "no-prefix": return ["Not yet run", "dim"];
       default: return ["Not custom Proton", "dim"];
     }
   }
@@ -199,7 +199,7 @@
       if (heroicT.length && !skipHeroic) n += await api.setProton(heroicT, heroicDir);
       if (pmT.length && pmDir) n += await api.setProton(pmT, pmDir);
       app.note(`${n} game${n === 1 ? "" : "s"} switched to ${label}`, "ok");
-      app.flash(`${n} game${n === 1 ? "" : "s"} switched to ${label}` + (skipHeroic && heroicT.length ? ` (${heroicT.length} Heroic skipped)` : ""));
+      app.flash(`${n} game${n === 1 ? "" : "s"} switched to ${label}` + (skipHeroic && heroicT.length ? ` (${heroicT.length} Heroic games skipped)` : ""));
       protonChoice = "__none";
       await app.reopenLaunchers();
       await app.refresh();
@@ -215,7 +215,7 @@
 
 <div class="page">
   <header class="phead">
-    <div><h1 class="title">Game settings</h1><div class="small muted">Select games to switch their Proton, change launch settings or update prefixes, all at once.</div></div>
+    <div><h1 class="title">Game settings</h1><div class="small muted">Select games to change their Proton build, edit launch settings or update prefixes in one step.</div></div>
   </header>
       <section class="card games" aria-label="Games">
         <div class="card-head">
@@ -249,9 +249,9 @@
 
         {#if app.ov?.mangohud_global}
           <div class="waitbar" role="status">
-            <span><strong>MangoHud is on for every game</strong> (Goverlay's Global Enable), so turning it off for a game here does nothing.</span>
+            <span><strong>MangoHud is enabled for every game</strong> (Goverlay's Global Enable), so turning it off for a single game here has no effect.</span>
             <span class="grow"></span>
-            <button class="btn sm primary" disabled={app.busy} onclick={disableGlobalHud}>Turn off for every game</button>
+            <button class="btn sm primary" disabled={app.busy} onclick={disableGlobalHud}>Disable globally</button>
           </div>
         {/if}
 
@@ -263,7 +263,7 @@
             <button class="btn sm ghost clr" onclick={() => app.setSelection([])} title="Clear the selection">Clear</button>
             <label class="row" style="gap:6px"><span class="sr">Proton</span>
               <select class="field" bind:value={protonChoice}>
-                <option value="__none">Switch Proton to…</option>
+                <option value="__none">Change Proton build to…</option>
                 {#each app.groups as g (g.name)}
                   <option value={`g:${g.name}`}>{g.label} ({groupBadge(g) || "add per launcher"})</option>
                 {/each}
@@ -299,13 +299,13 @@
                 {#if groupBy !== "launcher"}<th scope="col" class="c">Launcher</th>{/if}
                 {#if groupBy !== "proton"}<th scope="col">Proton</th>{/if}
                 <th scope="col" class="c">Launch settings</th>
-                <th scope="col" title="Upscalers the game ships, found from the DLLs in its folder. FSR 1 and 2 are often built into the game itself and can't be seen.">Upscalers{#if !app.upscalersLoaded}<span class="small muted"> …</span>{/if}</th>
+                <th scope="col" title="Upscalers the game ships, found from the DLLs in its folder. FSR 1 and 2 are often built into the game itself and cannot be detected.">Upscalers{#if !app.upscalersLoaded}<span class="small muted"> …</span>{/if}</th>
                 <th scope="col" title="Frame generation the game ships, found from the DLLs in its folder">Frame Generation</th>
                 <th scope="col" title="Ray reconstruction (ML denoising for ray tracing) the game ships, found from the DLLs in its folder">Ray Reconstruction</th>
-                <th scope="col" class="c" title="MangoHud overlay (set it up in Goverlay)">MangoHud</th>
+                <th scope="col" class="c" title="MangoHud overlay (configured in Goverlay)">MangoHud</th>
                 <th scope="col" class="c" title="Feral GameMode">GameMode</th>
-                <th scope="col" class="c optic" title="OptiScaler: use another upscaler through the game's own (★ recommended for your PC)">OptiScaler</th>
-                {#if app.mlfgGpu}<th scope="col" class="c" title={`AMD's machine-learning frame generation in place of the game's FSR frame generation (PROTON_MLFG_UPGRADE). Your GPU: RDNA ${app.mlfgGpu === 11 ? "3, emulated and slower" : "4"}.`}>ML FG</th>{/if}
+                <th scope="col" class="c optic" title="OptiScaler: replaces the game's upscaler with another (★ recommended for this PC)">OptiScaler</th>
+                {#if app.mlfgGpu}<th scope="col" class="c" title={`AMD's machine-learning frame generation in place of the game's FSR frame generation (PROTON_MLFG_UPGRADE). Detected GPU: RDNA ${app.mlfgGpu === 11 ? "3 (emulated and slower)" : "4"}.`}>ML FG</th>{/if}
                 <th scope="col">Prefix</th>
               </tr>
             </thead>
@@ -360,21 +360,21 @@
                       <td>
                         <div class="tags uptags">
                           {#each ups as u (u.kind)}<span class={`up ${u.kind}`} class:upg={!!u.up} title={u.title}>{u.text}{#if u.up}<span class="arrow" aria-label=", upgraded">↑</span>{/if}</span>{/each}
-                          {#if up && !ups.length}<span class="small muted" title="No DLSS, FSR or XeSS files in its folder. FSR 1 or 2 may still be built into the game.">Not supported</span>{/if}
-                          {#if !up && app.upscalersLoaded}<span class="small muted" title={g.dir ? `Couldn't read ${g.dir}` : "Its folder isn't known"}>—</span>{/if}
+                          {#if up && !ups.length}<span class="small muted" title="No DLSS, FSR or XeSS files were found in the game folder. FSR 1 or 2 may still be built into the game.">Not supported</span>{/if}
+                          {#if !up && app.upscalersLoaded}<span class="small muted" title={g.dir ? `Could not read ${g.dir}` : "Game folder unknown"}>—</span>{/if}
                         </div>
                       </td>
                       <td>
                         <div class="tags uptags">
                           {#each fgs as u (u.kind)}<span class={`up ${u.kind}`} class:upg={!!u.up} title={u.title}>{u.text}{#if u.up}<span class="arrow" aria-label=", upgraded">↑</span>{/if}</span>{/each}
-                          {#if up && !fgs.length}<span class="small muted" title="No DLSS, FSR or XeSS frame generation files in its folder">Not supported</span>{/if}
+                          {#if up && !fgs.length}<span class="small muted" title="No DLSS, FSR or XeSS frame generation files were found in the game folder">Not supported</span>{/if}
                           {#if !up && app.upscalersLoaded}<span class="small muted">—</span>{/if}
                         </div>
                       </td>
                       <td>
                         <div class="tags uptags">
                           {#each rrs as u (u.kind)}<span class={`up ${u.kind}`} class:upg={!!u.up} title={u.title}>{u.text}{#if u.up}<span class="arrow" aria-label=", upgraded">↑</span>{/if}</span>{/each}
-                          {#if up && !rrs.length}<span class="small muted" title="No DLSS or FSR ray reconstruction files in its folder">Not supported</span>{/if}
+                          {#if up && !rrs.length}<span class="small muted" title="No DLSS or FSR ray reconstruction files were found in the game folder">Not supported</span>{/if}
                           {#if !up && app.upscalersLoaded}<span class="small muted">—</span>{/if}
                         </div>
                       </td>
@@ -382,21 +382,21 @@
                       <td class="c">{@render wrapSwitch(g, "gamemode", "")}</td>
                       <td class="c optic">
                         <span class="opti" class:starred={!!why}>
-                          {#if why}<span class="star" role="img" aria-label="Recommended" title={`Recommended for your PC: ${why}`}>★</span>{/if}
+                          {#if why}<span class="star" role="img" aria-label="Recommended" title={`Recommended for this PC: ${why}`}>★</span>{/if}
                           {#if app.optiscalerWorks(g) || g.optiscaler}
-                            {@render wrapSwitch(g, "optiscaler", `${g.optiscaler ? `PROTON_USE_OPTISCALER=${g.env.find(([k]) => k === "PROTON_USE_OPTISCALER")?.[1]}` : `Turns on PROTON_USE_OPTISCALER=${app.optiscalerValue(g)}`}${why ? `\n★ ${why}` : ""}${up?.optiscaler_files ? "\nOptiScaler files are already in the game folder (installed by hand)." : ""}`)}
-                          {:else}<span class="small muted" title={`${g.tool_label || "This Proton"} can't install OptiScaler: use GE, CachyOS or Wineland`}>—</span>{/if}
+                            {@render wrapSwitch(g, "optiscaler", `${g.optiscaler ? `PROTON_USE_OPTISCALER=${g.env.find(([k]) => k === "PROTON_USE_OPTISCALER")?.[1]}` : `Turns on PROTON_USE_OPTISCALER=${app.optiscalerValue(g)}`}${why ? `\n★ ${why}` : ""}${up?.optiscaler_files ? "\nOptiScaler files are already in the game folder (installed manually)." : ""}`)}
+                          {:else}<span class="small muted" title={`${g.tool_label || "This Proton"} cannot install OptiScaler. Use GE, CachyOS or Wineland.`}>—</span>{/if}
                         </span>
                       </td>
                       {#if app.mlfgGpu}
                         {@const block = mlfgBlocker(up, app.wrapOn(g, "optiscaler"))}
                         <td class="c">
                           {#if !app.buildReads(g, "PROTON_MLFG_UPGRADE") && !g.mlfg}
-                            <span class="small muted" title={`${g.tool_label || "This Proton"} can't do ML frame generation: use GE, CachyOS or Wineland`}>—</span>
+                            <span class="small muted" title={`${g.tool_label || "This Proton"} does not support ML frame generation. Use GE, CachyOS or Wineland.`}>—</span>
                           {:else if block && !g.mlfg}
                             <span class="small muted" title={block}>—</span>
                           {:else}
-                            {@render wrapSwitch(g, "mlfg", g.mlfg ? "PROTON_MLFG_UPGRADE=1" : "Turns on PROTON_MLFG_UPGRADE=1: AMD's ML frame generation replaces the game's FSR frame generation. Turn frame generation on in the game.")}
+                            {@render wrapSwitch(g, "mlfg", g.mlfg ? "PROTON_MLFG_UPGRADE=1" : "Sets PROTON_MLFG_UPGRADE=1 so that AMD's ML frame generation replaces the game's FSR frame generation. Frame generation must also be enabled in the game.")}
                           {/if}
                         </td>
                       {/if}
@@ -406,7 +406,7 @@
                 {/if}
               </tbody>
             {:else}
-              <tbody><tr><td colspan={ncols + 1} class="muted" style="text-align:center;height:80px">{app.loading ? "Reading your games…" : "No games match."}</td></tr></tbody>
+              <tbody><tr><td colspan={ncols + 1} class="muted" style="text-align:center;height:80px">{app.loading ? "Loading games…" : "No games match."}</td></tr></tbody>
             {/each}
           </table>
         </div>
@@ -415,9 +415,9 @@
 
 <style>
   .up { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 5px; white-space: nowrap; }
-  .up.dlss { background: #e3f4d7; color: #3d6b12; }
-  .up.fsr { background: #fde2e1; color: #a1261f; }
-  .up.xess { background: #dde8fb; color: #1f4fa1; }
+  .up.dlss { background: var(--dlss-soft); color: var(--dlss-ink); }
+  .up.fsr { background: var(--fsr-soft); color: var(--fsr-ink); }
+  .up.xess { background: var(--xess-soft); color: var(--xess-ink); }
   .tags.uptags { gap: 3px; }
   /* columns start at their widest cell; spare width is shared out across them */
   .gwrap .gt { width: 100%; }
@@ -425,17 +425,17 @@
   .gt th, .gt td { border-right: 1px solid var(--line-soft); }
   .gt th:last-child, .gt td:last-child { border-right: 0; }
   .gt tr.grp th { border-right: 0; }
-  .lcount { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 10px; background: #eef1f6; color: var(--ink, #222); font-size: 12px; font-weight: 600; cursor: help; }
+  .lcount { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--chip); color: var(--ink, #222); font-size: 12px; font-weight: 600; cursor: help; }
   .gt .optic { padding-left: 24px; padding-right: 24px; }
   .up .arrow { margin-left: 2px; font-weight: 700; }
   /* the checkbox and title stay put while the table scrolls sideways */
   .gt .pin0, .gt .pin1 { position: sticky; z-index: 2; background: var(--panel); }
   .gt .pin0 { left: 0; }
   .gt .pin1 { left: 44px; box-shadow: 1px 0 0 var(--line-soft); }
-  .gt thead .pin0, .gt thead .pin1 { background: #fafbfc; z-index: 3; }
-  .gt tbody tr.sel .pin0, .gt tbody tr.sel .pin1 { background: #f5f7ff; }
-  .gt tbody tr:hover .pin0, .gt tbody tr:hover .pin1 { background: #f8f9fb; }
-  .gt tbody tr.sel:hover .pin0, .gt tbody tr.sel:hover .pin1 { background: #eef2ff; }
+  .gt thead .pin0, .gt thead .pin1 { background: var(--head); z-index: 3; }
+  .gt tbody tr.sel .pin0, .gt tbody tr.sel .pin1 { background: var(--sel); }
+  .gt tbody tr:hover .pin0, .gt tbody tr:hover .pin1 { background: var(--hover); }
+  .gt tbody tr.sel:hover .pin0, .gt tbody tr.sel:hover .pin1 { background: var(--sel-hover); }
   .gicon { width: 24px; height: 24px; flex: none; border-radius: 5px; object-fit: cover; background: var(--line-soft); }
   .gicon.none { display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--muted); }
   .grow-row { gap: 10px; }
@@ -444,17 +444,17 @@
   .opti { position: relative; display: inline-block; vertical-align: middle; line-height: 0; }
   /* every switch on the same line, whichever column it's in */
   .gt td :global(input.switch) { display: inline-block; vertical-align: middle; margin: 0; }
-  .star { position: absolute; right: calc(100% + 5px); top: 50%; transform: translateY(-50%); color: #d9a400; font-size: 15px; line-height: 1; cursor: help; }
+  .star { position: absolute; right: calc(100% + 5px); top: 50%; transform: translateY(-50%); color: var(--star); font-size: 15px; line-height: 1; cursor: help; }
   .page { max-width: none; margin: 0 auto; padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 18px; }
   .phead { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
   .title { font-family: var(--display); font-size: 22px; font-weight: 600; }
   .games { min-width: 0; overflow: hidden; }
   .nowrap { white-space: nowrap; }
   .as-btn { border: 0; cursor: pointer; }
-  .search { display: flex; align-items: center; gap: 8px; height: 34px; width: 260px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--field); color: var(--muted); }
+  .search { display: flex; align-items: center; gap: 8px; height: var(--field-h); width: 260px; max-width: 100%; padding: 0 10px; border-radius: var(--r-field); border: 1px solid var(--field); color: var(--muted); }
   .search input { border: 0; outline: 0; flex: 1; min-width: 0; background: transparent; }
-  .bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; background: var(--accent-soft); border-bottom: 1px solid #d5ddff; color: var(--accent-ink); }
-  .waitbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; background: var(--warn-soft); border-bottom: 1px solid #f3d9a4; color: var(--warn); font-size: 13px; }
+  .bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; background: var(--accent-soft); border-bottom: 1px solid var(--bulk-line); color: var(--accent-ink); }
+  .waitbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; background: var(--warn-soft); border-bottom: 1px solid var(--warn-edge); color: var(--warn); font-size: 13px; }
   .bulk .field { height: 30px; border-color: var(--accent-line); }
   .sep { width: 1px; height: 22px; background: var(--accent-line); }
   .tags { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; overflow: hidden; }
@@ -462,8 +462,8 @@
   .gt th, .gt td { height: 40px; }
   .gt thead th { height: 34px; }
   .gt .ck { width: 44px; min-width: 44px; max-width: 44px; box-sizing: border-box; }
-  .gt tr.grp th, .gt tr.grp td { background: #f7f8fa; height: 44px; cursor: pointer; font-weight: 400; }
-  .gt tr.grp:hover th, .gt tr.grp:hover td { background: #f1f3f6; }
+  .gt tr.grp th, .gt tr.grp td { background: var(--tint); height: 44px; cursor: pointer; font-weight: 400; }
+  .gt tr.grp:hover th, .gt tr.grp:hover td { background: var(--tint-hover); }
   .chev { width: 22px; height: 22px; border: 0; background: transparent; cursor: pointer; color: var(--muted); padding: 0; font-size: 13px; }
   .gt { table-layout: auto; }
   .ncell { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -472,9 +472,9 @@
   .bulk { column-gap: 8px; }
   .bulk { row-gap: 8px; }
   .clr { margin-left: -8px; color: var(--accent-ink); text-decoration: underline; }
-  .src { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: #eef1f6; color: var(--muted); }
-  .src.heroic { background: #f3eefe; color: #5b3fa8; }
-  .src.pm { background: #e6f4ee; color: #1d6b48; }
+  .src { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: var(--chip); color: var(--muted); }
+  .src.heroic { background: var(--heroic-soft); color: var(--heroic-ink); }
+  .src.pm { background: var(--pm-soft); color: var(--pm-ink); }
   .okst { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ok); }
   tbody tr { cursor: default; }
 </style>

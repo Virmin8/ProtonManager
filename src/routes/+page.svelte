@@ -16,6 +16,11 @@
 
   let dialog = $state<HTMLDialogElement>();
 
+  // Below this width the sidebar folds into an icon rail (the same breakpoint as in the styles below).
+  const narrow = window.matchMedia("(max-width: 1100px)");
+  let compact = $state(narrow.matches);
+  narrow.addEventListener("change", (e) => (compact = e.matches));
+
   onMount(() => {
     app.refresh().then(async () => {
       void app.loadUpscalers();
@@ -120,7 +125,7 @@
     <ul class="nav">
       {#each nav as n (n.id)}
         <li>
-          <button class="navbtn" class:on={section === n.id} aria-current={section === n.id ? "page" : undefined} onclick={n.go}>
+          <button class="navbtn" class:on={section === n.id} aria-current={section === n.id ? "page" : undefined} title={compact ? n.label + (n.badge ? ` (${n.badge} ${n.id === "games" ? "prefixes to update" : "build updates"})` : "") : undefined} onclick={n.go}>
             <span class="ico" aria-hidden="true">
               {#if n.id === "library"}<svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="11" rx="4" /><path d="M8 11v3M6.5 12.5h3M15.5 12h.01M17.5 14h.01" /></svg>
               {:else if n.id === "games"}<svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3.5 17.5l3 3 5.8-5.8a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.3-.6-.6-2.3z" /></svg>
@@ -140,28 +145,35 @@
 
     <div class="status">
       {#if installedNewer}
-        <button class="pill ok as-btn wide" title="Your system update installed it; restart to use it" onclick={() => api.restartApp().catch((e) => app.fail(e))}>{installedNewer} installed · Restart</button>
+        <button class="pill ok as-btn wide" title="A system update installed {installedNewer}. Restart to use it." onclick={() => api.restartApp().catch((e) => app.fail(e))}><span class="btxt">{installedNewer} installed · Restart</span><span class="cshort" aria-hidden="true">New</span></button>
       {:else if releaseNewer && appUp}
-        <button class="pill info as-btn wide" title={appUp.packaged ? "It comes with your next system update (sudo pacman -Syu). Click for what's new." : "Click for what's new and the download"} onclick={() => appUp && openUrl(appUp.url)}>Proton Manager {releaseNewer} is out</button>
+        <button class="pill info as-btn wide" title={`Proton Manager ${releaseNewer} is available. ` + (appUp.packaged ? "It will be installed with the next system update (sudo pacman -Syu). Click to view the release notes." : "Click to view the release notes and download")} onclick={() => appUp && openUrl(appUp.url)}><span class="btxt">Proton Manager {releaseNewer} available</span><span class="cshort" aria-hidden="true">New</span></button>
       {/if}
       {#if app.syncing}
-        <span class="stline info"><span class="dot"></span>Updating prefixes{app.syncOf ? ` ${Math.min(app.syncDone + 1, app.syncOf)} of ${app.syncOf}` : "…"}</span>
+        {@const t = `Updating prefixes${app.syncOf ? ` ${Math.min(app.syncDone + 1, app.syncOf)} of ${app.syncOf}` : "…"}`}
+        <span class="stline info" title={t}><span class="dot"></span><span class="btxt">{t}</span></span>
       {:else if app.ov}
-        {#if needUpdate}
-          <span class="stline warn"><span class="dot"></span>{needUpdate} prefix{needUpdate === 1 ? "" : "es"} to update</span>
-        {:else}
-          <span class="stline ok"><span class="dot"></span>All {app.games.length} games ready</span>
-        {/if}
+        {@const t = needUpdate ? `${needUpdate} prefix${needUpdate === 1 ? "" : "es"} to update` : `All ${app.games.length} games are ready`}
+        <span class="stline {needUpdate ? 'warn' : 'ok'}" title={t}><span class="dot"></span><span class="btxt">{t}</span></span>
       {/if}
       {#if app.ov}
         {@const st = [app.has("steam") ? `Steam ${app.ov.steam_running ? "running" : "closed"}` : "", app.has("heroic") ? `Heroic ${app.ov.heroic_running ? "running" : "closed"}` : ""].filter(Boolean)}
-        {#if st.length}<span class="stline dim">{st.join(" · ")}</span>{/if}
+        {#if st.length}<span class="stline dim launchers">{st.join(" · ")}</span>{/if}
       {/if}
-      <button class="btn primary wide" onclick={() => app.sync(null)} disabled={app.syncing}>{app.syncing ? "Updating prefixes…" : "Update prefixes"}</button>
+      <button class="btn primary wide" title={compact ? (app.syncing ? "Updating prefixes…" : "Update prefixes") : undefined} onclick={() => app.sync(null)} disabled={app.syncing}>
+        <svg class="bico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4" /></svg>
+        <span class="btxt">{app.syncing ? "Updating prefixes…" : "Update prefixes"}</span>
+      </button>
       <div class="row tools">
-        <button class="btn sm ghost" onclick={() => (app.activityOpen = true)}>Activity{app.log.length ? ` · ${app.log.length}` : ""}</button>
+        <button class="btn sm ghost" title={compact ? `Activity${app.log.length ? ` · ${app.log.length}` : ""}` : undefined} onclick={() => (app.activityOpen = true)}>
+          <svg class="bico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /></svg>
+          <span class="btxt">Activity{app.log.length ? ` · ${app.log.length}` : ""}</span>
+        </button>
         <span class="grow"></span>
-        <button class="btn sm ghost" title="Read games, builds and their upscalers again" onclick={() => { void app.refresh(); void app.loadUpscalers(); }} disabled={app.busy}>Refresh</button>
+        <button class="btn sm ghost" title="Reload games, builds and upscalers" onclick={() => { void app.refresh(); void app.loadUpscalers(); }} disabled={app.busy}>
+          <svg class="bico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.6M20 4v4.6h-4.6" /></svg>
+          <span class="btxt">Refresh</span>
+        </button>
       </div>
       {#if appUp}<span class="ver small">v{appUp.current}</span>{/if}
     </div>
@@ -222,19 +234,19 @@
 
 <style>
   .shell { display: flex; min-height: 100vh; }
-  .side { position: sticky; top: 0; height: 100vh; width: 232px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 18px 14px 14px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; }
+  .side { position: sticky; top: 0; height: 100vh; width: var(--side-w); flex: none; display: flex; flex-direction: column; gap: 6px; padding: 18px 14px 14px; background: var(--side-bg); border-right: 1px solid var(--side-line); overflow-y: auto; }
   main { flex: 1; min-width: 0; }
   .brandrow { display: flex; align-items: center; gap: 10px; padding: 0 6px 16px; }
-  .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-family: var(--display); font-weight: 600; flex: none; }
+  .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: var(--on-accent); display: flex; align-items: center; justify-content: center; font-family: var(--display); font-weight: 600; flex: none; }
   .brand { font-family: var(--display); font-size: 17px; font-weight: 600; }
   .nav { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-  .navbtn { width: 100%; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; text-align: left; }
-  .navbtn:hover { background: #f3f4f7; }
-  .navbtn.on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+  .navbtn { width: 100%; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border: 0; border-radius: var(--r-btn); background: transparent; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; text-align: left; }
+  .navbtn:hover { background: var(--nav-hover); }
+  .navbtn.on { background: var(--nav-on); color: var(--nav-on-ink); font-weight: 600; box-shadow: 0 0 0 1px var(--nav-on-ring); }
   .navbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .ico svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; }
   .ico { color: var(--muted); }
-  .navbtn.on .ico { color: var(--accent); }
+  .navbtn.on .ico { color: var(--nav-on-ico); }
   .nlabel { flex: 1; }
   .ncount { font-size: 12px; color: var(--faint); }
   .nbadge { font-size: 11px; font-weight: 600; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); display: inline-flex; align-items: center; justify-content: center; }
@@ -247,17 +259,38 @@
   .wide { width: 100%; justify-content: center; }
   .tools { gap: 4px; margin: 0 -6px; }
   .ver { color: var(--faint); }
-  dialog { border: 1px solid var(--line); border-radius: 14px; padding: 22px; max-width: 460px; box-shadow: 0 20px 60px rgba(20, 24, 40, 0.25); }
-  dialog::backdrop { background: rgba(20, 24, 40, 0.35); }
+  .navbtn { position: relative; }
+  .bico { display: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .cshort { display: none; }
+  /* A narrow window: the sidebar folds into an icon rail (its width is --side-w in app.css). */
+  @media (max-width: 1100px) {
+    .side { padding: 14px 10px 12px; }
+    .brandrow { justify-content: center; padding: 0 0 14px; }
+    .brand, .ncount, .launchers, .ver { display: none; }
+    .navbtn { justify-content: center; padding: 0; height: 42px; }
+    .nlabel, .btxt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .nbadge { position: absolute; top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; }
+    .status { padding: 10px 0 0; }
+    .stline { justify-content: center; }
+    .bico { display: block; }
+    .btn.wide { padding: 0; }
+    .tools { flex-direction: column; margin: 0; }
+    .tools .btn { width: 100%; justify-content: center; padding: 0; }
+    .tools .grow { display: none; }
+    .pill.wide { padding: 2px 0; }
+    .pill .cshort { display: inline; }
+  }
+  dialog { border: 1px solid var(--line); border-radius: var(--r-card); padding: 22px; max-width: 460px; box-shadow: var(--elev-3); }
   dialog p { color: var(--muted); line-height: 1.5; }
   .askopts { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 18px; }
   .askopt { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
   .askopt input { margin-top: 3px; }
   .askopt.dim { opacity: 0.6; cursor: default; }
   .askopt .small { overflow-wrap: anywhere; }
-  .toast { position: fixed; bottom: 20px; left: calc(50% + 116px); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: min(720px, 80vw); padding: 8px 8px 8px 16px; border-radius: 12px; background: var(--ink); color: #fff; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25); z-index: 20; }
-  .toast.bad { background: #8f2424; }
+  .toast { position: fixed; bottom: 20px; left: calc(var(--side-w) + (100vw - var(--side-w)) / 2); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: min(720px, calc(100vw - var(--side-w) - 40px)); padding: 8px 8px 8px 16px; border-radius: var(--r-card); background: var(--toast); color: #fff; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25); z-index: 20; }
+  .toast.bad { background: var(--toast-bad); }
   .toast .btn { color: #fff; }
+  .toast .btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
   .as-btn { border: 0; cursor: pointer; }
-  .busy { position: fixed; top: 16px; right: 24px; padding: 6px 12px; border-radius: 8px; background: var(--ink); color: #fff; font-size: 12px; z-index: 20; }
+  .busy { position: fixed; top: 16px; right: 24px; padding: 6px 12px; border-radius: 8px; background: var(--toast); color: #fff; font-size: 12px; z-index: 20; }
 </style>

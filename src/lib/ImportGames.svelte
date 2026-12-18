@@ -7,10 +7,10 @@
   let { firstRun = false, onclose }: { firstRun?: boolean; onclose?: () => void } = $props();
 
   const CHOICES = [
-    { id: "keep", label: "Keep in place", help: "Leave each prefix where it is. The other launcher can still use it." },
-    { id: "move", label: "Move", help: "Move each prefix into your prefix folder. The other launcher is pointed at the new place." },
-    { id: "copy", label: "Copy", help: "Copy each prefix into your prefix folder; the original stays as it is." },
-    { id: "fresh", label: "New prefix", help: "Start each game with a clean prefix (saves kept in the old prefix aren't brought over)." },
+    { id: "keep", label: "Keep in place", help: "Leave each prefix in its current location. The other launcher can continue to use it." },
+    { id: "move", label: "Move", help: "Move each prefix into the prefix folder. The other launcher is updated to use the new location." },
+    { id: "copy", label: "Copy", help: "Copy each prefix into the prefix folder. The original is left unchanged." },
+    { id: "fresh", label: "New prefix", help: "Start each game with a clean prefix. Saves stored in the old prefix are not transferred." },
   ] as const;
 
   const list = $derived((app.lib?.candidates ?? []).filter((c) => !c.imported));
@@ -32,7 +32,7 @@
   function outcome(c: Candidate): string {
     if (!c.prefix || !c.prefix_exists) return `New prefix in ${rootShown}/${c.name}`;
     const h = how(c);
-    if (c.shared_with.length && (h === "keep" || h === "move")) return `Shares its prefix with ${c.shared_with.join(", ")}: it gets its own copy in ${rootShown}/${c.name}`;
+    if (c.shared_with.length && (h === "keep" || h === "move")) return `Shares its prefix with ${c.shared_with.join(", ")}, so it receives its own copy in ${rootShown}/${c.name}`;
     if (h === "keep") return `Stays in ${c.prefix}`;
     if (h === "move") return `Moves to ${rootShown}/${c.name}`;
     if (h === "copy") return `Copied to ${rootShown}/${c.name}`;
@@ -75,11 +75,11 @@
 {#snippet body()}
   <div class="intro">
     <strong>{firstRun ? `Found ${list.length} game${list.length === 1 ? "" : "s"} in ${fromText}` : "Import games"}</strong>
-    <span class="small muted">Proton Manager can run {list.length === 1 ? "it" : "them"} itself, each with a prefix of its own. {fromText} {from.length > 1 ? "aren't" : "isn't"} changed unless you move a prefix.</span>
+    <span class="small muted">Proton Manager can run {list.length === 1 ? "it" : "them"} directly, each with its own prefix. {fromText} {from.length > 1 ? "are" : "is"} not changed unless a prefix is moved.</span>
   </div>
 
   <fieldset class="choices">
-    <legend class="small muted">What happens to their prefixes</legend>
+    <legend class="small muted">Prefix handling</legend>
     {#each CHOICES as c (c.id)}
       <label class="choice" class:on={def === c.id}>
         <input type="radio" name="imp-def" value={c.id} bind:group={def} />
@@ -88,11 +88,11 @@
     {/each}
   </fieldset>
 
-  <label class="rootf"><span class="small muted">Prefix folder (new, moved and copied prefixes go here, one folder per game, named after it)</span>
+  <label class="rootf"><span class="small muted">Prefix folder (new, moved and copied prefixes are stored here, in one folder per game)</span>
     <input class="field mono" placeholder={app.lib?.prefix_root ?? "~/Games/Prefixes"} bind:value={root} /></label>
 
   {#if !list.length}
-    <p class="small muted none">Nothing new to import: every Windows game in {["heroic", "lutris", "faugus"].filter((l) => app.has(l)).map((l) => LAUNCHER_NAMES[l]).join(", ") || "your launchers"} is already here. (Store games stay with their launcher, since they need it to start.)</p>
+    <p class="small muted none">No new games to import. Every Windows game in {["heroic", "lutris", "faugus"].filter((l) => app.has(l)).map((l) => LAUNCHER_NAMES[l]).join(", ") || "the installed launchers"} has already been added. Store games remain in their launcher, which they require to start.</p>
   {/if}
   <div class="games" class:hidden={!list.length}>
     {#each list as c (k(c))}
@@ -128,14 +128,14 @@
 
 <style>
   .imp { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
-  .dlg { position: fixed; z-index: 41; top: 6vh; left: 50%; transform: translateX(-50%); width: min(820px, 94vw); max-height: 88vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(20, 24, 40, 0.25); }
-  .scrim { position: fixed; inset: 0; background: rgba(20, 24, 40, 0.3); z-index: 40; }
+  .dlg { position: fixed; z-index: 41; top: 6vh; left: 50%; transform: translateX(-50%); width: min(820px, 94vw); max-height: 88vh; overflow-y: auto; box-shadow: var(--elev-3); }
+  .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 40; }
   .intro { display: flex; flex-direction: column; gap: 3px; }
   .intro strong { font-size: 16px; }
   .choices { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
   .choices legend { margin-bottom: 6px; }
   .choice { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
-  .choice.on { border-color: var(--accent); background: #f5f7ff; }
+  .choice.on { border-color: var(--accent); background: var(--sel); }
   .rootf { display: flex; flex-direction: column; gap: 4px; }
   .games { display: flex; flex-direction: column; border: 1px solid var(--line-soft); border-radius: 10px; max-height: 340px; overflow-y: auto; }
   .g { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); }
@@ -144,7 +144,7 @@
   .hidden { display: none; }
   .none { margin: 0; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; }
   .gn { font-weight: 500; display: flex; align-items: center; gap: 8px; }
-  .from { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 5px; background: #eef1f6; color: var(--muted); }
+  .from { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 5px; background: var(--chip); color: var(--muted); }
   .ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .foot { display: flex; align-items: center; gap: 10px; }
   .mono { font-family: var(--mono, monospace); }

@@ -44,6 +44,9 @@ prefix up to date after a Proton update. It replaces ProtonPlus / ProtonUp-Qt an
 - 🖼 **Cover art to choose from**: Steam's, SteamGridDB's (with a free key), Heroic's, or your own.
 - 🧷 **System tray**: play recent games or stop one from the tray, and start at login with
   just the tray icon.
+- 🎨 **Two looks, light and dark**: the Classic look or a flatter Graphite look, each in light,
+  dark or following the desktop. Menus and controls follow the theme, and narrow windows switch
+  the sidebar to an icon rail.
 - 📦 **Install, update and uninstall Proton builds**: GE-Proton, Proton-CachyOS (pick your CPU
   variant), Proton-Wineland, DW-Proton, Proton-EM, Proton-RTSP and Proton-Sarek, with each release's changelog readable in the app.
 - 🔁 **"Latest" builds that keep themselves current**: an hourly background check updates them

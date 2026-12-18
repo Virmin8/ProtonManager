@@ -12,13 +12,13 @@
   let open = $state<Set<string>>(new Set());
 
   const GROUPS: { kind: StorageItem["kind"]; title: string; help: string }[] = [
-    { kind: "leftover", title: "Left behind by uninstalled Steam games", help: "Prefixes and shader caches Steam keeps after a game is uninstalled. Removing a prefix also removes any saves kept in it." },
+    { kind: "leftover", title: "Left over from uninstalled Steam games", help: "Prefixes and shader caches that Steam keeps after a game is uninstalled. Removing a prefix also removes any saves stored in it." },
     { kind: "prefix", title: "Proton Manager's games", help: "Each game's prefix." },
-    { kind: "steam", title: "Steam games", help: "Each installed game's prefix and shader cache (Steam manages these)." },
+    { kind: "steam", title: "Steam games", help: "Each installed game's prefix and shader cache (managed by Steam)." },
     { kind: "shortcut", title: "Non-Steam games in Steam", help: "Prefixes of games added to Steam as shortcuts." },
-    { kind: "build", title: "Proton builds", help: "Every copy of every build. One no game uses can be uninstalled (builds installed as system packages go through your package manager)." },
-    { kind: "installers", title: "Installers", help: "The prefix installers run in. Games you installed with them are elsewhere: it's safe to remove when no installer is running." },
-    { kind: "backups", title: "Backups", help: "Your prefix backups (manage them under Backups above)." },
+    { kind: "build", title: "Proton builds", help: "Every copy of every build. Builds not used by any game can be uninstalled. Builds installed as system packages are removed with the package manager." },
+    { kind: "installers", title: "Installers", help: "The prefix that installers run in. Games installed with them are stored elsewhere, so it is safe to remove when no installer is running." },
+    { kind: "backups", title: "Backups", help: "Prefix backups (managed under Backups above)." },
   ];
   const SHOWN = 6;
 
@@ -53,8 +53,8 @@
     const what = list.length === 1 ? list[0].name : `${list.length} leftovers`;
     const body =
       list[0].kind === "installers"
-        ? `This frees ${size}. The prefix is made again the next time you run an installer.`
-        : `This frees ${size}. A prefix may hold saves of a game that keeps them there: if you might reinstall ${list.length === 1 ? "it" : "one of them"}, back that up first. Steam makes new ones when a game is installed again.`;
+        ? `This frees ${size}. The prefix is recreated the next time an installer runs.`
+        : `This frees ${size}. A prefix may contain saves for games that store them there. If ${list.length === 1 ? "this game" : "any of these games"} may be reinstalled, back up the prefix first. Steam creates a new prefix when a game is reinstalled.`;
     if (!(await app.confirm(`Remove ${what}?`, body, "Remove"))) return;
     for (const it of list) {
       removing = new Set([...removing, it.name]);
@@ -82,7 +82,7 @@
   <header class="sec-head">
     <div class="col" style="gap:4px">
       <h2 id="disk-h">Disk space</h2>
-      <p class="small muted">What your games' prefixes, shader caches, Proton builds and backups take up{items ? `: ${bytes(total)} in all` : ""}.</p>
+      <p class="small muted">Space used by game prefixes, shader caches, Proton builds and backups{items ? `: ${bytes(total)} in total` : ""}.</p>
     </div>
     <button class="btn" disabled={measuring} onclick={measure}>{measuring ? "Measuring…" : items ? "Measure again" : "Measure"}</button>
   </header>
@@ -101,7 +101,7 @@
               <span class="name" title={it.paths.join("\n")}>{it.name}{#if it.kind === "build"}<span class="small muted">{" · "}{it.used_by ? `${it.used_by} game${it.used_by === 1 ? "" : "s"}` : "unused"}</span>{/if}</span>
               <span class="size mono">{bytes(it.bytes)}</span>
               <span class="acts">
-                {#if it.kind === "leftover" && /^Steam app \d+$/.test(it.name)}<button class="btn sm ghost" title="See which game this was on its Steam store page" onclick={() => openUrl(`https://store.steampowered.com/app/${it.name.slice(10)}`).catch((e) => app.fail(e))}>Store page</button>{/if}
+                {#if it.kind === "leftover" && /^Steam app \d+$/.test(it.name)}<button class="btn sm ghost" title="Open the Steam store page to identify this game" onclick={() => openUrl(`https://store.steampowered.com/app/${it.name.slice(10)}`).catch((e) => app.fail(e))}>Store page</button>{/if}
                 <button class="btn sm ghost" title="Show in the file manager" onclick={() => revealItemInDir(it.paths[0]).catch((e) => app.fail(e))}>Show</button>
                 {#if it.removable}<button class="btn sm" disabled={removing.has(it.name)} onclick={() => remove([it])}>{removing.has(it.name) ? "Removing…" : "Remove"}</button>{/if}
                 {#if it.kind === "build" && !it.used_by && app.builds.some((b) => b.dir === it.paths[0] && b.location !== "system")}<button class="btn sm" disabled={app.busy} onclick={() => uninstall(it)}>Uninstall</button>{/if}
@@ -115,7 +115,7 @@
       </div>
     {/each}
   {:else}
-    <p class="small muted pad">Measuring reads every folder, so it takes a moment.</p>
+    <p class="small muted pad">Measuring reads every folder and may take a moment.</p>
   {/if}
 </section>
 

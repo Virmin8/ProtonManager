@@ -50,7 +50,7 @@ export const VARS: Record<string, VarInfo> = {
   PROTON_NO_D7VK: { cat: "Graphics", v: on, d: "Run DirectX 7 and older through Wine's renderer instead of D7VK." },
   PROTON_D7VK_DDRAW: { cat: "Graphics", v: on, d: "Use D7VK for DirectDraw games too (very old 2D games)." },
   PROTON_DXVK_SAREK: { cat: "Graphics", v: on, d: "Use the DXVK-Sarek fork, which keeps DirectX 9–11 working on older GPUs without Vulkan 1.3." },
-  VKD3D_FEATURE_LEVEL: { cat: "Graphics", v: "12_1", d: "DirectX 12 feature level VKD3D reports to the game, e.g. 12_0 or 12_2. Some games refuse to start unless it's high enough." },
+  VKD3D_FEATURE_LEVEL: { cat: "Graphics", v: "12_1", d: "DirectX 12 feature level VKD3D reports to the game, e.g. 12_0 or 12_2. Some games do not start unless it is high enough." },
   PROTON_OLD_GL_STRING: { cat: "Graphics", v: on, d: "Report a shorter OpenGL extension list. Fixes old OpenGL games that crash on long lists." },
   FNA3D_FORCE_DRIVER: { cat: "Graphics", v: "D3D11", d: "Renderer for FNA (XNA) games, e.g. D3D11 or Vulkan." },
   PYROVEIL: { cat: "Graphics", v: on, d: "Load the Pyroveil Vulkan layer, which rewrites shaders for games that hit driver bugs. Pair with PYROVEIL_CONFIG." },
@@ -65,7 +65,7 @@ export const VARS: Record<string, VarInfo> = {
   WINEDLLOVERRIDES: { cat: "Compatibility", any: true, v: "dxgi=n,b", d: "Choose native (n, the game's own) or built-in (b, Wine's) DLLs, e.g. for mod loaders like ReShade or OptiScaler: dxgi=n,b." },
 
   // Upscaling
-  PROTON_UPSCALER_UPGRADE: { cat: "Upscaling", v: on, d: "Wineland: swap the game's FSR, DLSS and XeSS for the newest versions your GPU supports, downloading them once." },
+  PROTON_UPSCALER_UPGRADE: { cat: "Upscaling", v: on, d: "Wineland: swap the game's FSR, DLSS and XeSS for the newest versions the GPU supports, downloading them once." },
   PROTON_UPSCALER_INFO: { cat: "Upscaling", v: on, d: "Wineland: show which upscaler and version the game is really using." },
   WINE_FSR4_LITE: { cat: "Upscaling", v: on, d: "Wineland: use FSR 4's lighter model. Picked automatically on integrated GPUs; 0 forces the full one." },
   WINE_FSR4_PROVIDER: { cat: "Upscaling", v: "folder", d: "Wineland: take the FSR 4 DLL from this folder instead of downloading it." },
@@ -81,8 +81,8 @@ export const VARS: Record<string, VarInfo> = {
   PROTON_DLSS_UPGRADE: { cat: "Upscaling", v: on, d: "Upgrade the game's DLSS to the newest version (NVIDIA). Set a version number instead of 1 to pin that version." },
   PROTON_XESS_UPGRADE: { cat: "Upscaling", v: on, d: "Upgrade the game's XeSS to the newest version. Set a version number instead of 1 to pin that version." },
   PROTON_STREAMLINE_UPGRADE: { cat: "Upscaling", v: on, d: "Upgrade NVIDIA Streamline, which DLSS frame generation and Reflex run through. Set a version number instead of 1 to pin that version." },
-  PROTON_USE_OPTISCALER: { cat: "Upscaling", v: on, d: "Install OptiScaler into the game so you can swap DLSS, FSR and XeSS for each other. Set a version number instead of 1 to pin that version." },
-  PROTON_FSR4_INDICATOR: { cat: "Upscaling", v: on, d: "Show AMD's on-screen FSR 4 indicator, to check it's working." },
+  PROTON_USE_OPTISCALER: { cat: "Upscaling", v: on, d: "Install OptiScaler into the game so that DLSS, FSR and XeSS can be swapped for each other. Set a version number instead of 1 to pin that version." },
+  PROTON_FSR4_INDICATOR: { cat: "Upscaling", v: on, d: "Show AMD's on-screen FSR 4 indicator, to confirm that it is active." },
   PROTON_DLSS_INDICATOR: { cat: "Upscaling", v: on, d: "Show NVIDIA's on-screen DLSS indicator." },
   PROTON_OPTISCALER_NAME: { cat: "Upscaling", v: "dxgi.dll", d: "With PROTON_USE_OPTISCALER: the DLL name OptiScaler is installed as (dxgi.dll unless set). Change it if the game already uses that name." },
   PROTON_OPTISCALER_CONFIG: { cat: "Upscaling", v: "Section.Key=value", d: "With PROTON_USE_OPTISCALER: settings written into OptiScaler's config file." },
@@ -93,7 +93,7 @@ export const VARS: Record<string, VarInfo> = {
   PROTON_ENABLE_WAYLAND: { cat: "Display & HDR", v: on, d: "Run the game as a native Wayland window instead of through XWayland. Needed for HDR outside gamescope; Steam Input and the overlay may not work." },
   PROTON_USE_WAYLAND: { cat: "Display & HDR", v: on, d: "Another name for PROTON_ENABLE_WAYLAND." },
   PROTON_WAYLAND_MONITOR: { cat: "Display & HDR", v: "DP-1", d: "With Wayland on, the monitor the game treats as primary (a connector name like DP-1)." },
-  WAYLANDDRV_PRIMARY_MONITOR: { cat: "Display & HDR", v: "DP-1", d: "Wine's own setting for the Wayland primary monitor. The build fills it in from your desktop if you don't." },
+  WAYLANDDRV_PRIMARY_MONITOR: { cat: "Display & HDR", v: "DP-1", d: "Wine's own setting for the Wayland primary monitor. If unset, the build takes it from the desktop settings." },
   PROTON_ENABLE_HDR: { cat: "Display & HDR", v: on, d: "Turn on HDR. Needs Wayland (or gamescope) and an HDR-capable display." },
   PROTON_USE_HDR: { cat: "Display & HDR", v: on, d: "Another name for PROTON_ENABLE_HDR." },
   PROTON_FORCE_HDR: { cat: "Display & HDR", v: on, d: "Report HDR to the game even if the display check fails." },
@@ -119,7 +119,7 @@ export const VARS: Record<string, VarInfo> = {
   PROTON_VKD3D_LOWLATENCY: { cat: "Performance", v: on, d: "Use VKD3D's low-latency frame pacing (DirectX 12)." },
   LOW_LATENCY_LAYER: { cat: "Performance", v: on, d: "Load a Vulkan layer that offers Reflex-style low latency on AMD and Intel GPUs." },
   DXVK_NVAPI_VKREFLEX: { cat: "Performance", v: on, d: "Turn on NVIDIA Reflex through Vulkan for games that support Reflex." },
-  WINE_DISABLE_HARDWARE_SCHEDULING: { cat: "Performance", v: on, d: "Tell games GPU hardware scheduling is off. Some games crash when it's reported on." },
+  WINE_DISABLE_HARDWARE_SCHEDULING: { cat: "Performance", v: on, d: "Tell games GPU hardware scheduling is off. Some games crash when it is reported as enabled." },
 
   // GPU & NVIDIA
   PROTON_HIDE_NVIDIA_GPU: { cat: "GPU & NVIDIA", v: on, d: "Make an NVIDIA GPU look like an AMD one. For games that break on NVIDIA-only paths." },
@@ -142,38 +142,38 @@ export const VARS: Record<string, VarInfo> = {
   PROTON_NATIVE_AGS: { cat: "GPU & NVIDIA", v: on, d: "Use AMD's own AGS library instead of Proton's replacement." },
 
   // Controllers
-  PROTON_NO_STEAMINPUT: { cat: "Controllers", v: on, d: "Don't use Steam Input, so the game sees your controller directly. On by default with Wayland." },
-  PROTON_PREFER_SDL: { cat: "Controllers", v: on, d: "Read controllers through SDL instead of HID. Fixes controllers that aren't seen or are mapped wrong." },
+  PROTON_NO_STEAMINPUT: { cat: "Controllers", v: on, d: "Disable Steam Input so that the game reads the controller directly. On by default with Wayland." },
+  PROTON_PREFER_SDL: { cat: "Controllers", v: on, d: "Read controllers through SDL instead of HID. Fixes controllers that are not detected or are mapped incorrectly." },
   PROTON_USE_SDL: { cat: "Controllers", v: on, d: "Another name for PROTON_PREFER_SDL." },
   PROTON_EMULATE_STEAMINPUT: { cat: "Controllers", v: on, d: "Keep Steam's virtual controller visible even when Steam Input is off." },
   PROTON_SPOOF_STEAMINPUT_VIDPID: { cat: "Controllers", v: on, d: "Report Steam's virtual controller as an Xbox 360 pad. The build sets it for a few games." },
   PROTON_STEAMINPUT_FALLBACK: { cat: "Controllers", v: on, d: "Fall back to Steam Input's XInput controller, with HID access so Sony pads keep working." },
   PROTON_STEAMINPUT_XINPUT_FALLBACK: { cat: "Controllers", v: on, d: "Another name for PROTON_STEAMINPUT_FALLBACK." },
-  PROTON_USE_XALIA: { cat: "Controllers", v: "0", d: "Xalia lets you drive game launchers with a controller. On for supported games; 0 turns it off, 1 tries it everywhere." },
+  PROTON_USE_XALIA: { cat: "Controllers", v: "0", d: "Xalia allows game launchers to be controlled with a controller. On for supported games; 0 turns it off, 1 tries it everywhere." },
   PROTON_ENABLE_WINEBTH: { cat: "Controllers", v: on, d: "Turn on Wine's Bluetooth support, for games that talk to Bluetooth devices themselves." },
 
   // Audio & video
   PROTON_USE_PIPEWIRE: { cat: "Audio & video", v: on, d: "Send audio straight to PipeWire instead of through PulseAudio. Can lower latency and fix crackling." },
   PROTON_ENABLE_PIPEWIRE: { cat: "Audio & video", v: on, d: "Another name for PROTON_USE_PIPEWIRE." },
   PROTON_SPATIAL_SOUND: { cat: "Audio & video", v: on, d: "Turn on Windows spatial sound for games that support it." },
-  PROTON_ENABLE_MEDIACONV: { cat: "Audio & video", v: on, d: "Turn on media conversion, so in-game videos in formats Wine can't play still play." },
+  PROTON_ENABLE_MEDIACONV: { cat: "Audio & video", v: on, d: "Turn on media conversion, so in-game videos in formats Wine cannot decode still play." },
   PROTON_MEDIACONV_NO_VIDEO: { cat: "Audio & video", v: on, d: "Play a blank video instead of converting it. The build sets it for a few games whose videos hang." },
   PROTON_MIDI_SOUNDFONT: { cat: "Audio & video", v: "path.sf2", d: "Soundfont for the built-in MIDI synth, for older games with MIDI music." },
   PROTON_NO_MIDI_SYNTH: { cat: "Audio & video", v: on, d: "Turn off the built-in MIDI synth." },
 
   // Overlays & HUD
-  PROTON_HUD: { cat: "Overlays & HUD", v: "3", d: "Wineland: DXVK's on-screen stats, as a preset from 1 (FPS only) to 5 (everything). Add your own items after a comma." },
+  PROTON_HUD: { cat: "Overlays & HUD", v: "3", d: "Wineland: DXVK's on-screen stats, as a preset from 1 (FPS only) to 5 (everything). Additional items can be added after a comma." },
   DXVK_HUD: { cat: "Overlays & HUD", any: true, v: "fps", d: "DXVK's on-screen display: fps, frametimes, gpuload, devinfo and more, comma-separated." },
   MANGOHUD: { cat: "Overlays & HUD", any: true, v: on, d: "Show the MangoHud overlay (FPS, frame times, temperatures). Needs MangoHud installed." },
   PROTON_WAYLAND_STEAM_OVERLAY: { cat: "Overlays & HUD", v: "0", d: "Wineland: brings Steam's overlay to Vulkan and DirectX games on Wayland. On whenever Steam's overlay is available; 0 turns it off." },
-  PROTON_WAYLAND_OPENGL_OVERLAY: { cat: "Overlays & HUD", v: on, d: "Wineland: keep Steam's overlay working for OpenGL games on Wayland. Per game, because the build can't tell the API itself." },
+  PROTON_WAYLAND_OPENGL_OVERLAY: { cat: "Overlays & HUD", v: on, d: "Wineland: keep Steam's overlay working for OpenGL games on Wayland. Per game, because the build cannot detect the API itself." },
   DISABLE_WINE_WAYLAND_STEAM_OVERLAY_LAYER: { cat: "Overlays & HUD", v: on, d: "Don't load the Vulkan layer that brings the Steam overlay to Wayland." },
 
   // Compatibility
   PROTON_FORCE_LARGE_ADDRESS_AWARE: { cat: "Compatibility", v: on, d: "Let 32-bit games use up to 4 GB of memory. Fixes out-of-memory crashes, especially when modded." },
   PROTON_LIMIT_ADDRESS_SPACE: { cat: "Compatibility", v: on, d: "Limit the memory addresses the game sees. For a few games that crash with large address spaces." },
   PROTON_USE_WRITECOPY: { cat: "Compatibility", v: on, d: "Simulate Windows copy-on-write memory. Some anti-cheat and DRM need it." },
-  PROTON_SET_GAME_DRIVE: { cat: "Compatibility", v: on, d: "Give the game's folder its own drive letter (S:). Fixes games that can't handle long paths." },
+  PROTON_SET_GAME_DRIVE: { cat: "Compatibility", v: on, d: "Give the game's folder its own drive letter (S:). Fixes games that cannot handle long paths." },
   PROTON_SET_STEAM_DRIVE: { cat: "Compatibility", v: on, d: "Give the Steam folder its own drive letter." },
   PROTON_NATIVE_STEAM: { cat: "Compatibility", v: on, d: "Turn off Proton's bridge to the Linux Steam client. For games that bring their own Steam client or run outside Steam." },
   PROTON_USE_ARM64: { cat: "Compatibility", v: "0", d: "On ARM computers, 0 runs games through x86 emulation instead of Wine's ARM64 build." },
@@ -219,19 +219,19 @@ export function recommended(sys: SystemInfo | undefined, hasHeroicGames: boolean
   const amd = sys.gpus.includes("amd");
   const nvidia = sys.gpus.includes("nvidia");
   const intel = sys.gpus.includes("intel");
-  m.set("PROTON_UPSCALER_UPGRADE", "Keeps every game's FSR, DLSS or XeSS on the newest version your GPU can run, with nothing to choose per game.");
+  m.set("PROTON_UPSCALER_UPGRADE", "Keeps every game's FSR, DLSS or XeSS on the newest version the GPU supports, with no per-game configuration.");
   if (amd) {
-    m.set("PROTON_FSR4_UPGRADE", "You have an AMD GPU: on an RX 9000 card, FSR 4 looks far sharper than the FSR 3.1 games ship with, at about the same speed. Use it on games that have FSR 3.1.");
-    m.set("PROTON_USE_OPTISCALER", "For games that only offer DLSS: OptiScaler lets your AMD card use FSR 4 there instead.");
+    m.set("PROTON_FSR4_UPGRADE", "AMD GPU detected. On RX 9000 series cards, FSR 4 is considerably sharper than the FSR 3.1 included with games, at similar performance. Use it with games that support FSR 3.1.");
+    m.set("PROTON_USE_OPTISCALER", "For games that only offer DLSS: OptiScaler allows an AMD GPU to use FSR 4 instead.");
   }
-  if (intel && !amd) m.set("PROTON_USE_OPTISCALER", "For games that only offer DLSS: OptiScaler lets your Intel card use XeSS there instead.");
+  if (intel && !amd) m.set("PROTON_USE_OPTISCALER", "For games that only offer DLSS: OptiScaler allows an Intel GPU to use XeSS instead.");
   if (nvidia) {
-    m.set("PROTON_DLSS_UPGRADE", "You have an NVIDIA GPU: newer DLSS versions look clearly better than the one most games ship with.");
-    m.set("DXVK_NVAPI_VKREFLEX", "You have an NVIDIA GPU: Reflex lowers input lag in games that support it, mostly shooters.");
+    m.set("PROTON_DLSS_UPGRADE", "NVIDIA GPU detected. Newer DLSS versions offer noticeably better image quality than the versions most games include.");
+    m.set("DXVK_NVAPI_VKREFLEX", "NVIDIA GPU detected. Reflex reduces input latency in supported games, mainly shooters.");
   }
   if (sys.wayland)
-    m.set("PROTON_ENABLE_WAYLAND", "You're on Wayland: a native Wayland window can feel smoother and is needed for HDR. Try it per game; take it off if Steam Input or the Steam overlay stop working.");
+    m.set("PROTON_ENABLE_WAYLAND", "Wayland session detected. A native Wayland window can be smoother and is required for HDR. Enable it per game, and disable it if Steam Input or the Steam overlay stops working.");
   if (hasHeroicGames)
-    m.set("PROTON_LOCAL_SHADER_CACHE", "You have Heroic games: without it their shader caches aren't kept, so they stutter again after updates.");
+    m.set("PROTON_LOCAL_SHADER_CACHE", "Heroic games detected. Without this option their shader caches are not kept, so they stutter again after updates.");
   return m;
 }
