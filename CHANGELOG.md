@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.8.3] - 2026-12-21 — MangoHud and GameMode only when installed
+
+- **MangoHud and GameMode are only shown when they are installed**, like the launcher
+  integrations. Without MangoHud, its switch, the FPS limit column, the Settings row and its
+  notices are hidden; without GameMode, its switch, column and launch check line are hidden.
+  Launch presets skip a switch whose program is missing.
+- **Games left using a missing tool.** Steam and Heroic cannot start a game whose MangoHud or
+  GameMode wrapper is not installed. Game settings then lists those games, with a button that
+  turns the tool off for them.
+
 ## [1.8.2] - 2026-12-21 — MangoHud frame rate limit
 
 - **Global frame rate limit** (Settings). Sets `fps_limit` in MangoHud.conf, the file Goverlay

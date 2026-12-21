@@ -533,6 +533,35 @@ class AppState {
     await this.refresh();
   }
 
+  /** Whether a switch's program is installed. MangoHud and GameMode are only mentioned when they are. */
+  toolOk(w: Wrap): boolean {
+    return w === "mangohud" || w === "gamemode" ? this.has(w) : true;
+  }
+
+  /** Steam and Heroic games that still start MangoHud or GameMode although it is not installed:
+   * their launcher cannot start them. (Proton Manager's own games run without it.) */
+  stranded(w: "mangohud" | "gamemode"): Game[] {
+    if (!this.ov || this.toolOk(w)) return [];
+    return this.games.filter((g) => g.src !== "pm" && g[w]);
+  }
+
+  /** Turn a missing tool off for the games that still use it. */
+  async turnOffMissing(w: "mangohud" | "gamemode") {
+    const targets = this.stranded(w).map((g) => ({ src: g.src, id: g.id }));
+    if (!targets.length || !(await this.readyToWrite(targets))) return;
+    this.busy = true;
+    try {
+      await api.applyLaunch(targets, { set: [], remove: [], mangohud: w === "mangohud" ? false : null, gamemode: w === "gamemode" ? false : null });
+      this.note(`${WRAP_NAMES[w]} turned off for ${targets.length} game${targets.length === 1 ? "" : "s"}`, "ok");
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.busy = false;
+    }
+    await this.reopenLaunchers();
+    await this.refresh();
+  }
+
   /** Set a game's own MangoHud frame rate limit (0: unlimited), or null to follow MangoHud.conf. */
   async setFpsCap(g: Game, cap: number | null) {
     const target = { src: g.src, id: g.id };

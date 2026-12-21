@@ -127,8 +127,11 @@
 
   // MangoHud frame rate limit: MangoHud.conf's for every game, or the game's own (MANGOHUD_CONFIG)
   const globalCap = $derived(app.ov?.mangohud_fps_limit ?? null);
-  const showCap = $derived(app.games.some((g) => app.wrapOn(g, "mangohud")));
-  const ncols = $derived(9 + (groupBy !== "launcher" ? 1 : 0) + (groupBy !== "proton" ? 1 : 0) + (app.mlfgGpu ? 1 : 0) + (showCap ? 1 : 0));
+  const showCap = $derived(app.has("mangohud") && app.games.some((g) => app.wrapOn(g, "mangohud")));
+  // MangoHud and GameMode columns only while they are installed
+  const hasHud = $derived(app.has("mangohud"));
+  const hasGm = $derived(app.has("gamemode"));
+  const ncols = $derived(9 + (groupBy !== "launcher" ? 1 : 0) + (groupBy !== "proton" ? 1 : 0) + (app.mlfgGpu ? 1 : 0) + (showCap ? 1 : 0) - (hasHud ? 0 : 1) - (hasGm ? 0 : 1));
   let capEdit = $state<string | null>(null);
   let capDraft = $state("");
   function editCap(g: Game) {
@@ -272,7 +275,18 @@
           </label>
         </div>
 
-        {#if app.ov?.mangohud_global}
+        {#each [["mangohud", "MangoHud", "mangohud"], ["gamemode", "GameMode", "gamemode"]] as const as [w, label, pkg] (w)}
+          {@const gs = app.stranded(w)}
+          {#if gs.length}
+            <div class="waitbar" role="alert">
+              <span><strong>{label} is not installed, but {gs.length} game{gs.length === 1 ? " still uses" : "s still use"} it</strong>: {gs.map((g) => g.name).join(", ")}. Steam and Heroic cannot start {gs.length === 1 ? "it" : "them"} until it is turned off or {label} is installed (sudo pacman -S {pkg}).</span>
+              <span class="grow"></span>
+              <button class="btn sm primary" disabled={app.busy} onclick={() => app.turnOffMissing(w)}>Turn off</button>
+            </div>
+          {/if}
+        {/each}
+
+        {#if hasHud && app.ov?.mangohud_global}
           <div class="waitbar" role="status">
             <span><strong>MangoHud is enabled for every game</strong> (Goverlay's Global Enable), so turning it off for a single game here has no effect.</span>
             <span class="grow"></span>
@@ -327,9 +341,9 @@
                 <th scope="col" title="Upscalers the game ships, found from the DLLs in its folder. FSR 1 and 2 are often built into the game itself and cannot be detected.">Upscalers{#if !app.upscalersLoaded}<span class="small muted"> …</span>{/if}</th>
                 <th scope="col" title="Frame generation the game ships, found from the DLLs in its folder">Frame Generation</th>
                 <th scope="col" title="Ray reconstruction (ML denoising for ray tracing) the game ships, found from the DLLs in its folder">Ray Reconstruction</th>
-                <th scope="col" class="c" title="MangoHud overlay (configured in Goverlay)">MangoHud</th>
+                {#if hasHud}<th scope="col" class="c" title="MangoHud overlay (configured in Goverlay)">MangoHud</th>{/if}
                 {#if showCap}<th scope="col" class="c" title={`MangoHud frame rate limit. Every game with MangoHud on uses the global limit (${globalCap ? `${globalCap} FPS` : "none"}, set in Settings) unless it has its own. Click a value to change it.`}>FPS limit</th>{/if}
-                <th scope="col" class="c" title="Feral GameMode">GameMode</th>
+                {#if hasGm}<th scope="col" class="c" title="Feral GameMode">GameMode</th>{/if}
                 <th scope="col" class="c optic" title="OptiScaler: replaces the game's upscaler with another (★ recommended for this PC)">OptiScaler</th>
                 {#if app.mlfgGpu}<th scope="col" class="c" title={`AMD's machine-learning frame generation in place of the game's FSR frame generation (PROTON_MLFG_UPGRADE). Detected GPU: RDNA ${app.mlfgGpu === 11 ? "3 (emulated and slower)" : "4"}.`}>ML FG</th>{/if}
                 <th scope="col">Prefix</th>
@@ -404,7 +418,7 @@
                           {#if !up && app.upscalersLoaded}<span class="small muted">—</span>{/if}
                         </div>
                       </td>
-                      <td class="c">{@render wrapSwitch(g, "mangohud", "")}</td>
+                      {#if hasHud}<td class="c">{@render wrapSwitch(g, "mangohud", "")}</td>{/if}
                       {#if showCap}
                         {@const own = capOf(g.env)}
                         <td class="c cap">
@@ -424,7 +438,7 @@
                           {/if}
                         </td>
                       {/if}
-                      <td class="c">{@render wrapSwitch(g, "gamemode", "")}</td>
+                      {#if hasGm}<td class="c">{@render wrapSwitch(g, "gamemode", "")}</td>{/if}
                       <td class="c optic">
                         <span class="opti" class:starred={!!why}>
                           {#if why}<span class="star" role="img" aria-label="Recommended" title={`Recommended for this PC: ${why}`}>★</span>{/if}

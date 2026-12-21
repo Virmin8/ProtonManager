@@ -10,7 +10,7 @@
 
 {#if app.pendingWrapCount}
   <div class="waitbar" class:card role="status">
-    <span><strong>{app.pendingWrapCount} MangoHud/GameMode/OptiScaler change{app.pendingWrapCount === 1 ? "" : "s"} not yet saved</strong>: {who} {who.includes("and") ? "are" : "is"} running and must restart before the settings can be saved.</span>
+    <span><strong>{app.pendingWrapCount} switch change{app.pendingWrapCount === 1 ? "" : "s"} not yet saved</strong>: {who} {who.includes("and") ? "are" : "is"} running and must restart before the settings can be saved.</span>
     <span class="grow"></span>
     <button class="btn sm ghost" onclick={() => app.discardWraps()}>Discard</button>
     <button class="btn sm primary" disabled={app.busy} onclick={() => app.applyWraps()}>Restart {who} and apply</button>

@@ -72,7 +72,8 @@ pub struct Overview {
     pub system: system::System,
     /// The Proton folder Heroic gives games it hasn't set up yet.
     pub heroic_default: Option<String>,
-    /// Launchers installed on this PC (steam, heroic, lutris, faugus): the page only mentions these.
+    /// Launchers (steam, heroic, lutris, faugus) and tools (mangohud, gamemode) installed on this PC:
+    /// the page only mentions these.
     pub installed: Vec<String>,
 }
 
@@ -117,7 +118,13 @@ pub fn overview(ctx: &Ctx) -> Overview {
         mangohud_fps_limit: games::mangohud_fps_limit(ctx),
         system: system::detect(),
         heroic_default: if ctx.installed("heroic") { heroic::default_tool(ctx).map(|d| d.to_string_lossy().into_owned()) } else { None },
-        installed: ["steam", "heroic", "lutris", "faugus"].into_iter().filter(|l| ctx.installed(l)).map(String::from).collect(),
+        installed: ["steam", "heroic", "lutris", "faugus"]
+            .into_iter()
+            .filter(|l| ctx.installed(l))
+            .map(String::from)
+            // tools the game switches need: Steam and Heroic cannot start a game whose wrapper is missing
+            .chain([("mangohud", "mangohud"), ("gamemode", "gamemoderun")].into_iter().filter(|(_, bin)| ctx::which(bin).is_some()).map(|(n, _)| n.to_string()))
+            .collect(),
     }
 }
 

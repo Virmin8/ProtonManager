@@ -263,6 +263,7 @@
   }
 
   function wrapRow(w: Wrap) {
+    if (!app.toolOk(w)) return false;
     if (w === "optiscaler") return app.optiscalerWorks(g) || g.optiscaler;
     if (w === "mlfg") return !!app.mlfgGpu && (app.buildReads(g, "PROTON_MLFG_UPGRADE") || g.mlfg);
     return true;
@@ -313,8 +314,8 @@
     const envText = (e: [string, string][]) => JSON.stringify([...e].sort());
     const out: string[] = [];
     if (envText(s.env) !== envText(lib.env)) out.push("launch options");
-    if (s.mangohud !== lib.mangohud) out.push("MangoHud");
-    if (s.gamemode !== lib.gamemode) out.push("GameMode");
+    if (s.mangohud !== lib.mangohud && app.has("mangohud")) out.push("MangoHud");
+    if (s.gamemode !== lib.gamemode && app.has("gamemode")) out.push("GameMode");
     if (s.args !== lib.args) out.push("arguments");
     if (s.proton && s.proton !== lib.proton) out.push("Proton");
     if (!!s.cover !== !!lib.cover) out.push("cover");
@@ -500,7 +501,7 @@
           {/each}
           {#if seen.radv}<div class="seenrow"><span class="okt">✓</span><span>Proton switched to its own RADV driver <span class="mono">{seen.radv}</span></span></div>
           {:else if seen.got.PROTON_RADV === "1"}<div class="seenrow"><span class="badt">✗</span><span class="small">PROTON_RADV was applied, but Proton did not switch to its RADV driver. The Proton log gives the reason.</span></div>{/if}
-          {#if seen.gamemode !== null}<div class="seenrow">{#if seen.gamemode}<span class="okt">✓</span><span>GameMode on for the game</span>{:else}<span class="badt">✗</span><span class="small">GameMode was enabled, but gamemoded did not register the game. Check that gamemoded is installed and running.</span>{/if}</div>{/if}
+          {#if seen.gamemode !== null && app.has("gamemode")}<div class="seenrow">{#if seen.gamemode}<span class="okt">✓</span><span>GameMode on for the game</span>{:else}<span class="badt">✗</span><span class="small">GameMode was enabled, but gamemoded did not register the game. Check that gamemoded is installed and running.</span>{/if}</div>{/if}
           {#if seenStale}<p class="small warnt">The options have changed since then. Launch the game again to check them.</p>{/if}
         {/if}
       </div>

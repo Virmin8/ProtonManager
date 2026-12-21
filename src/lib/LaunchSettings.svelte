@@ -45,8 +45,8 @@
   const change = $derived<LaunchChange>({
     set: Object.entries(staged).flatMap(([k, s]) => (s.kind === "set" ? [[k, s.value] as [string, string]] : [])),
     remove: Object.entries(staged).flatMap(([k, s]) => (s.kind === "remove" ? [k] : [])),
-    mangohud: mangohud === "keep" ? null : mangohud === "on",
-    gamemode: gamemode === "keep" ? null : gamemode === "on",
+    mangohud: mangohud === "keep" || !app.has("mangohud") ? null : mangohud === "on",
+    gamemode: gamemode === "keep" || !app.has("gamemode") ? null : gamemode === "on",
   });
   const pending = $derived(change.set.length + change.remove.length + (change.mangohud !== null ? 1 : 0) + (change.gamemode !== null ? 1 : 0));
   const steamGames = $derived(games.filter((g) => g.src === "steam"));
@@ -269,9 +269,10 @@
       </section>
 
       <aside class="col side">
+        {#if app.has("mangohud") || app.has("gamemode") || count((g) => g.gamescope)}
         <section class="card pad col" aria-labelledby="wr-h">
           <h2 id="wr-h">Wrappers</h2>
-          {#each [["MangoHud", (g: Game) => g.mangohud, "mangohud"], ["GameMode", (g: Game) => g.gamemode, "gamemode"]] as const as [label, on, which] (label)}
+          {#each ([["MangoHud", (g: Game) => g.mangohud, "mangohud"], ["GameMode", (g: Game) => g.gamemode, "gamemode"]] as const).filter(([, , w]) => app.has(w)) as [label, on, which] (label)}
             {@const n = count(on)}
             <label class="opt">
               <span>{label} <span class="small muted">· {n === games.length ? "all" : n === 0 ? "none" : `${n} of ${games.length}`}</span></span>
@@ -283,8 +284,9 @@
             </label>
           {/each}
           {#if count((g) => g.gamescope)}<div class="small muted">{count((g) => g.gamescope)} use gamescope. Change its options in the launcher.</div>{/if}
-          <div class="small muted">{#if app.has("steam")}Steam: written as <span class="mono">gamemoderun</span> / <span class="mono">mangohud</span> before %command%.{" "}{/if}{#if app.has("heroic")}Heroic: its own settings.{" "}{/if}Proton Manager: its own settings.</div>
+          {#if app.has("mangohud") || app.has("gamemode")}<div class="small muted">{#if app.has("steam")}Steam: written as {[app.has("gamemode") && "gamemoderun", app.has("mangohud") && "mangohud"].filter(Boolean).join(" / ")} before %command%.{" "}{/if}{#if app.has("heroic")}Heroic: its own settings.{" "}{/if}Proton Manager: its own settings.</div>{/if}
         </section>
+        {/if}
 
         {#if steamGames.length}
           <section class="card pad col" aria-labelledby="pv-h">

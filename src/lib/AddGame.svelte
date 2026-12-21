@@ -169,7 +169,7 @@
     {/if}
     {#if snap}
       <label class="opt indent"><input type="checkbox" bind:checked={withSettings} />
-        <span>Also restore its launch options{snap.env.length ? ` (${snap.env.length})` : ""}, MangoHud and GameMode switches{snap.cover ? ", and cover" : ""} from the backup</span>
+        <span>Also restore its launch options{snap.env.length ? ` (${snap.env.length})` : ""}{[app.has("mangohud") && "MangoHud", app.has("gamemode") && "GameMode"].filter(Boolean).length ? `, ${[app.has("mangohud") && "MangoHud", app.has("gamemode") && "GameMode"].filter(Boolean).join(" and ")} switches` : ""}{snap.cover ? ", and cover" : ""} from the backup</span>
       </label>
     {:else if restoreFrom}
       <span class="small muted indent">This backup predates game settings being included in backups, so only the prefix is restored.</span>

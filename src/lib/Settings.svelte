@@ -205,7 +205,7 @@
           {#each app.groups as g (g.name)}<option value={g.name}>{g.label}</option>{/each}
         </select>
       </label>
-      <div class="sec-row">
+      {#if app.has("mangohud")}<div class="sec-row">
         <span class="txt"><span class="lbl">Frame rate limit (MangoHud)</span><span class="small muted">{fpsLimit === null ? "MangoHud.conf was not found. Open Goverlay once to create it." : "Applies to every game with MangoHud on. Stored in MangoHud.conf, so Goverlay shows the same value. A game can have its own limit on the Game settings page. 0 or empty means unlimited."}</span></span>
         <span class="row fpsrow">
           <input class="field mono fpsin" type="text" inputmode="numeric" disabled={fpsLimit === null} aria-label="Global frame rate limit"
@@ -213,7 +213,7 @@
             oninput={(e) => (fpsDraft = e.currentTarget.value)} onkeydown={(e) => e.key === "Enter" && saveFps()} onchange={saveFps} />
           <span class="small muted">FPS</span>
         </span>
-      </div>
+      </div>{/if}
       <div class="sec-row">
         <span class="txt"><span class="lbl">SteamGridDB key</span><span class="small muted">{lib.steamgriddb_key ? "Saved. Find cover art includes covers from SteamGridDB." : "Optional and free. With a key, Find cover art offers many more covers. Sign in at steamgriddb.com and copy the key from Preferences › API."}</span></span>
         {#if lib.steamgriddb_key}
