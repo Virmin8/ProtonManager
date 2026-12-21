@@ -41,6 +41,23 @@
       app.fail(e);
     }
   }
+  // MangoHud frame rate limit for every game with MangoHud on (fps_limit in MangoHud.conf)
+  const fpsLimit = $derived(app.ov?.mangohud_fps_limit ?? null);
+  let fpsDraft = $state<string | null>(null);
+  async function saveFps() {
+    const v = (fpsDraft ?? "").trim();
+    fpsDraft = null;
+    const n = v === "" ? 0 : Math.round(Number(v));
+    if (!Number.isFinite(n) || n < 0) return app.flash("Enter a whole number of frames per second, or 0 for unlimited.", "bad");
+    if (n === fpsLimit) return;
+    try {
+      await api.setMangohudFpsLimit(n);
+      app.note(n ? `Global frame rate limit: ${n} FPS` : "Global frame rate limit removed", "ok");
+    } catch (e) {
+      app.fail(e);
+    }
+    await app.refresh();
+  }
   let keyDraft = $state("");
   let keyBusy = $state(false);
   async function saveKey(k: string) {
@@ -188,6 +205,15 @@
           {#each app.groups as g (g.name)}<option value={g.name}>{g.label}</option>{/each}
         </select>
       </label>
+      <div class="sec-row">
+        <span class="txt"><span class="lbl">Frame rate limit (MangoHud)</span><span class="small muted">{fpsLimit === null ? "MangoHud.conf was not found. Open Goverlay once to create it." : "Applies to every game with MangoHud on. Stored in MangoHud.conf, so Goverlay shows the same value. A game can have its own limit on the Game settings page. 0 or empty means unlimited."}</span></span>
+        <span class="row fpsrow">
+          <input class="field mono fpsin" type="text" inputmode="numeric" disabled={fpsLimit === null} aria-label="Global frame rate limit"
+            value={fpsDraft ?? (fpsLimit ? String(fpsLimit) : "")} placeholder="Unlimited"
+            oninput={(e) => (fpsDraft = e.currentTarget.value)} onkeydown={(e) => e.key === "Enter" && saveFps()} onchange={saveFps} />
+          <span class="small muted">FPS</span>
+        </span>
+      </div>
       <div class="sec-row">
         <span class="txt"><span class="lbl">SteamGridDB key</span><span class="small muted">{lib.steamgriddb_key ? "Saved. Find cover art includes covers from SteamGridDB." : "Optional and free. With a key, Find cover art offers many more covers. Sign in at steamgriddb.com and copy the key from Preferences › API."}</span></span>
         {#if lib.steamgriddb_key}
@@ -368,4 +394,6 @@
   .rootin { width: min(320px, 100%); }
   .keyrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .keyin { width: min(230px, 100%); }
+  .fpsrow { gap: 8px; align-items: center; }
+  .fpsin { width: 96px; text-align: center; }
 </style>

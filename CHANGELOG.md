@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.8.2] - 2026-12-21 — MangoHud frame rate limit
+
+- **Global frame rate limit** (Settings). Sets `fps_limit` in MangoHud.conf, the file Goverlay
+  uses, so both show the same value. It applies to every game with MangoHud on.
+- **Per-game frame rate limit** (Game settings). A new FPS limit column next to MangoHud shows
+  the global limit for each game; click it to give a game its own limit, or 0 for unlimited. The
+  game's limit is stored as `MANGOHUD_CONFIG=read_cfg,fps_limit=N`, so the Goverlay settings still
+  load. Works for Steam, Heroic and Proton Manager games.
+- Proton Manager's own games are labelled "Proton Manager" instead of "In-house".
+
 ## [1.8.1] - 2026-12-18 — Unreal Engine games in Amethyst Mod Manager
 
 - **Amethyst Mod Manager finds more of Proton Manager's games.** Amethyst detects installed games

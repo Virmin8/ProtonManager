@@ -293,6 +293,8 @@ export interface Overview {
   installing: boolean;
   /** MangoHud is on for every game (~/.config/environment.d, Goverlay's Global Enable). */
   mangohud_global: boolean;
+  /** fps_limit in MangoHud.conf (0: none); null when there is no MangoHud.conf. */
+  mangohud_fps_limit: number | null;
   system: SystemInfo;
   heroic_default: string | null;
   /** Launchers installed here (steam, heroic, lutris, faugus): only these are mentioned. */
@@ -335,6 +337,7 @@ export const api = {
   startSteam: () => invoke<void>("start_steam"),
   startHeroic: () => invoke<void>("start_heroic"),
   disableGlobalMangohud: () => invoke<number>("disable_global_mangohud"),
+  setMangohudFpsLimit: (limit: number) => invoke<void>("set_mangohud_fps_limit", { limit }),
   appUpdate: (force = false) => invoke<AppUpdate>("app_update", { force }),
   restartApp: () => invoke<void>("restart_app"),
   setBuildDefaults: (name: string, dir: string, vars: Record<string, string>) => invoke<void>("set_build_defaults", { name, dir, vars }),

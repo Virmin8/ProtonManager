@@ -1,5 +1,6 @@
 import { open as openFile } from "@tauri-apps/plugin-dialog";
 import { type BackupProgress, bytes, type InstallerExit, api, key, type LibraryInfo, type Rating, type GameExit, type ProtonSuspect, type RolledBack, type ScsStatus, type PrefixEvent, type Build, type Found, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
+import { capLabel, FPS_VAR, withCap } from "./fpscap";
 
 /** One Proton build, with each launcher's own copy of it (same folder name). */
 export interface Group {
@@ -529,6 +530,25 @@ class AppState {
       if (/running/i.test(String(e))) this.queueWrap(g, w, on);
       else this.fail(e);
     }
+    await this.refresh();
+  }
+
+  /** Set a game's own MangoHud frame rate limit (0: unlimited), or null to follow MangoHud.conf. */
+  async setFpsCap(g: Game, cap: number | null) {
+    const target = { src: g.src, id: g.id };
+    const value = withCap(g.env.find(([k]) => k === FPS_VAR)?.[1], cap);
+    const ch: LaunchChange = { set: value === null ? [] : [[FPS_VAR, value]], remove: value === null ? [FPS_VAR] : [], mangohud: null, gamemode: null };
+    if (!(await this.readyToWrite([target]))) return;
+    this.busy = true;
+    try {
+      await api.applyLaunch([target], ch);
+      this.note(cap === null ? `${g.name} now uses the global frame rate limit` : `Frame rate limit for ${g.name}: ${capLabel(cap)}`, "ok");
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.busy = false;
+    }
+    await this.reopenLaunchers();
     await this.refresh();
   }
 

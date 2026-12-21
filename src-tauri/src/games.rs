@@ -564,6 +564,51 @@ pub fn disable_global_mangohud(ctx: &Ctx) -> Result<usize> {
     Ok(files.len())
 }
 
+/// MangoHud's own settings file, the one Goverlay writes.
+fn mangohud_conf(ctx: &Ctx) -> PathBuf {
+    ctx.home.join(".config/MangoHud/MangoHud.conf")
+}
+
+/// The first value of an `fps_limit=` line (MangoHud cycles through a list with its toggle key).
+fn fps_limit_of(line: &str) -> Option<u32> {
+    let v = line.trim().strip_prefix("fps_limit")?.trim_start().strip_prefix('=')?;
+    let n: f64 = v.split(',').next()?.trim().parse().ok()?;
+    (n >= 0.0).then(|| n.round() as u32)
+}
+
+/// The frame rate limit every game with MangoHud on gets from MangoHud.conf: Some(0) when it sets
+/// none, None when there is no MangoHud.conf. A later line wins, as in MangoHud.
+pub fn mangohud_fps_limit(ctx: &Ctx) -> Option<u32> {
+    let text = crate::ctx::read_lossy(&mangohud_conf(ctx))?;
+    Some(text.lines().rev().find_map(fps_limit_of).unwrap_or(0))
+}
+
+/// Set the limit in MangoHud.conf (0: none), shared with Goverlay. Only the first value of each
+/// fps_limit line changes, so a list for MangoHud's toggle key keeps its other values. A file
+/// without the line gets one at the end. MangoHud.conf is not created here: with a file of its
+/// own MangoHud would no longer show its default overlay.
+pub fn set_mangohud_fps_limit(ctx: &Ctx, limit: u32) -> Result<()> {
+    let file = mangohud_conf(ctx);
+    let text = crate::ctx::read_lossy(&file).ok_or_else(|| anyhow!("MangoHud.conf was not found. Open Goverlay once to create it."))?;
+    let mut found = false;
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(|l| {
+            if fps_limit_of(l).is_none() {
+                return l.to_string();
+            }
+            found = true;
+            let v = l.split_once('=').map_or("", |(_, v)| v);
+            let rest: Vec<&str> = v.split(',').skip(1).map(str::trim).collect();
+            std::iter::once(format!("fps_limit={limit}")).chain(rest.iter().map(|s| s.to_string())).collect::<Vec<_>>().join(",")
+        })
+        .collect();
+    if !found {
+        lines.push(format!("fps_limit={limit}"));
+    }
+    crate::ctx::write_atomic(&file, (lines.join("\n") + "\n").as_bytes())
+}
+
 /// "steam:<appid>" or "heroic:<app>", as the frontend keys games.
 pub fn key(g: &Game) -> String {
     format!("{}:{}", g.src, g.id)
@@ -699,5 +744,35 @@ mod tests {
         fs::write(proton.join("proton"), SCRIPT.replace("                steamdir,\n", "")).unwrap();
         set(config(&old, "", "0"));
         assert!(ok(true));
+    }
+}
+
+#[cfg(test)]
+mod fps_limit_tests {
+    use super::{mangohud_fps_limit, set_mangohud_fps_limit};
+    use crate::ctx::Ctx;
+    use std::fs;
+
+    #[test]
+    fn frame_rate_limit_in_mangohud_conf() {
+        let t = tempfile::tempdir().unwrap();
+        let ctx = Ctx::for_home(t.path());
+        let f = t.path().join(".config/MangoHud/MangoHud.conf");
+        // no MangoHud.conf: none read, and none made
+        assert_eq!(mangohud_fps_limit(&ctx), None);
+        assert!(set_mangohud_fps_limit(&ctx, 60).is_err());
+        assert!(!f.exists());
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(&f, "fps\nfps_limit_method=late\n").unwrap();
+        assert_eq!(mangohud_fps_limit(&ctx), Some(0));
+        set_mangohud_fps_limit(&ctx, 144).unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "fps\nfps_limit_method=late\nfps_limit=144\n");
+        assert_eq!(mangohud_fps_limit(&ctx), Some(144));
+        // a list for the toggle key keeps its other values
+        fs::write(&f, "fps_limit_method=late\nfps_limit = 160,120, 60\ngpu_stats\n").unwrap();
+        assert_eq!(mangohud_fps_limit(&ctx), Some(160));
+        set_mangohud_fps_limit(&ctx, 0).unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "fps_limit_method=late\nfps_limit=0,120,60\ngpu_stats\n");
+        assert_eq!(mangohud_fps_limit(&ctx), Some(0));
     }
 }

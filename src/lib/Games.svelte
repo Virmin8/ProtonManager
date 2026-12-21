@@ -4,6 +4,7 @@
   import { app, ALL_GAMES_NOTE, WRAP_NAMES, type Group, type Wrap } from "./state.svelte";
   import PendingWraps from "./PendingWraps.svelte";
   import { chips as upChips, fgChips, mlfgBlocker, optiscalerReason, rrChips, upgradePlan } from "./upscale";
+  import { capLabel, capOf } from "./fpscap";
 
   let search = $state("");
   let launcher = $state<"all" | "steam" | "heroic" | "pm">("all");
@@ -123,7 +124,31 @@
     else delete env.PROTON_MLFG_UPGRADE;
     return upgradePlan(app.upscalers[key(g)], b, env, app.ov?.system);
   }
-  const ncols = $derived(9 + (groupBy !== "launcher" ? 1 : 0) + (groupBy !== "proton" ? 1 : 0) + (app.mlfgGpu ? 1 : 0));
+
+  // MangoHud frame rate limit: MangoHud.conf's for every game, or the game's own (MANGOHUD_CONFIG)
+  const globalCap = $derived(app.ov?.mangohud_fps_limit ?? null);
+  const showCap = $derived(app.games.some((g) => app.wrapOn(g, "mangohud")));
+  const ncols = $derived(9 + (groupBy !== "launcher" ? 1 : 0) + (groupBy !== "proton" ? 1 : 0) + (app.mlfgGpu ? 1 : 0) + (showCap ? 1 : 0));
+  let capEdit = $state<string | null>(null);
+  let capDraft = $state("");
+  function editCap(g: Game) {
+    capEdit = key(g);
+    const own = capOf(g.env);
+    capDraft = own === null ? "" : String(own);
+  }
+  async function saveCap(g: Game) {
+    if (capEdit !== key(g)) return;
+    const v = capDraft.trim();
+    capEdit = null;
+    const n = v === "" ? null : Math.round(Number(v));
+    if (n !== null && (!Number.isFinite(n) || n < 0)) return app.flash("Enter a whole number of frames per second, or 0 for unlimited.", "bad");
+    if (n === capOf(g.env)) return;
+    await app.setFpsCap(g, n);
+  }
+  function focusSelect(el: HTMLInputElement) {
+    el.focus();
+    el.select();
+  }
 
   /** A game's launch settings (as its panel lists them): how many, and a tooltip listing them. */
   function chips(g: Game) {
@@ -303,6 +328,7 @@
                 <th scope="col" title="Frame generation the game ships, found from the DLLs in its folder">Frame Generation</th>
                 <th scope="col" title="Ray reconstruction (ML denoising for ray tracing) the game ships, found from the DLLs in its folder">Ray Reconstruction</th>
                 <th scope="col" class="c" title="MangoHud overlay (configured in Goverlay)">MangoHud</th>
+                {#if showCap}<th scope="col" class="c" title={`MangoHud frame rate limit. Every game with MangoHud on uses the global limit (${globalCap ? `${globalCap} FPS` : "none"}, set in Settings) unless it has its own. Click a value to change it.`}>FPS limit</th>{/if}
                 <th scope="col" class="c" title="Feral GameMode">GameMode</th>
                 <th scope="col" class="c optic" title="OptiScaler: replaces the game's upscaler with another (★ recommended for this PC)">OptiScaler</th>
                 {#if app.mlfgGpu}<th scope="col" class="c" title={`AMD's machine-learning frame generation in place of the game's FSR frame generation (PROTON_MLFG_UPGRADE). Detected GPU: RDNA ${app.mlfgGpu === 11 ? "3 (emulated and slower)" : "4"}.`}>ML FG</th>{/if}
@@ -349,7 +375,7 @@
                         </span>
                       </th>
                       {#if groupBy !== "launcher"}
-                        <td class="c"><span class="src" class:heroic={g.src === "heroic"} class:pm={g.src === "pm"}>{g.src === "pm" ? "In-house" : launcherName(g.src)}</span></td>
+                        <td class="c"><span class="src" class:heroic={g.src === "heroic"} class:pm={g.src === "pm"}>{g.src === "pm" ? "Proton Manager" : launcherName(g.src)}</span></td>
                       {/if}
                       {#if groupBy !== "proton"}
                         <td class="nowrap" title={g.tool_label}>{g.tool_label || "—"}{#if g.src === "steam" && !g.own_setting}<span class="small muted"> · default</span>{/if}</td>
@@ -379,6 +405,25 @@
                         </div>
                       </td>
                       <td class="c">{@render wrapSwitch(g, "mangohud", "")}</td>
+                      {#if showCap}
+                        {@const own = capOf(g.env)}
+                        <td class="c cap">
+                          {#if capEdit === key(g)}
+                            <input class="field capin mono" type="text" inputmode="numeric" placeholder={globalCap ? String(globalCap) : "None"} bind:value={capDraft}
+                              aria-label={`Frame rate limit for ${g.name}`} title="Enter a number of frames per second, 0 for unlimited, or leave empty to use the global limit"
+                              use:focusSelect onkeydown={(e) => { if (e.key === "Enter") saveCap(g); else if (e.key === "Escape") capEdit = null; }} onblur={() => saveCap(g)} />
+                          {:else if !app.wrapOn(g, "mangohud")}
+                            <span class="small muted" title={own === null ? "MangoHud is off for this game, so no frame rate limit applies" : `Own limit ${capLabel(own)}; it applies once MangoHud is on`}>—</span>
+                          {:else if own !== null}
+                            <span class="capv">
+                              <button class="capbtn own" disabled={app.busy} title={`${g.name} has its own limit (MANGOHUD_CONFIG). Click to change it.`} onclick={() => editCap(g)}>{capLabel(own)}</button>
+                              <button class="capx" disabled={app.busy} aria-label={`Use the global limit for ${g.name}`} title={`Use the global limit (${globalCap ? globalCap : "none"})`} onclick={() => app.setFpsCap(g, null)}>×</button>
+                            </span>
+                          {:else}
+                            <button class="capbtn" disabled={app.busy} title={`Global limit from MangoHud.conf. Click to set a limit for ${g.name} only.`} onclick={() => editCap(g)}>{globalCap ? globalCap : "None"}</button>
+                          {/if}
+                        </td>
+                      {/if}
                       <td class="c">{@render wrapSwitch(g, "gamemode", "")}</td>
                       <td class="c optic">
                         <span class="opti" class:starred={!!why}>
@@ -427,6 +472,14 @@
   .gt tr.grp th { border-right: 0; }
   .lcount { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--chip); color: var(--ink, #222); font-size: 12px; font-weight: 600; cursor: help; }
   .gt .optic { padding-left: 24px; padding-right: 24px; }
+  .gt .cap { min-width: 84px; }
+  .capbtn { border: 1px solid transparent; background: none; color: var(--muted); font: inherit; font-variant-numeric: tabular-nums; padding: 2px 8px; border-radius: 6px; cursor: pointer; }
+  .capbtn:hover:not(:disabled) { border-color: var(--line); background: var(--hover); color: var(--ink); }
+  .capbtn.own { color: var(--ink); font-weight: 600; background: var(--chip); }
+  .capv { display: inline-flex; align-items: center; gap: 2px; }
+  .capx { border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1; width: 18px; height: 18px; border-radius: 50%; cursor: pointer; }
+  .capx:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .capin { width: 72px; height: 26px; text-align: center; padding: 0 6px; }
   .up .arrow { margin-left: 2px; font-weight: 700; }
   /* the checkbox and title stay put while the table scrolls sideways */
   .gt .pin0, .gt .pin1 { position: sticky; z-index: 2; background: var(--panel); }

@@ -66,6 +66,8 @@ pub struct Overview {
     pub installing: bool,
     /// MangoHud is turned on for every game in ~/.config/environment.d (Goverlay's Global Enable).
     pub mangohud_global: bool,
+    /// The frame rate limit in MangoHud.conf (0: none); null when there is no MangoHud.conf.
+    pub mangohud_fps_limit: Option<u32>,
     /// GPU maker, Wayland and ntsync, for recommending Proton options.
     pub system: system::System,
     /// The Proton folder Heroic gives games it hasn't set up yet.
@@ -112,6 +114,7 @@ pub fn overview(ctx: &Ctx) -> Overview {
         sync_running: SYNC_RUNNING.load(Ordering::SeqCst),
         installing: INSTALLING.load(Ordering::SeqCst),
         mangohud_global: !games::global_mangohud_files(ctx).is_empty(),
+        mangohud_fps_limit: games::mangohud_fps_limit(ctx),
         system: system::detect(),
         heroic_default: if ctx.installed("heroic") { heroic::default_tool(ctx).map(|d| d.to_string_lossy().into_owned()) } else { None },
         installed: ["steam", "heroic", "lutris", "faugus"].into_iter().filter(|l| ctx.installed(l)).map(String::from).collect(),
@@ -140,6 +143,12 @@ fn start_theme() -> Option<String> {
 #[tauri::command]
 async fn disable_global_mangohud() -> CmdResult<usize> {
     games::disable_global_mangohud(&Ctx::from_env()).map_err(err)
+}
+
+/// The frame rate limit for every game with MangoHud on (0: none), in MangoHud.conf.
+#[tauri::command]
+async fn set_mangohud_fps_limit(limit: u32) -> CmdResult<()> {
+    games::set_mangohud_fps_limit(&Ctx::from_env(), limit).map_err(err)
 }
 
 #[tauri::command]
@@ -584,6 +593,7 @@ pub fn run_gui() {
             start_steam,
             start_heroic,
             disable_global_mangohud,
+            set_mangohud_fps_limit,
             set_build_defaults,
             set_global_option,
             upscalers,

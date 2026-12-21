@@ -3,7 +3,7 @@
 # Packages the binary built by the release workflow (it sits next to this file there):
 # nothing is compiled here.
 pkgname=proton-manager
-pkgver=1.8.1
+pkgver=1.8.2
 pkgrel=1
 pkgdesc='Install Proton builds, run and manage your games (Steam, Heroic, Lutris, Faugus and your own), and keep their prefixes updated'
 arch=(x86_64)
@@ -14,7 +14,7 @@ depends=(webkit2gtk-4.1 gtk3 libayatana-appindicator libsoup3 glib2 cairo pango 
 optdepends=('umu-launcher: play games in Proton Manager itself (umu-run)'
             'xorg-server-xvfb: update prefixes without a window flashing up'
             'libnotify: a notification for each updated game'
-            'mangohud: the per-game MangoHud toggle'
+            'mangohud: the per-game MangoHud toggle and frame rate limit'
             'gamemode: the per-game GameMode toggle')
 options=(!strip !debug)
 install=proton-manager.install

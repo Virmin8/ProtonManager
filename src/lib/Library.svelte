@@ -113,7 +113,7 @@
       <div class="seg" role="group" aria-label="Show">
         <button class:on={show === "all"} onclick={() => (show = "all")}>All <span>{games.length}</span></button>
         {#if app.has("steam")}<button class:on={show === "steam"} onclick={() => (show = "steam")}>Steam <span>{games.filter((g) => g.src === "steam").length}</span></button>{/if}
-        <button class:on={show === "pm"} onclick={() => (show = "pm")}>In-house <span>{games.filter((g) => g.src === "pm").length}</span></button>
+        <button class:on={show === "pm"} onclick={() => (show = "pm")}>Proton Manager <span>{games.filter((g) => g.src === "pm").length}</span></button>
       </div>
       <span class="grow"></span>
       <label class="search"><input type="search" placeholder="Search games" bind:value={search} aria-label="Search games" /></label>
@@ -139,7 +139,7 @@
                 <img src={convertFileSrc(art(g))} alt="" loading="lazy" onerror={() => (broken = new Set([...broken, art(g)]))} />
               {:else}<span class="letter" aria-hidden="true">{g.name.slice(0, 1)}</span>{/if}
               {#if isRunning(g)}<span class="badge run">Running</span>{/if}
-              <span class="badge src" class:steam={g.src === "steam"}>{g.src === "steam" ? "Steam" : "In-house"}</span>
+              <span class="badge src" class:steam={g.src === "steam"}>{g.src === "steam" ? "Steam" : "Proton Manager"}</span>
               <ProtonDb rating={app.ratings[key(g)]} overlay />
               <Scs status={app.scs[key(g)]} overlay />
             </button>
@@ -172,7 +172,7 @@
                   {#if isRunning(g)}<span class="pill info"><span class="dot"></span>Running</span>{/if}
                 </span>
               </th>
-              <td><span class="srcchip" class:steam={g.src === "steam"}>{g.src === "steam" ? "Steam" : "In-house"}</span></td>
+              <td><span class="srcchip" class:steam={g.src === "steam"}>{g.src === "steam" ? "Steam" : "Proton Manager"}</span></td>
               <td class="muted">{g.tool_label || "—"}</td>
               <td>{#if app.ratings[key(g)]}<ProtonDb rating={app.ratings[key(g)]} />{:else}<span class="muted">—</span>{/if}</td>
               {#if hasScs}<td>{#if app.scs[key(g)]}<Scs status={app.scs[key(g)]} />{:else}<span class="muted">—</span>{/if}</td>{/if}
