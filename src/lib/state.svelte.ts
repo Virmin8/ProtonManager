@@ -294,11 +294,20 @@ class AppState {
     }, 250);
   }
 
-  /** Check whether anything changed on disk since the last refresh, and refresh if so. */
+  #scsAt = 0;
+
+  /** Check whether anything changed on disk since the last refresh, and refresh if so. SCSKiller's
+   * verdicts (a compile starting or finishing, a driver update) are read again every 10 seconds. */
   async checkChanged() {
     try {
       const s = await api.changesStamp();
-      if (s !== this.stamp) await this.refresh();
+      if (s !== this.stamp) {
+        this.#scsAt = Date.now();
+        await this.refresh();
+      } else if (Date.now() - this.#scsAt >= 10_000) {
+        this.#scsAt = Date.now();
+        this.scs = await api.scskillerStatus();
+      }
     } catch {
       // only a check
     }

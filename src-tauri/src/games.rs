@@ -19,7 +19,7 @@ pub struct Target {
     pub id: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Game {
     pub src: String,
     pub id: String,

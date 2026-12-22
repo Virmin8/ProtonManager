@@ -192,7 +192,7 @@ export interface RolledBack { ok: boolean; text: string }
 /** SCSKiller's verdict on a game. */
 /** What a game had when it last started from Proton Manager, read from its own program. */
 export interface LaunchSeen { at: number; process: string; expected: Record<string, string>; got: Record<string, string>; gamemode: boolean | null; radv: string }
-export interface ScsStatus { state: "compiled" | "ready" | "recording" | "unsupported"; reason: string; compiled_at: string }
+export interface ScsStatus { state: "compiled" | "ready" | "compiling" | "recording" | "unsupported"; reason: string; compiled_at: string }
 export interface StorageItem {
   kind: "prefix" | "steam" | "leftover" | "shortcut" | "build" | "installers" | "backups";
   name: string;

@@ -405,8 +405,8 @@ pub fn faugus_set_prefix(ctx: &Ctx, id: &str, prefix: &Path) -> Result<()> {
     write_atomic(&f, serde_json::to_string_pretty(&v)?.as_bytes())
 }
 
-/// SCSKiller's verdict on a game: "compiled", "ready" (to compile), "recording" (needs a recording
-/// first) or "unsupported", with its reason.
+/// SCSKiller's verdict on a game: "compiled", "ready" (to compile), "compiling" (now), "recording"
+/// (needs a recording first) or "unsupported", with its reason.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ScsStatus {
     pub state: String,
@@ -415,12 +415,21 @@ pub struct ScsStatus {
     pub compiled_at: String,
 }
 
-/// SCSKiller's verdicts, by our "src:id" key, read from its last check (scan.json) and each game's
-/// state; empty when SCSKiller isn't installed. Its files are only read.
+/// SCSKiller's verdicts, by our "src:id" key; empty when SCSKiller isn't installed. Its files are
+/// only read. Its own verdict (games.json: Warmed, Stale after a driver or game update, …) comes
+/// first; a game it doesn't list there yet falls back to its last check (scan.json) and the game's
+/// state, compared with the current driver.
 pub fn scskiller_status(ctx: &Ctx, games: &[crate::games::Game]) -> std::collections::HashMap<String, ScsStatus> {
     let mut out = std::collections::HashMap::new();
     let data = ctx.home.join(".local/share/SCSKiller");
-    let Some(scan) = read_lossy(&data.join("scan.json")).and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return out };
+    let json = |p: PathBuf| read_lossy(&p).and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    let scan = json(data.join("scan.json")).unwrap_or(Value::Null);
+    let list = json(data.join("games.json")).unwrap_or(Value::Null);
+    let driver = list.get("Driver").and_then(Value::as_str).unwrap_or("");
+    let verdicts: std::collections::HashMap<&str, &Value> =
+        list.get("Games").and_then(Value::as_array).into_iter().flatten().filter_map(|e| Some((e.get("Game")?.get("Id")?.as_str()?, e))).collect();
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
+    let busy = if ctx.check_running { scskiller_compiling() } else { Default::default() };
     for g in games {
         let keys: Vec<String> = match g.src.as_str() {
             "pm" => vec![format!("faugus:{}", faugus_id(&g.id))],
@@ -428,25 +437,77 @@ pub fn scskiller_status(ctx: &Ctx, games: &[crate::games::Game]) -> std::collect
             "heroic" => ["heroic", "epic", "gog", "amazon"].iter().map(|p| format!("{p}:{}", g.id)).collect(),
             _ => vec![],
         };
-        let Some((key, check)) = keys.iter().find_map(|k| scan.get(k).and_then(|e| e.get("Check")).map(|c| (k, c))) else { continue };
-        let readiness = check.get("Readiness").and_then(Value::as_str).unwrap_or("");
-        let reason = check.get("Reason").and_then(Value::as_str).unwrap_or("").to_string();
-        let state = read_lossy(&data.join("games").join(key.replace(':', "_")).join("state.json")).and_then(|t| serde_json::from_str::<Value>(&t).ok());
-        let field = |k: &str| state.as_ref().and_then(|s| s.get(k)).cloned().unwrap_or(Value::Null);
-        let compiled_at = field("WarmedAt").as_str().unwrap_or("").to_string();
-        let plan = field("PlanVersion").as_i64().unwrap_or(0);
-        let current =
-            !compiled_at.is_empty() && plan > 0 && field("WarmedPlanVersion").as_i64() == Some(plan) && field("WarmedIndexHash") == field("IndexContentHash");
-        let s = match readiness {
-            "Ready" if current => "compiled",
-            "Ready" => "ready",
-            "NeedsRecording" => "recording",
-            "Unsupported" => "unsupported",
-            _ => continue,
+        let check = |k: &str| scan.get(k).and_then(|e| e.get("Check"));
+        let status = if let Some((key, v)) = keys.iter().find_map(|k| verdicts.get(k.as_str()).map(|v| (k, *v))) {
+            let s = match v.get("Status").and_then(Value::as_str).unwrap_or("") {
+                "" => continue,
+                "Warmed" => "compiled",
+                "NeedsRecording" => "recording",
+                "Unsupported" => "unsupported",
+                // Stale (driver or game changed) and anything else still to do
+                _ => "ready",
+            };
+            // "warmed for driver …" says nothing new: keep the check's reason for a compiled game
+            let reason = if s == "compiled" { text(check(key).and_then(|c| c.get("Reason"))) } else { text(v.get("StatusReason")) };
+            ScsStatus { state: s.into(), reason, compiled_at: text(v.get("WarmedAt")) }
+        } else {
+            let Some((key, check)) = keys.iter().find_map(|k| check(k).map(|c| (k, c))) else { continue };
+            let state = json(data.join("games").join(key.replace(':', "_")).join("state.json"));
+            let field = |k: &str| state.as_ref().and_then(|s| s.get(k)).cloned().unwrap_or(Value::Null);
+            let compiled_at = text(Some(&field("WarmedAt")));
+            let plan = field("PlanVersion").as_i64().unwrap_or(0);
+            let warmed_on = text(Some(&field("WarmedDriverId")));
+            let same_driver = driver.is_empty() || warmed_on.is_empty() || warmed_on == driver;
+            let current = !compiled_at.is_empty()
+                && plan > 0
+                && field("WarmedPlanVersion").as_i64() == Some(plan)
+                && field("WarmedIndexHash") == field("IndexContentHash")
+                && same_driver;
+            let mut reason = text(check.get("Reason"));
+            let s = match check.get("Readiness").and_then(Value::as_str).unwrap_or("") {
+                "Ready" if current => "compiled",
+                "Ready" => {
+                    if !same_driver {
+                        reason = "the graphics driver changed since the last compile".into();
+                    }
+                    "ready"
+                }
+                "NeedsRecording" => "recording",
+                "Unsupported" => "unsupported",
+                _ => continue,
+            };
+            ScsStatus { state: s.into(), reason, compiled_at }
         };
-        out.insert(format!("{}:{}", g.src, g.id), ScsStatus { state: s.into(), reason, compiled_at });
+        let mut status = status;
+        if keys.iter().any(|k| busy.contains(&k.replace(':', "_"))) {
+            status.state = "compiling".into();
+            status.reason = String::new();
+        }
+        out.insert(format!("{}:{}", g.src, g.id), status);
     }
     out
+}
+
+/// The games SCSKiller is compiling now, by its folder name (games/<name>): each compile runs
+/// scskiller_warm.exe with the game's work folder, X:\.local\share\SCSKiller\games\<name>\work.
+fn scskiller_compiling() -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for e in fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Ok(cmd) = fs::read(e.path().join("cmdline")) else { continue };
+        let args: Vec<String> = cmd.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+        if let Some(name) = warm_target(&args) {
+            out.insert(name);
+        }
+    }
+    out
+}
+
+/// The game folder a scskiller_warm.exe command line works on.
+fn warm_target(args: &[String]) -> Option<String> {
+    let at = args.iter().position(|a| a.to_ascii_lowercase().ends_with("scskiller_warm.exe"))?;
+    let work = args.get(at + 1)?.replace('\\', "/");
+    let (_, rest) = work.split_once("/SCSKiller/games/")?;
+    rest.split('/').next().filter(|n| !n.is_empty()).map(str::to_string)
 }
 
 #[cfg(test)]
@@ -699,5 +760,50 @@ mod tests {
         let e = |k: &str, v: &str| (k.to_string(), v.to_string());
         assert_eq!(env_words(&[e("A", "1"), e("B", "it's"), e("C", "a b"), e("D", "it's \"x\"")]), "A=1 B=\"it's\" C='a b'");
         assert_eq!(env_words(&[e("E", "")]), "E=''");
+    }
+    #[test]
+    fn scskiller_verdicts_follow_its_own_list() {
+        let (t, ctx) = home();
+        let data = t.path().join(".local/share/SCSKiller");
+        let game = |src: &str, id: &str| crate::games::Game { src: src.into(), id: id.into(), ..Default::default() };
+        let games = [game("pm", "stellar-blade"), game("steam", "10"), game("steam", "20"), game("steam", "30")];
+        // not installed: nothing
+        assert!(scskiller_status(&ctx, &games).is_empty());
+        fs::create_dir_all(data.join("games/steam_30")).unwrap();
+        let driver = "1002:7550:00000000:26.3.3 (1b0761af)";
+        let entry = |id: &str, status: &str, reason: &str| serde_json::json!({"Game": {"Id": id}, "Status": status, "StatusReason": reason, "WarmedAt": "2026-12-20T21:51:33+02:00"});
+        let list = serde_json::json!({"Driver": driver, "Games": [
+            entry("faugus:proton-manager.stellar-blade", "Stale", "driver changed: 26.3.2 (73aee136) -> 26.3.3 (1b0761af)"),
+            entry("steam:10", "Warmed", "warmed for driver 26.3.3 (1b0761af)"),
+            entry("steam:20", "NeedsRecording", "turn on recording"),
+        ]});
+        fs::write(data.join("games.json"), list.to_string()).unwrap();
+        let ready = serde_json::json!({"Check": {"Readiness": "Ready", "Reason": "planned from a recording"}});
+        fs::write(data.join("scan.json"), serde_json::json!({"steam:10": ready, "steam:30": ready}).to_string()).unwrap();
+        // steam:30 is not in the list yet: its state, compiled on the previous driver
+        let state = |on: &str| serde_json::json!({"WarmedAt": "2026-12-20", "PlanVersion": 66, "WarmedPlanVersion": 66, "IndexContentHash": "a", "WarmedIndexHash": "a", "WarmedDriverId": on});
+        fs::write(data.join("games/steam_30/state.json"), state("1002:7550:00000000:26.3.2 (73aee136)").to_string()).unwrap();
+        let s = scskiller_status(&ctx, &games);
+        let of = |k: &str| (s[k].state.clone(), s[k].reason.clone());
+        assert_eq!(of("pm:stellar-blade"), ("ready".into(), "driver changed: 26.3.2 (73aee136) -> 26.3.3 (1b0761af)".into()));
+        assert_eq!(s["pm:stellar-blade"].compiled_at, "2026-12-20T21:51:33+02:00");
+        assert_eq!(of("steam:10"), ("compiled".into(), "planned from a recording".into()));
+        assert_eq!(of("steam:20"), ("recording".into(), "turn on recording".into()));
+        assert_eq!(of("steam:30"), ("ready".into(), "the graphics driver changed since the last compile".into()));
+        fs::write(data.join("games/steam_30/state.json"), state(driver).to_string()).unwrap();
+        assert_eq!(scskiller_status(&ctx, &games)["steam:30"].state, "compiled");
+    }
+
+    #[test]
+    fn tells_which_game_scskiller_compiles() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let warm = r"X:\.local\share\SCSKiller\native\5606bc96\scskiller_warm.exe";
+        let work = r"X:\.local\share\SCSKiller\games\faugus_proton-manager.stellar-blade\work";
+        let name = Some("faugus_proton-manager.stellar-blade");
+        assert_eq!(warm_target(&args(&[warm, work, "SB-Win64-Shipping.exe", "--threads", "8"])).as_deref(), name);
+        // Steam's wrapper around it says the same; other programs say nothing
+        assert_eq!(warm_target(&args(&[r"c:\windows\system32\steam.exe", warm, work])).as_deref(), name);
+        assert_eq!(warm_target(&args(&["proton", "run", "game.exe", work])), None);
+        assert_eq!(warm_target(&args(&[warm])), None);
     }
 }

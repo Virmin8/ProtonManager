@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.8.5] - 2026-12-22 — SCSKiller status after a driver update
+
+- **Shaders after a driver update.** A game whose shaders SCSKiller compiled on an older graphics driver
+  showed "Shaders ✓". It now shows "Shaders to compile", with SCSKiller's reason (for example "driver
+  changed: 26.3.2 -> 26.3.3"). Proton Manager now reads SCSKiller's own verdict on each game, and falls
+  back to its own check, which now compares the driver, for games SCSKiller has not listed yet.
+- **Compiling shaders.** A game SCSKiller is compiling now shows "Compiling shaders".
+- The SCSKiller badges update every 10 seconds while the window is open.
+
 ## [1.8.4] - 2026-12-22 — Sound device for games
 
 - **Sound while playing** (Settings). Choose a sound device and one of its profiles, for example
