@@ -257,6 +257,14 @@ export interface Build {
 
 export interface Installed { source: string | null; latest: boolean; /** "" when unknown */ variant: string; tag: string; /** For families with several variants: its name, or "variant unknown" */ variant_label: string | null }
 
+export interface AudioCard {
+  name: string;
+  description: string;
+  /** The profile in use now */
+  active: string;
+  profiles: { name: string; description: string; available: boolean }[];
+}
+
 export interface Settings {
   hide_wineboot: boolean;
   notify: boolean;
@@ -264,6 +272,8 @@ export interface Settings {
   settle: number;
   /** Each game of Proton Manager's keeps its own Mesa shader cache */
   own_shader_cache: boolean;
+  /** Sound device and profile while a game runs; null: off */
+  game_audio: { card: string; profile: string } | null;
   build_defaults: Record<string, Record<string, string>>;
   global_options: Record<string, { value: string; any: boolean }>;
   presets: Record<string, LaunchChange>;
@@ -338,6 +348,8 @@ export const api = {
   startHeroic: () => invoke<void>("start_heroic"),
   disableGlobalMangohud: () => invoke<number>("disable_global_mangohud"),
   setMangohudFpsLimit: (limit: number) => invoke<void>("set_mangohud_fps_limit", { limit }),
+  audioCards: () => invoke<AudioCard[]>("audio_cards"),
+  setGameAudio: (card: string, profile: string) => invoke<Settings>("set_game_audio", { card, profile }),
   appUpdate: (force = false) => invoke<AppUpdate>("app_update", { force }),
   restartApp: () => invoke<void>("restart_app"),
   setBuildDefaults: (name: string, dir: string, vars: Record<string, string>) => invoke<void>("set_build_defaults", { name, dir, vars }),

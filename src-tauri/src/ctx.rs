@@ -196,6 +196,8 @@ pub struct Settings {
     pub proton_ini: BTreeMap<String, String>,
     /// Give each of Proton Manager's games its own Mesa shader cache (library::own_cache_env).
     pub own_shader_cache: bool,
+    /// Sound card profile while a game runs (e.g. HDMI 5.1); None: off (audio::watch).
+    pub game_audio: Option<crate::audio::GameAudio>,
     /// Anything else in the file (kept as is).
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
@@ -215,6 +217,7 @@ impl Default for Settings {
             skipped: Vec::new(),
             proton_ini: BTreeMap::new(),
             own_shader_cache: false,
+            game_audio: None,
             other: BTreeMap::new(),
         }
     }

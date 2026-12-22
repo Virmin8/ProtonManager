@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { api, type LibPrefs, type ServiceStatus } from "./api";
+  import { api, type AudioCard, type LibPrefs, type ServiceStatus } from "./api";
   import { app } from "./state.svelte";
   import BackupSettings from "./BackupSettings.svelte";
   import Storage from "./Storage.svelte";
@@ -19,7 +19,35 @@
     "proton-manager-update.timer": ["Keep Latest builds updated", "Checks every hour, updates the Latest folders in place, then updates prefixes."],
   };
 
+  // Sound while playing: a device and profile games get, put back when the last game closes
+  let cards = $state<AudioCard[]>([]);
+  const gameAudio = $derived(app.ov?.settings.game_audio ?? null);
+  let audioCard = $state("");
+  $effect(() => {
+    audioCard = gameAudio?.card ?? "";
+  });
+  const chosenCard = $derived(cards.find((c) => c.name === audioCard));
+  async function setGameAudio(card: string, profile: string) {
+    try {
+      await api.setGameAudio(card, profile);
+      const c = cards.find((x) => x.name === card);
+      app.note(card ? `While a game runs: ${c?.description ?? card}, ${c?.profiles.find((p) => p.name === profile)?.description ?? profile}` : "Sound device switching for games turned off", "ok");
+    } catch (e) {
+      app.fail(e);
+    }
+    await app.refresh();
+  }
+  function pickCard(card: string) {
+    audioCard = card;
+    if (!card) return setGameAudio("", "");
+    // keep the profile when it exists on the new device, else wait for one to be chosen
+    const c = cards.find((x) => x.name === card);
+    const p = c?.profiles.find((x) => x.name === gameAudio?.profile);
+    if (p) setGameAudio(card, p.name);
+  }
+
   async function load() {
+    api.audioCards().then((c) => (cards = c)).catch(() => (cards = []));
     try {
       st = await api.serviceStatus();
     } catch (e) {
@@ -229,6 +257,28 @@
     </section>
   {/if}
 
+  {#if cards.length}
+    <section class="card" aria-labelledby="snd-h">
+      <header class="sec-head"><div class="col" style="gap:4px"><h2 id="snd-h">Sound while playing</h2><p class="small muted">While any game runs, from any launcher, sound goes to this device on this profile. When the last game closes, the previous device and profile are restored. Proton Manager must be running, for example in the tray.</p></div></header>
+      <label class="sec-row">
+        <span class="txt"><span class="lbl">Device</span><span class="small muted">Off leaves the sound as it is</span></span>
+        <select class="field sndsel" value={audioCard} onchange={(e) => pickCard(e.currentTarget.value)}>
+          <option value="">Off</option>
+          {#each cards as c (c.name)}<option value={c.name}>{c.description}</option>{/each}
+        </select>
+      </label>
+      {#if chosenCard}
+        <label class="sec-row">
+          <span class="txt"><span class="lbl">Profile</span><span class="small muted">{gameAudio?.card === chosenCard.name ? `In use now: ${chosenCard.profiles.find((p) => p.name === chosenCard.active)?.description ?? chosenCard.active}` : "Choose the profile games get, for example Digital Surround 5.1"}</span></span>
+          <select class="field sndsel" value={gameAudio?.card === chosenCard.name ? gameAudio.profile : ""} onchange={(e) => setGameAudio(chosenCard.name, e.currentTarget.value)}>
+            {#if gameAudio?.card !== chosenCard.name}<option value="" disabled>Choose a profile</option>{/if}
+            {#each chosenCard.profiles as p (p.name)}<option value={p.name}>{p.description}{p.available ? "" : " (not connected)"}</option>{/each}
+          </select>
+        </label>
+      {/if}
+    </section>
+  {/if}
+
   {#if app.lib?.games.length}<BackupSettings />{/if}
 
   <Storage />
@@ -394,6 +444,7 @@
   .rootin { width: min(320px, 100%); }
   .keyrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .keyin { width: min(230px, 100%); }
+  .sndsel { width: min(340px, 100%); }
   .fpsrow { gap: 8px; align-items: center; }
   .fpsin { width: 96px; text-align: center; }
 </style>

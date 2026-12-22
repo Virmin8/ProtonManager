@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.8.4] - 2026-12-22 — Sound device for games
+
+- **Sound while playing** (Settings). Choose a sound device and one of its profiles, for example
+  HDMI with Digital Surround 5.1. While any game runs (Steam, Proton Manager, or Heroic, Lutris and
+  Faugus games started through umu), sound goes to that device on that profile. When the last game
+  closes, the previous device and profile are restored, for example stereo for videos. Proton
+  Manager must be running, for example in the tray. A switch interrupted by a crash is undone at the
+  next start. Shown only when pactl is installed.
+
 ## [1.8.3] - 2026-12-21 — MangoHud and GameMode only when installed
 
 - **MangoHud and GameMode are only shown when they are installed**, like the launcher

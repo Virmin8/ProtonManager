@@ -1,3 +1,4 @@
+pub mod audio;
 pub mod builds;
 pub mod ctx;
 pub mod games;
@@ -150,6 +151,23 @@ fn start_theme() -> Option<String> {
 #[tauri::command]
 async fn disable_global_mangohud() -> CmdResult<usize> {
     games::disable_global_mangohud(&Ctx::from_env()).map_err(err)
+}
+
+/// Sound cards and their output profiles; empty when pactl is not installed.
+#[tauri::command]
+async fn audio_cards() -> Vec<audio::Card> {
+    if audio::available() { audio::cards() } else { Vec::new() }
+}
+
+/// The sound card profile games get (empty card: off). Turning it off during a game still puts the
+/// sound back when the game closes.
+#[tauri::command]
+async fn set_game_audio(card: String, profile: String) -> CmdResult<Settings> {
+    let ctx = Ctx::from_env();
+    let mut s = Settings::load(&ctx);
+    s.game_audio = (!card.is_empty() && !profile.is_empty()).then_some(audio::GameAudio { card, profile });
+    s.save(&ctx).map_err(err)?;
+    Ok(s)
 }
 
 /// The frame rate limit for every game with MangoHud on (0: none), in MangoHud.conf.
@@ -601,6 +619,8 @@ pub fn run_gui() {
             start_heroic,
             disable_global_mangohud,
             set_mangohud_fps_limit,
+            audio_cards,
+            set_game_audio,
             set_build_defaults,
             set_global_option,
             upscalers,
@@ -655,6 +675,10 @@ pub fn run_gui() {
             // The window starts hidden (tauri.conf.json): shown here unless it starts in the tray.
             let prefs = library::Library::load(&Ctx::from_env()).prefs;
             adopt_running(app.handle());
+            // surround sound while a game runs (not from test copies, which share the real sound server)
+            if std::env::var_os("PM_START").is_none() && std::env::var_os("PM_THEME").is_none() {
+                audio::watch();
+            }
             std::thread::spawn(|| {
                 let ctx = Ctx::from_env();
                 library::prune(&ctx);
