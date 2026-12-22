@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.8.6] - 2026-12-22 — Shader caches
+
+- **Shader cache in Game settings** (Proton Manager's and Steam's games). Lists the game's compiled
+  shaders for each graphics driver, named by Mesa version and marked "Current driver" or "Older
+  driver". Also lists Proton's caches and, in one "In-game caches" row, the caches the game makes
+  itself (Unreal's .ushaderprecache, vkd3d-proton.cache, …). Each can be removed with one click;
+  "Remove older drivers' shaders" removes every older set. Only listed files can be removed, so a save
+  never can.
+- **Clear shader caches after a graphics driver update** (Settings, off by default). For Proton
+  Manager's games, in-game caches from before the update are removed, so each game compiles its
+  shaders again for the new driver on its compile screen instead of stuttering while playing. Shaders
+  compiled for the old driver are removed once the game has shaders for the new one. Checked every hour.
+- **SCSKiller badge:** a game SCSKiller lists as compiled but whose shaders were removed now shows
+  "Shaders to compile", because SCSKiller doesn't notice the removal.
+- **Store page** button for games matched to a Steam game: opens the page in the Steam app.
+- **Launch check:** WINEDLLOVERRIDES no longer shows as failed when Proton adds its own overrides to
+  the game's.
+
 ## [1.8.5] - 2026-12-22 — SCSKiller status after a driver update
 
 - **Shaders after a driver update.** A game whose shaders SCSKiller compiled on an older graphics driver

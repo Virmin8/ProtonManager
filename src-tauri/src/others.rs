@@ -430,6 +430,7 @@ pub fn scskiller_status(ctx: &Ctx, games: &[crate::games::Game]) -> std::collect
         list.get("Games").and_then(Value::as_array).into_iter().flatten().filter_map(|e| Some((e.get("Game")?.get("Id")?.as_str()?, e))).collect();
     let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
     let busy = if ctx.check_running { scskiller_compiling() } else { Default::default() };
+    let mesa = if ctx.check_installed { crate::shadercache::mesa_versions() } else { Vec::new() };
     for g in games {
         let keys: Vec<String> = match g.src.as_str() {
             "pm" => vec![format!("faugus:{}", faugus_id(&g.id))],
@@ -479,6 +480,12 @@ pub fn scskiller_status(ctx: &Ctx, games: &[crate::games::Game]) -> std::collect
             ScsStatus { state: s.into(), reason, compiled_at }
         };
         let mut status = status;
+        // SCSKiller only reads its own records: shaders removed since (by hand, or after a driver
+        // update) still count as compiled there
+        if status.state == "compiled" && crate::shadercache::has_current_set(ctx, g, &mesa) == Some(false) {
+            status.state = "ready".into();
+            status.reason = "the compiled shaders were removed. SCSKiller doesn't notice: compile the game again there".into();
+        }
         if keys.iter().any(|k| busy.contains(&k.replace(':', "_"))) {
             status.state = "compiling".into();
             status.reason = String::new();
@@ -792,6 +799,18 @@ mod tests {
         assert_eq!(of("steam:30"), ("ready".into(), "the graphics driver changed since the last compile".into()));
         fs::write(data.join("games/steam_30/state.json"), state(driver).to_string()).unwrap();
         assert_eq!(scskiller_status(&ctx, &games)["steam:30"].state, "compiled");
+        // compiled by SCSKiller's records, but the shaders are gone from the game's cache folder
+        let mut list = list;
+        list["Games"].as_array_mut().unwrap().push(entry("faugus:proton-manager.control", "Warmed", "warmed for driver 26.3.3"));
+        fs::write(data.join("games.json"), list.to_string()).unwrap();
+        let control = [game("pm", "control")];
+        let s = scskiller_status(&ctx, &control);
+        assert_eq!(s["pm:control"].state, "ready");
+        assert!(s["pm:control"].reason.starts_with("the compiled shaders were removed"));
+        let set = crate::library::shader_cache_dir(&ctx, "control").join("mesa_shader_cache_sf/1b0761afc50c12ce360cdb44d0b9844e/RADV");
+        fs::create_dir_all(&set).unwrap();
+        fs::write(set.join("foz_cache.foz"), [1u8; 64]).unwrap();
+        assert_eq!(scskiller_status(&ctx, &control)["pm:control"].state, "compiled");
     }
 
     #[test]

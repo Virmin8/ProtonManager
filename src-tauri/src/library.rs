@@ -2070,10 +2070,19 @@ pub fn record_play(ctx: &Ctx, id: &str, started: u64, ended: u64) -> Result<()> 
 
 /// Start a Steam game through the Steam client (which opens Steam first if it's closed).
 pub fn steam_command(appid: &str) -> Result<Command> {
-    if !appid.chars().all(|c| c.is_ascii_digit()) {
+    steam_url(appid, "rungameid")
+}
+
+/// Open a game's store page in the Steam client.
+pub fn steam_store_command(appid: &str) -> Result<Command> {
+    steam_url(appid, "store")
+}
+
+fn steam_url(appid: &str, what: &str) -> Result<Command> {
+    if appid.is_empty() || !appid.chars().all(|c| c.is_ascii_digit()) {
         bail!("{appid:?} is not a Steam app ID");
     }
-    let url = format!("steam://rungameid/{appid}");
+    let url = format!("steam://{what}/{appid}");
     let mut cmd = if which("steam").is_some() {
         let mut c = Command::new("steam");
         c.arg(url);

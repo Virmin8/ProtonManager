@@ -1,13 +1,14 @@
 <script lang="ts">
   // One game's settings, opened from the library: Proton, launch options, switches, and for
   // Proton Manager's own games their program, prefix and cover.
+  import { untrack } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
   import ProtonDb from "./ProtonDb.svelte";
   import Scs from "./Scs.svelte";
   import PendingWraps from "./PendingWraps.svelte";
-  import { api, bytes, key, type LaunchSeen, type GameSnapshot, type Backup, type CoverOption, type SteamApp, type Game, type LibGame, type Target } from "./api";
+  import { api, bytes, key, type LaunchSeen, type GameSnapshot, type Backup, type ShaderCache, type CoverOption, type SteamApp, type Game, type LibGame, type Target } from "./api";
   import { app, offValue, ALL_GAMES_NOTE, WRAP_NAMES, type AskOption, type Wrap } from "./state.svelte";
 
   let { game: g, lib, onclose }: { game: Game; lib: LibGame | undefined; onclose: () => void } = $props();
@@ -28,8 +29,31 @@
     const un = api.onLaunchSeen((which) => { if (which === k) load(); });
     return () => { gone = true; un.then((f) => f()); };
   });
+  /** "a,b=n,b;c=d" as dll → mode. */
+  const overrides = (v: string) => {
+    const m = new Map<string, string>();
+    for (const part of v.split(";")) {
+      const [dlls, mode = ""] = part.split("=");
+      for (const d of dlls.split(",")) if (d.trim()) m.set(d.trim().toLowerCase(), mode.trim());
+    }
+    return m;
+  };
+  /** Whether an option reached the game. Proton adds its own DLL overrides to the game's, so for
+   * WINEDLLOVERRIDES each one set has to be there, not the whole value. */
+  const reached = (k: string, want: string, got: string | undefined) => {
+    if (got === undefined) return false;
+    if (got === want) return true;
+    if (k !== "WINEDLLOVERRIDES") return false;
+    const had = overrides(got);
+    return [...overrides(want)].every(([d, mode]) => had.get(d) === mode);
+  };
   const seenRows = $derived(
-    seen ? Object.entries(seen.expected).map(([k, want]) => ({ k, want, got: seen!.got[k] as string | undefined })) : [],
+    seen
+      ? Object.entries(seen.expected).map(([k, want]) => {
+          const got = seen!.got[k] as string | undefined;
+          return { k, want, got, ok: reached(k, want, got) };
+        })
+      : [],
   );
   /** The options now aren't the ones that launch was checked against. */
   const seenStale = $derived.by(() => {
@@ -279,6 +303,44 @@
 
   const mb = (n: number) => (n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(n / (1 << 20)))} MB`);
 
+  // Shader caches (each driver's Mesa set, Proton's, the game's own), to remove one by one.
+  let caches = $state<ShaderCache[] | null>(null);
+  let removingCache = $state("");
+  const cacheKey = $derived(key(g));
+  $effect(() => {
+    // only when another game is opened: refreshes hand the panel a new game object every few seconds
+    const k = cacheKey;
+    const [src, id] = untrack(() => [g.src, g.id]);
+    caches = null;
+    api.shaderCaches({ src, id }).then((c) => { if (cacheKey === k) caches = c; }).catch(() => { if (cacheKey === k) caches = []; });
+  });
+  const inGame = $derived((caches ?? []).filter((c) => c.kind === "game"));
+  const olderSets = $derived((caches ?? []).filter((c) => c.kind === "driver" && !c.current));
+  const day = (s: number) => new Date(s * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+  async function removeCaches(list: ShaderCache[], title: string) {
+    const size = list.reduce((n, c) => n + c.size, 0);
+    const why = list.every((c) => c.kind === "driver" && !c.current)
+      ? "They were compiled for an older graphics driver, which no longer uses them."
+      : list.some((c) => c.kind === "game")
+        ? "The game compiles its shaders again the next time it starts, on its shader compiling screen if it has one. After a graphics driver update this fills the new driver's cache before you play, instead of stuttering while playing."
+        : list.some((c) => c.kind === "driver")
+          ? "The game compiles them again while it runs, so it may stutter at first. SCSKiller can compile them again."
+          : "Proton makes it again when the game runs.";
+    if (!(await app.confirm(title, `This frees ${mb(size)}. ${why}`, "Remove"))) return;
+    const k = cacheKey;
+    removingCache = list[0].paths[0];
+    try {
+      await api.removeShaderCache({ src: g.src, id: g.id }, list.flatMap((c) => c.paths));
+      app.note(`Removed ${mb(size)} of ${g.name}'s shader caches`, "ok");
+    } catch (e) {
+      app.fail(e);
+    } finally {
+      removingCache = "";
+      if (cacheKey === k) caches = await api.shaderCaches({ src: g.src, id: g.id }).catch(() => []);
+    }
+  }
+
   // Prefix backups, listed when a game of Proton Manager's is opened.
   let backups = $state<Backup[] | null>(null);
   const busyHere = $derived(!!app.prefixJob && app.prefixJob.id === lib?.id);
@@ -441,6 +503,7 @@
         <div class="row wrap">
           {#if matched && lib.steam_name && lib.steam_name !== lib.name}<button class="btn sm" onclick={useSteamName}>Rename to “{lib.steam_name}”</button>{/if}
           <button class="btn sm" onclick={() => { searching = !searching; term = lib.steam_name || lib.name; found = null; }}>{matched ? "Change" : "Find on Steam"}</button>
+          {#if matched}<button class="btn sm ghost" onclick={() => api.openSteamStore(lib.steam_appid).catch((e) => app.fail(e))}>Store page</button>{/if}
           {#if lib.steam_appid !== "-"}<button class="btn sm ghost" onclick={() => setMatch("", "")}>Not on Steam</button>{/if}
         </div>
         {#if searching}
@@ -490,10 +553,11 @@
           <p class="small muted">Read from <span class="mono">{seen.process}</span> when it last started here, {ago(seen.at)}:</p>
           {#each seenRows as r (r.k)}
             <div class="seenrow">
-              {#if r.got === r.want}<span class="okt" aria-label="reached the game">✓</span>
+              {#if r.ok}<span class="okt" aria-label="reached the game">✓</span>
               {:else}<span class="badt" aria-label="not applied to the game">✗</span>{/if}
               <span class="mono">{r.k}={r.want}</span>
               {#if r.got === undefined}<span class="small badt">not set in the game</span>
+              {:else if r.ok && r.got !== r.want}<span class="small muted" title={r.got}>with Proton's own overrides added</span>
               {:else if r.got !== r.want}<span class="small badt">the game had {r.got}</span>{/if}
             </div>
           {:else}
@@ -507,6 +571,45 @@
       </div>
     </section>
 
+{#snippet shaderSection()}
+      {#if caches?.length}
+        <section>
+          <h3>Shader cache</h3>
+          <div class="row wrap">
+            <span class="small muted">{mb(caches.reduce((n, c) => n + c.size, 0))} in all</span>
+            {#if olderSets.length}<button class="btn sm ghost" disabled={!!removingCache || running} onclick={() => removeCaches(olderSets, `Remove the shaders of older graphics drivers?`)}>Remove older drivers' shaders</button>{/if}
+          </div>
+          <ul class="backups">
+            {#each caches.filter((c) => c.kind !== "game") as c (c.paths[0])}
+              <li>
+                <span class="col" style="gap:1px; min-width:0">
+                  <span class="cname">{c.label}{#if c.kind === "driver"}<span class="sched" class:old={!c.current}>{c.current ? "Current driver" : "Older driver"}</span>{:else if c.kind === "game"}<span class="sched" title="The game's own cache: removing it makes the game compile its shaders again at its next start, on its compile screen if it has one">In-game cache</span>{/if}</span>
+                  <span class="small muted cname" title={c.paths.join("\n")}>{c.place} · {mb(c.size)} · last written {day(c.used)}</span>
+                </span>
+                <span class="grow"></span>
+                <button class="btn sm ghost" disabled={!!removingCache || running} title={running ? "Close the game first" : ""} aria-label={`Remove ${c.label}`} onclick={() => removeCaches([c], `Remove ${c.kind === "driver" ? `the ${c.label} shaders` : c.label}?`)}>{removingCache === c.paths[0] ? "…" : "✕"}</button>
+              </li>
+            {/each}
+            {#if inGame.length}
+              <li class="ingame">
+                <span class="col" style="gap:1px; min-width:0">
+                  <span class="cname">In-game caches<span class="sched" title="The game's own caches: removing them makes the game compile its shaders again at its next start, on its compile screen if it has one">{inGame.length}</span></span>
+                  <span class="small muted">{mb(inGame.reduce((n, c) => n + c.size, 0))} · last written {day(Math.max(...inGame.map((c) => c.used)))}</span>
+                </span>
+                <span class="grow"></span>
+                <button class="btn sm ghost" disabled={!!removingCache || running} title={running ? "Close the game first" : ""} aria-label="Remove all in-game caches" onclick={() => removeCaches(inGame, `Remove ${inGame.length === 1 ? "the in-game cache" : `all ${inGame.length} in-game caches`}?`)}>{removingCache === inGame[0].paths[0] ? "…" : "✕"}</button>
+                <ul class="sub">
+                  {#each inGame as c (c.paths[0])}
+                    <li title={c.paths[0]}><span class="cname">{c.label}</span><span class="small muted cname">{c.place} · {mb(c.size)} · {day(c.used)}</span></li>
+                  {/each}
+                </ul>
+              </li>
+            {/if}
+          </ul>
+        </section>
+      {/if}
+    {/snippet}
+    {#if !pm}{@render shaderSection()}{/if}
     {#if pm && lib}
       <section>
         <h3>Prefix</h3>
@@ -545,6 +648,7 @@
           {/if}
         {/if}
       </section>
+      {@render shaderSection()}
       <section>
         <h3>Cover art</h3>
         <div class="row">
@@ -621,4 +725,9 @@
   .sched { margin-left: 8px; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; background: var(--info-soft); color: var(--accent-ink); }
   .backups li { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
   .warnt { color: var(--warn); }
+  .sched.old { background: var(--tint); color: var(--warn); }
+  .cname { overflow-wrap: anywhere; }
+  .backups li.ingame { flex-wrap: wrap; }
+  .sub { list-style: none; margin: 2px 0 0; padding: 6px 0 0; width: 100%; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .backups .sub li { display: flex; flex-direction: column; gap: 1px; padding: 0; border: 0; background: none; font-size: 12.5px; }
 </style>

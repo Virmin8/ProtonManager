@@ -13,6 +13,7 @@ pub mod others;
 pub mod protondb;
 pub mod selfupdate;
 pub mod services;
+pub mod shadercache;
 pub mod steam;
 pub mod storage;
 pub mod sync;
@@ -326,6 +327,7 @@ struct SettingsPatch {
     patch_wineland: Option<bool>,
     settle: Option<u64>,
     own_shader_cache: Option<bool>,
+    tidy_shader_caches: Option<bool>,
 }
 
 #[tauri::command]
@@ -348,7 +350,14 @@ async fn save_settings(patch: SettingsPatch) -> CmdResult<Settings> {
     if let Some(v) = cache {
         s.own_shader_cache = v
     }
+    let tidy_now = patch.tidy_shader_caches == Some(true) && !s.tidy_shader_caches;
+    if let Some(v) = patch.tidy_shader_caches {
+        s.tidy_shader_caches = v
+    }
     s.save(&ctx).map_err(err)?;
+    if tidy_now {
+        std::thread::spawn(|| shadercache::tidy(&Ctx::from_env()));
+    }
     if cache.is_some() {
         // SCSKiller compiles into the folder the game will read
         others::list_for_scskiller(&ctx, &library::Library::load(&ctx)).map_err(err)?;
@@ -601,6 +610,9 @@ pub fn run_gui() {
             roll_back_build,
             stop_skipping,
             scskiller_status,
+            shader_caches,
+            open_steam_store,
+            remove_shader_cache,
             launch_seen,
             backup_snapshot,
             storage_scan,
@@ -679,6 +691,21 @@ pub fn run_gui() {
             if std::env::var_os("PM_START").is_none() && std::env::var_os("PM_THEME").is_none() {
                 audio::watch();
             }
+            // shaders of an older graphics driver, when switched on: at start, then hourly (a driver
+            // update needs no restart)
+            std::thread::spawn(|| {
+                loop {
+                    let ctx = Ctx::from_env();
+                    let s = Settings::load(&ctx);
+                    let freed = if s.tidy_shader_caches { shadercache::tidy(&ctx) } else { 0 };
+                    if freed > 0 && s.notify {
+                        let gb = freed as f64 / 1e9;
+                        let size = if gb >= 1.0 { format!("{gb:.1} GB") } else { format!("{:.0} MB", freed as f64 / 1e6) };
+                        sync::notify("Shader caches tidied", &format!("Removed {size} of shaders compiled for an older graphics driver."), false);
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
+                }
+            });
             std::thread::spawn(|| {
                 let ctx = Ctx::from_env();
                 library::prune(&ctx);
@@ -1230,6 +1257,47 @@ async fn backups_for_new(name: String, exe: String) -> CmdResult<Vec<library::Ba
 #[tauri::command]
 async fn prefix_backups(id: String) -> CmdResult<Vec<library::Backup>> {
     Ok(library::backups(&Ctx::from_env(), &id))
+}
+
+/// Open a game's page in the Steam store: in the Steam client, or the browser without Steam.
+#[tauri::command]
+async fn open_steam_store(appid: String) -> CmdResult<()> {
+    let ctx = Ctx::from_env();
+    let mut cmd = if ctx.installed("steam") {
+        library::steam_store_command(&appid).map_err(err)?
+    } else {
+        if appid.is_empty() || !appid.chars().all(|c| c.is_ascii_digit()) {
+            return Err(format!("{appid:?} is not a Steam app ID"));
+        }
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(format!("https://store.steampowered.com/app/{appid}"));
+        c
+    };
+    cmd.spawn().map(|_| ()).map_err(|e| format!("opening the Steam store: {e}"))
+}
+
+/// A game's shader caches (driver sets, Proton's, the game's own).
+#[tauri::command]
+async fn shader_caches(target: Target) -> CmdResult<Vec<shadercache::ShaderCache>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = Ctx::from_env();
+        Ok(games::all(&ctx).into_iter().find(|g| g.src == target.src && g.id == target.id).map(|g| shadercache::list(&ctx, &g)).unwrap_or_default())
+    })
+    .await
+    .map_err(|e| err(anyhow::anyhow!("{e}")))?
+}
+
+/// Remove some of a game's shader caches (only ones shader_caches lists). Returns the bytes freed.
+#[tauri::command]
+async fn remove_shader_cache(target: Target, paths: Vec<String>) -> CmdResult<u64> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = Ctx::from_env();
+        let g = games::all(&ctx).into_iter().find(|g| g.src == target.src && g.id == target.id).ok_or_else(|| anyhow::anyhow!("the game is gone"))?;
+        shadercache::remove(&ctx, &g, &paths)
+    })
+    .await
+    .map_err(|e| err(anyhow::anyhow!("{e}")))?
+    .map_err(err)
 }
 
 /// Back up a game's prefix (it can take a while: the whole prefix is packed).

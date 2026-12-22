@@ -192,6 +192,19 @@ export interface RolledBack { ok: boolean; text: string }
 /** SCSKiller's verdict on a game. */
 /** What a game had when it last started from Proton Manager, read from its own program. */
 export interface LaunchSeen { at: number; process: string; expected: Record<string, string>; got: Record<string, string>; gamemode: boolean | null; radv: string }
+/** One of a game's shader caches: a driver's Mesa set, Proton's, or the game's own. */
+export interface ShaderCache {
+  kind: "driver" | "proton" | "game";
+  label: string;
+  place: string;
+  /** a driver set compiled for the driver installed now */
+  current: boolean;
+  size: number;
+  /** last written, Unix seconds */
+  used: number;
+  paths: string[];
+}
+
 export interface ScsStatus { state: "compiled" | "ready" | "compiling" | "recording" | "unsupported"; reason: string; compiled_at: string }
 export interface StorageItem {
   kind: "prefix" | "steam" | "leftover" | "shortcut" | "build" | "installers" | "backups";
@@ -272,6 +285,8 @@ export interface Settings {
   settle: number;
   /** Each game of Proton Manager's keeps its own Mesa shader cache */
   own_shader_cache: boolean;
+  /** Remove shaders compiled for an older graphics driver from Proton Manager's games */
+  tidy_shader_caches: boolean;
   /** Sound device and profile while a game runs; null: off */
   game_audio: { card: string; profile: string } | null;
   build_defaults: Record<string, Record<string, string>>;
@@ -383,6 +398,9 @@ export const api = {
   addGame: (game: NewGame) => invoke<string>("add_game", { game }),
   /** Run an installer of yours, and nothing more: the game is added afterwards. */
   runInstaller: (file: string) => invoke<void>("run_installer", { file }),
+  openSteamStore: (appid: string) => invoke<void>("open_steam_store", { appid }),
+  shaderCaches: (target: Target) => invoke<ShaderCache[]>("shader_caches", { target }),
+  removeShaderCache: (target: Target, paths: string[]) => invoke<number>("remove_shader_cache", { target, paths }),
   prefixBackups: (id: string) => invoke<Backup[]>("prefix_backups", { id }),
   /** Backups of removed games that match one being added (by program, folder, Steam game or name), best first. */
   backupsForNew: (name: string, exe: string) => invoke<Backup[]>("backups_for_new", { name, exe }),

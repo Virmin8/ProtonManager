@@ -138,7 +138,7 @@
   const total = $derived(Math.max(app.syncTotal, Object.keys(app.live).length));
   const position = $derived(Math.min(doneNow + 1, total));
 
-  async function setOption(k: "hide_wineboot" | "notify" | "patch_wineland" | "own_shader_cache", v: boolean) {
+  async function setOption(k: "hide_wineboot" | "notify" | "patch_wineland" | "own_shader_cache" | "tidy_shader_caches", v: boolean) {
     try {
       await api.saveSettings({ [k]: v });
       await app.refresh();
@@ -336,6 +336,13 @@
           <span class="small muted">Each game stores its shaders in its own folder with no size limit, so a large game cannot evict another game's shaders. SCSKiller compiles into the same folder. A game that sets MESA_SHADER_CACHE_DIR itself keeps its own setting. Games recompile their shaders once after this is turned on or off.</span>
         </span>
         <input class="switch" type="checkbox" checked={app.ov.settings.own_shader_cache} onchange={(e) => setOption("own_shader_cache", e.currentTarget.checked)} />
+      </label>
+      <label class="sec-row">
+        <span class="txt">
+          <span class="lbl">Clear shader caches after a graphics driver update</span>
+          <span class="small muted">For Proton Manager's games: the in-game caches go, so each game compiles its shaders again for the new driver, on its compile screen if it has one, instead of stuttering while playing. Shaders compiled for the old driver (by SCSKiller or the game) go once the game has shaders for the new one. Steam does this for its own games. Checked every hour. Game settings lists each game's shader caches to remove by hand.</span>
+        </span>
+        <input class="switch" type="checkbox" checked={app.ov.settings.tidy_shader_caches} onchange={(e) => setOption("tidy_shader_caches", e.currentTarget.checked)} />
       </label>
     {/if}
   </section>
