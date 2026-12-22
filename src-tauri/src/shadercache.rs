@@ -240,12 +240,17 @@ fn cache_roots(ctx: &Ctx, g: &Game) -> Vec<(PathBuf, &'static str)> {
     v
 }
 
+/// The folders a game's driver shaders and Proton's caches are kept in (they may not exist yet).
+pub fn roots(ctx: &Ctx, g: &Game) -> Vec<PathBuf> {
+    cache_roots(ctx, g).into_iter().map(|(p, _)| p).collect()
+}
+
 /// Everything a game has cached, driver sets first (newest first), then Proton's, then the game's own.
 pub fn list(ctx: &Ctx, g: &Game) -> Vec<ShaderCache> {
     list_with(ctx, g, &installed_mesa(Path::new("/")))
 }
 
-fn list_with(ctx: &Ctx, g: &Game, history: &[(i64, String)]) -> Vec<ShaderCache> {
+pub fn list_with(ctx: &Ctx, g: &Game, history: &[(i64, String)]) -> Vec<ShaderCache> {
     let mut drivers = Vec::new();
     let mut proton = Vec::new();
     for (root, place) in cache_roots(ctx, g) {

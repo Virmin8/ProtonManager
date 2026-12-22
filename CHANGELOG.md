@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.8.7] - 2026-12-22 — Disk space per game
+
+- **Disk space** (Settings) is now a table with one row per game, whatever its launcher: its prefix,
+  shader cache, backups and total, sortable by any column. Shaders compiled for an older graphics
+  driver are shown under the shader cache size. Shader caches inside a prefix are counted once.
+  Uninstalled Steam games' leftovers are in the same table, with Remove and "Remove uninstalled".
+- Proton builds, the installers' prefix, backups of games no longer in the library and the shared
+  shader cache (desktop and other programs) are listed in a second table.
+- Disk space is measured when Settings opens (kept for five minutes); "Measure again" refreshes it.
+
 ## [1.8.6] - 2026-12-22 — Shader caches
 
 - **Shader cache in Game settings** (Proton Manager's and Steam's games). Lists the game's compiled

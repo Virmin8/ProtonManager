@@ -207,10 +207,20 @@ export interface ShaderCache {
 
 export interface ScsStatus { state: "compiled" | "ready" | "compiling" | "recording" | "unsupported"; reason: string; compiled_at: string }
 export interface StorageItem {
-  kind: "prefix" | "steam" | "leftover" | "shortcut" | "build" | "installers" | "backups";
+  kind: "game" | "leftover" | "build" | "installers" | "backups" | "shared";
   name: string;
+  /** Games: their launcher. */
+  launcher: Src | "";
   paths: string[];
+  prefix: number;
+  shaders: number;
+  /** Shaders compiled for an older graphics driver. */
+  old_shaders: number;
+  backups: number;
+  /** All of it, each byte counted once. */
   bytes: number;
+  /** The game whose row counts the prefix this one shares. */
+  shared_with: string;
   removable: boolean;
   used_by: number;
 }

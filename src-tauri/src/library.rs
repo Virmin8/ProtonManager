@@ -1209,13 +1209,18 @@ fn note_backup_of(ctx: &Ctx, prefs: &Prefs, g: &LibGame) {
     }
 }
 
-fn safe_id(id: &str) -> String {
+pub fn safe_id(id: &str) -> String {
     id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
 }
 
 /// Where the backups you make of a game go: a hidden folder beside the prefixes (same drive, usually).
 pub fn backup_dir(ctx: &Ctx, prefs: &Prefs, id: &str) -> PathBuf {
     prefix_root(ctx, prefs).join(".backups").join(safe_id(id))
+}
+
+/// Both folders a game's backups go in (made by hand, scheduled).
+pub fn backup_dirs(ctx: &Ctx, prefs: &Prefs, id: &str) -> [PathBuf; 2] {
+    [backup_dir(ctx, prefs, id), scheduled_root(ctx, prefs).join(safe_id(id))]
 }
 
 /// Where scheduled backups go: a folder in your backup location, else beside the prefixes.

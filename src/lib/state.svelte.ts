@@ -1,5 +1,5 @@
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import { type BackupProgress, bytes, type InstallerExit, api, key, type LibraryInfo, type Rating, type GameExit, type ProtonSuspect, type RolledBack, type ScsStatus, type PrefixEvent, type Build, type Found, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
+import { type BackupProgress, bytes, type InstallerExit, api, key, type LibraryInfo, type Rating, type GameExit, type ProtonSuspect, type RolledBack, type ScsStatus, type StorageItem, type PrefixEvent, type Build, type Found, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
 import { capLabel, FPS_VAR, withCap } from "./fpscap";
 
 /** One Proton build, with each launcher's own copy of it (same folder name). */
@@ -158,8 +158,9 @@ class AppState {
   scs = $state<Record<string, ScsStatus>>({});
   /** A build is being put back on an earlier release. */
   rollingBack = $state("");
-  /** For testing (PM_START=settings:disk): measure disk space as soon as it shows. */
-  measureNow = false;
+  /** Settings › Disk space: the last measurement (kept while the app runs) and when it was taken. */
+  storage = $state<StorageItem[] | null>(null);
+  storageAt = 0;
   #rating = false;
   async loadRatings() {
     if (this.#rating) return;

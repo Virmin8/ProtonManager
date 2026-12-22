@@ -4,7 +4,7 @@
 //! at the moment it's removed.
 
 use crate::ctx::Ctx;
-use crate::{games, library, steam};
+use crate::{games, library, shadercache, steam};
 use anyhow::{Result, bail};
 use serde::Serialize;
 use std::collections::HashSet;
@@ -12,16 +12,29 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Item {
-    /// "prefix" (a Proton Manager game's), "steam" (an installed Steam game's prefix and shader
-    /// cache), "leftover" (those of a Steam game that's no longer installed), "shortcut" (a non-Steam
-    /// game added to Steam), "build", "installers", "backups".
+    /// "game" (one per game, whatever its launcher), "leftover" (the prefix and shader cache of a
+    /// Steam game that's no longer installed), "build", "installers", "backups" (backups of games no
+    /// longer in the library), "shared" (Mesa's shared shader cache: the desktop and other programs).
     pub kind: String,
     pub name: String,
+    /// Games: "steam", "heroic" or "pm".
+    pub launcher: String,
     /// The folders it counts (the first is the main one).
     pub paths: Vec<String>,
+    /// Games: the prefix (0 when another game's row counts a prefix they share: see shared_with).
+    pub prefix: u64,
+    /// Games: the shader caches (driver sets, Proton's, the game's own).
+    pub shaders: u64,
+    /// Games: shaders compiled for an older driver.
+    pub old_shaders: u64,
+    /// Games: Proton Manager's backups of its prefix.
+    pub backups: u64,
+    /// All of it, each byte once (shader caches inside the prefix are part of the prefix).
     pub bytes: u64,
+    /// Games: the game whose row counts the prefix this one shares.
+    pub shared_with: String,
     /// Can be removed from here (leftovers, the installers' prefix).
     pub removable: bool,
     /// Builds: how many games use it.
@@ -97,22 +110,75 @@ fn in_use(dir: &Path) -> bool {
     [dir.to_path_buf(), dir.join("pfx")].iter().any(|p| games::server_name(p).is_some_and(|s| active.contains(&s)))
 }
 
+fn path_str(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
 /// Everything, biggest first within each kind.
 pub fn scan(ctx: &Ctx) -> Vec<Item> {
     let mut out = Vec::new();
     let lib = library::Library::load(ctx);
-    for g in &lib.games {
-        if !g.prefix.is_empty() && Path::new(&g.prefix).is_dir() {
-            out.push(Item {
-                kind: "prefix".into(),
-                name: g.name.clone(),
-                paths: vec![g.prefix.clone()],
-                bytes: size(Path::new(&g.prefix)),
-                removable: false,
-                used_by: 0,
-            });
+    let history = shadercache::mesa_versions();
+    let in_lib: HashSet<String> = lib.games.iter().map(|g| library::safe_id(&g.id)).collect();
+    let all = games::all(ctx);
+    // a prefix two games share (Heroic can) is counted on the first one's row
+    let mut prefixes: std::collections::HashMap<PathBuf, String> = Default::default();
+    let mut steam_seen: HashSet<String> = HashSet::new();
+    for g in &all {
+        let mut it = Item { kind: "game".into(), name: g.name.clone(), launcher: g.src.clone(), ..Default::default() };
+        let pfx = PathBuf::from(&g.compat);
+        if !g.compat.is_empty() && pfx.is_dir() {
+            it.paths.push(path_str(&pfx));
+            match prefixes.get(&pfx) {
+                Some(first) => it.shared_with = first.clone(),
+                None => {
+                    prefixes.insert(pfx.clone(), g.name.clone());
+                    it.prefix = size(&pfx);
+                }
+            }
+        }
+        // shader caches: each game's folders whole, then the game's own caches outside them
+        let roots: Vec<PathBuf> = shadercache::roots(ctx, g).into_iter().filter(|p| p.is_dir()).collect();
+        let rows = shadercache::list_with(ctx, g, &history);
+        let mut inside = 0;
+        let mut parts: Vec<PathBuf> = roots.clone();
+        for r in rows.iter().filter(|r| r.kind == "game") {
+            for p in r.paths.iter().map(PathBuf::from) {
+                if !parts.iter().any(|q| p.starts_with(q)) {
+                    parts.push(p);
+                }
+            }
+        }
+        for p in &parts {
+            let n = size(p);
+            it.shaders += n;
+            if !g.compat.is_empty() && p.starts_with(&pfx) {
+                inside += n;
+            }
+            if !p.starts_with(&pfx) || g.compat.is_empty() {
+                it.paths.push(path_str(p));
+            }
+        }
+        it.old_shaders = rows.iter().filter(|r| r.kind == "driver" && !r.current).map(|r| r.size).sum();
+        if g.src == "pm" {
+            for d in library::backup_dirs(ctx, &lib.prefs, &g.id) {
+                if d.is_dir() {
+                    it.backups += size(&d);
+                    it.paths.push(path_str(&d));
+                }
+            }
+        }
+        if g.src == "steam" {
+            steam_seen.insert(g.id.clone());
+        }
+        // the prefix's own size already holds the caches inside it (unless another row counts it)
+        it.bytes = (it.prefix + it.shaders + it.backups).saturating_sub(if it.prefix > 0 { inside } else { 0 });
+        if it.bytes > 0 || !it.paths.is_empty() {
+            out.push(it);
         }
     }
+
+    // Steam's folders no game above claims: uninstalled games, shortcuts, its shared prefix
     let installed = installed_appids(ctx);
     let names: std::collections::HashMap<String, String> = steam::games(ctx).into_iter().map(|g| (g.appid, g.name)).collect();
     let mut steam_items: std::collections::BTreeMap<String, Item> = Default::default();
@@ -122,26 +188,28 @@ pub fn scan(ctx: &Ctx) -> Vec<Item> {
             for e in rd.flatten() {
                 let id = e.file_name().to_string_lossy().into_owned();
                 let p = e.path();
-                if !p.is_dir() || !id.chars().all(|c| c.is_ascii_digit()) {
+                if !p.is_dir() || !id.chars().all(|c| c.is_ascii_digit()) || steam_seen.contains(&id) {
                     continue;
                 }
-                let k = if is_shortcut(&id) {
-                    "shortcut"
-                } else if installed.contains(&id) || id == "0" {
-                    "steam"
-                } else {
-                    "leftover"
-                };
+                let leftover_kind = !is_shortcut(&id) && !installed.contains(&id) && id != "0";
                 let it = steam_items.entry(id.clone()).or_insert_with(|| Item {
-                    kind: k.into(),
-                    name: names.get(&id).cloned().unwrap_or_else(|| if id == "0" { "Steam's shared prefix".into() } else { format!("Steam app {id}") }),
-                    paths: vec![],
-                    bytes: 0,
-                    removable: false,
-                    used_by: 0,
+                    kind: if leftover_kind { "leftover" } else { "game" }.into(),
+                    launcher: "steam".into(),
+                    name: names.get(&id).cloned().unwrap_or_else(|| match id.as_str() {
+                        "0" => "Steam's shared prefix".into(),
+                        _ if is_shortcut(&id) => format!("Non-Steam game {id}"),
+                        _ => format!("Steam app {id}"),
+                    }),
+                    ..Default::default()
                 });
-                it.bytes += size(&p);
-                it.paths.push(p.to_string_lossy().into_owned());
+                let n = size(&p);
+                if kind == "compatdata" {
+                    it.prefix += n
+                } else {
+                    it.shaders += n
+                }
+                it.bytes += n;
+                it.paths.push(path_str(&p));
             }
         }
     }
@@ -152,9 +220,9 @@ pub fn scan(ctx: &Ctx) -> Vec<Item> {
         it.removable = it.kind == "leftover" && it.paths.iter().all(|p| leftover(ctx, Path::new(p), &installed));
         out.push(it);
     }
-    let all = games::all(ctx);
+
     for b in crate::builds::list(ctx) {
-        let dir = b.dir.to_string_lossy().into_owned();
+        let dir = path_str(&b.dir);
         out.push(Item {
             kind: "build".into(),
             name: match b.location.as_str() {
@@ -165,7 +233,7 @@ pub fn scan(ctx: &Ctx) -> Vec<Item> {
             used_by: all.iter().filter(|g| g.proton_dir == dir).count(),
             bytes: size(&b.dir),
             paths: vec![dir],
-            removable: false,
+            ..Default::default()
         });
     }
     let inst = library::installer_prefix(ctx, &lib.prefs);
@@ -175,25 +243,37 @@ pub fn scan(ctx: &Ctx) -> Vec<Item> {
             name: "Installers' prefix".into(),
             bytes: size(&inst),
             removable: !in_use(&inst),
-            paths: vec![inst.to_string_lossy().into_owned()],
-            used_by: 0,
+            paths: vec![path_str(&inst)],
+            ..Default::default()
         });
     }
-    let root = library::prefix_root(ctx, &lib.prefs);
-    let mut backups = vec![root.join(".backups")];
+    // backups of games that are no longer in the library
+    let root = library::prefix_root(ctx, &lib.prefs).join(".backups");
     let sched = library::scheduled_root(ctx, &lib.prefs);
-    if !sched.starts_with(&backups[0]) {
-        backups.push(sched);
+    let mut orphans = Item { kind: "backups".into(), name: "Backups of games no longer in the library".into(), ..Default::default() };
+    for r in [&root, &sched] {
+        for e in fs::read_dir(r).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with('@') || n.starts_with('.') || in_lib.contains(&n) || !e.path().is_dir() {
+                continue;
+            }
+            orphans.bytes += size(&e.path());
+            orphans.paths.push(path_str(&e.path()));
+        }
     }
-    let backups: Vec<PathBuf> = backups.into_iter().filter(|p| p.is_dir()).collect();
-    if !backups.is_empty() {
+    if orphans.bytes > 0 {
+        out.push(orphans);
+    }
+    let shared: Vec<PathBuf> =
+        ["mesa_shader_cache", "mesa_shader_cache_sf", "mesa_shader_cache_db"].iter().map(|n| ctx.home.join(".cache").join(n)).filter(|p| p.is_dir()).collect();
+    let bytes = shared.iter().map(|p| size(p)).sum();
+    if bytes > 0 {
         out.push(Item {
-            kind: "backups".into(),
-            name: "Backups".into(),
-            bytes: backups.iter().map(|p| size(p)).sum(),
-            paths: backups.iter().map(|p| p.to_string_lossy().into_owned()).collect(),
-            removable: false,
-            used_by: 0,
+            kind: "shared".into(),
+            name: "Shared shader cache (desktop and other programs)".into(),
+            paths: shared.iter().map(|p| path_str(p)).collect(),
+            bytes,
+            ..Default::default()
         });
     }
     out.sort_by(|a, b| a.kind.cmp(&b.kind).then(b.bytes.cmp(&a.bytes)));
