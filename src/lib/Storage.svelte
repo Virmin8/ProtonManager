@@ -107,6 +107,49 @@
     }
   }
 
+  type Column = "prefix" | "shaders" | "backups";
+  let clearing = $state<Column | null>(null);
+  /** What the last Clear all did, shown under the heading. */
+  let cleared = $state<{ text: string; skipped: string[] } | null>(null);
+  const CLEAR: Record<Column, { title: string; body: (n: number, size: string) => string; ok: string }> = {
+    prefix: {
+      title: "Remove every game's prefix?",
+      body: (n, size) =>
+        `This removes the prefixes of ${n} games (${size}). Saves, settings and anything else a game keeps in its prefix are lost, unless the game syncs them to the cloud. Back up first if you are unsure.\n\nProton Manager's games get a new, empty prefix at once; Steam and Heroic make one when the game next starts. Games installed inside their prefix and games that are running are skipped.`,
+      ok: "Remove all prefixes",
+    },
+    shaders: {
+      title: "Remove every game's shader cache?",
+      body: (n, size) =>
+        `This removes the shader caches of ${n} games (${size}): the compiled shaders for every graphics driver, Proton's caches and the games' own caches. Each game compiles its shaders again, on its compile screen or while you play, and SCSKiller's compiles are lost: compile them again there. Running games are skipped.`,
+      ok: "Remove all shader caches",
+    },
+    backups: {
+      title: "Delete every backup?",
+      body: (n, size) => `This deletes all backups of ${n} games (${size}). They cannot be restored afterwards.`,
+      ok: "Delete all backups",
+    },
+  };
+
+  async function clearAll(c: Column) {
+    const list = games.filter((i) => i.kind === "game" && i[c] > 0);
+    const size = bytes(sum(list, c));
+    const d = CLEAR[c];
+    if (!(await app.confirm(d.title, d.body(list.length, size), d.ok))) return;
+    clearing = c;
+    try {
+      const r = await api.storageClear(c);
+      const text = `${d.ok}: freed ${bytes(r.freed)} from ${r.games} game${r.games === 1 ? "" : "s"}`;
+      cleared = { text, skipped: r.skipped };
+      app.note(text + (r.skipped.length ? `. Skipped: ${r.skipped.join("; ")}` : ""), "ok");
+    } catch (e) {
+      app.fail(e);
+    } finally {
+      clearing = null;
+      await measure();
+    }
+  }
+
   function uninstall(it: StorageItem) {
     const b = app.builds.find((b) => b.dir === it.paths[0]);
     if (b) app.removing = [b];
@@ -136,6 +179,12 @@
         Space used by game prefixes, shader caches, backups and Proton builds{items ? `: ${bytes(total)} in total` : ""}.
         {#if measuring}<span class="meas">{items ? "Measuring again…" : "Measuring…"}</span>{/if}
       </p>
+      {#if cleared}
+        <p class="small cleared">
+          {cleared.text}.{#if cleared.skipped.length}<span class="muted"> Skipped: {cleared.skipped.join("; ")}.</span>{/if}
+          <button class="btn sm ghost" onclick={() => (cleared = null)}>Dismiss</button>
+        </p>
+      {/if}
     </div>
     <div class="row" style="flex-wrap:nowrap">
       {#if leftovers.length > 1}<button class="btn sm" disabled={removing.size > 0} onclick={() => remove(leftovers)} title="Prefixes and shader caches Steam kept after the games were uninstalled">Remove uninstalled ({bytes(sum(leftovers, "bytes"))})</button>{/if}
@@ -154,6 +203,13 @@
             {@render head("backups", "Backups", "r")}
             {@render head("bytes", "Total", "r", "Shader caches inside the prefix are counted once")}
             <th scope="col"><span class="sr">Actions</span></th>
+          </tr>
+          <tr class="clear">
+            <td colspan="2" class="small muted">Clear a column for every game</td>
+            {#each ["prefix", "shaders", "backups"] as const as c (c)}
+              <td class="r"><button class="btn sm ghost warnbtn" disabled={clearing !== null || measuring || !games.some((i) => i.kind === "game" && i[c] > 0)} onclick={() => clearAll(c)}>{clearing === c ? "Clearing…" : "Clear all"}</button></td>
+            {/each}
+            <td colspan="2"></td>
           </tr>
         </thead>
         <tbody>
@@ -222,6 +278,8 @@
 <style>
   .sec-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 20px; border-bottom: 1px solid var(--line-soft); }
   .pad { padding: 14px 20px; margin: 0; }
+  .cleared { margin: 0; color: var(--ok); }
+  .cleared .muted { color: var(--muted); }
   .meas { margin-left: 6px; color: var(--accent); }
   .dt th, .dt td { white-space: nowrap; }
   .dt .namecol { width: 100%; }
@@ -237,6 +295,7 @@
   .sort:hover { color: var(--text); }
   .r .sort { text-align: right; }
   .arr { margin-left: 4px; }
+  .dt thead tr.clear td { height: 40px; background: var(--panel); position: static; border-bottom: 1px solid var(--line-soft); }
   .src { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: var(--chip); color: var(--muted); }
   .src.heroic { background: var(--heroic-soft); color: var(--heroic-ink); }
   .src.pm { background: var(--pm-soft); color: var(--pm-ink); }

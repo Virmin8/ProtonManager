@@ -324,7 +324,6 @@ async fn set_heroic_default(build_dir: String) -> CmdResult<()> {
 struct SettingsPatch {
     hide_wineboot: Option<bool>,
     notify: Option<bool>,
-    patch_wineland: Option<bool>,
     settle: Option<u64>,
     own_shader_cache: Option<bool>,
     tidy_shader_caches: Option<bool>,
@@ -339,9 +338,6 @@ async fn save_settings(patch: SettingsPatch) -> CmdResult<Settings> {
     }
     if let Some(v) = patch.notify {
         s.notify = v
-    }
-    if let Some(v) = patch.patch_wineland {
-        s.patch_wineland = v
     }
     if let Some(v) = patch.settle {
         s.settle = v
@@ -505,9 +501,6 @@ struct InstallEvent {
 
 fn after_builds_changed(ctx: &Ctx) {
     let s = Settings::load(ctx);
-    if s.patch_wineland {
-        builds::patch_wineland(ctx, false, &mut |_| {});
-    }
     builds::reapply_defaults(ctx, &s);
     services::refresh_path_unit(ctx);
 }
@@ -617,6 +610,7 @@ pub fn run_gui() {
             backup_snapshot,
             storage_scan,
             storage_remove,
+            storage_clear,
             get_overview,
             start_view,
             start_theme,
@@ -1021,6 +1015,17 @@ async fn scskiller_status() -> CmdResult<std::collections::HashMap<String, other
 #[tauri::command]
 async fn storage_scan() -> CmdResult<Vec<storage::Item>> {
     tauri::async_runtime::spawn_blocking(|| storage::scan(&Ctx::from_env())).await.map_err(|e| e.to_string())
+}
+
+/// Clear one column of the disk space table for every game ("prefix", "shaders" or "backups").
+/// Proton Manager's games whose prefix went get a new one at once.
+#[tauri::command]
+async fn storage_clear(app: AppHandle, what: String) -> CmdResult<storage::Cleared> {
+    let r = tauri::async_runtime::spawn_blocking(move || storage::clear(&Ctx::from_env(), &what)).await.map_err(|e| e.to_string())?.map_err(err)?;
+    if !r.recreate.is_empty() {
+        create_prefixes(app, r.recreate.clone());
+    }
+    Ok(r)
 }
 
 /// Remove a leftover Steam prefix or shader cache, or the installers' prefix.

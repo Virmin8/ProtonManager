@@ -2303,6 +2303,44 @@ mod tests {
     }
 
     #[test]
+    fn clearing_a_column_of_disk_space() {
+        let t = tempfile::tempdir().unwrap();
+        let (ctx, g) = mock_game_named(t.path(), "Cleared Column");
+        let (_, inside) = mock_game_named(t.path(), "Inside");
+        // a game installed in its own prefix keeps it
+        let mut lib = Library::load(&ctx);
+        let ip = PathBuf::from(&inside.prefix);
+        let moved = ip.join("drive_c/Games/Inside");
+        fs::create_dir_all(&moved).unwrap();
+        for lg in lib.games.iter_mut().filter(|x| x.id == inside.id) {
+            lg.dir = moved.to_string_lossy().into_owned();
+            lg.exe = moved.join("Inside.exe").to_string_lossy().into_owned();
+        }
+        lib.save(&ctx).unwrap();
+        let pfx = PathBuf::from(&g.prefix);
+        fs::write(pfx.join("system.reg"), "WINE REGISTRY").unwrap();
+        fs::write(ip.join("system.reg"), "WINE REGISTRY").unwrap();
+        let cache = shader_cache_dir(&ctx, &g.id).join("mesa_shader_cache_sf/1b0761afc50c12ce360cdb44d0b9844e");
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("foz.db"), vec![1u8; 9000]).unwrap();
+        fs::write(pfx.join("drive_c/users/save.dat"), "level 1").unwrap();
+        let b = backup_prefix(&ctx, &g.id).unwrap();
+
+        assert!(crate::storage::clear(&ctx, "everything").is_err());
+        let r = crate::storage::clear(&ctx, "shaders").unwrap();
+        assert!(r.freed > 0 && r.games == 1 && !shader_cache_dir(&ctx, &g.id).exists(), "{r:?}");
+        assert!(pfx.join("drive_c/users/save.dat").exists() && Path::new(&b.file).exists(), "only shader caches go");
+
+        let r = crate::storage::clear(&ctx, "backups").unwrap();
+        assert!(r.games == 1 && !Path::new(&b.file).exists() && pfx.exists(), "{r:?}");
+
+        let r = crate::storage::clear(&ctx, "prefix").unwrap();
+        assert!(!pfx.exists() && ip.exists(), "{r:?}");
+        assert_eq!(r.recreate, vec![g.id.clone()]);
+        assert!(r.skipped.iter().any(|s| s.starts_with("Inside: the game is installed in its prefix")), "{r:?}");
+    }
+
+    #[test]
     fn backups_keep_the_games_settings() {
         let t = tempfile::tempdir().unwrap();
         let (ctx, g) = mock_game_named(t.path(), "Kept Settings");

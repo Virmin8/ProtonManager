@@ -173,8 +173,6 @@ pub struct Settings {
     pub hide_wineboot: bool,
     /// A desktop notification per game updated or failed.
     pub notify: bool,
-    /// Rewrite Proton-Wineland's steamdir line so SCSKiller can read it.
-    pub patch_wineland: bool,
     /// Skip a Proton whose wine.inf changed less than this many seconds ago (still unpacking).
     pub settle: u64,
     /// Your defaults per Proton build (folder name -> variables), written to its user_settings.py
@@ -210,7 +208,6 @@ impl Default for Settings {
         Settings {
             hide_wineboot: true,
             notify: true,
-            patch_wineland: true,
             settle: 45,
             build_defaults: BTreeMap::new(),
             global_options: BTreeMap::new(),

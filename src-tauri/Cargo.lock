@@ -2652,7 +2652,7 @@ dependencies = [
 
 [[package]]
 name = "proton-manager"
-version = "1.8.7"
+version = "1.8.8"
 dependencies = [
  "anyhow",
  "flate2",

@@ -138,7 +138,7 @@
   const total = $derived(Math.max(app.syncTotal, Object.keys(app.live).length));
   const position = $derived(Math.min(doneNow + 1, total));
 
-  async function setOption(k: "hide_wineboot" | "notify" | "patch_wineland" | "own_shader_cache" | "tidy_shader_caches", v: boolean) {
+  async function setOption(k: "hide_wineboot" | "notify" | "own_shader_cache" | "tidy_shader_caches", v: boolean) {
     try {
       await api.saveSettings({ [k]: v });
       await app.refresh();
@@ -322,13 +322,6 @@
           <span class="small muted">Shows a desktop notification for each prefix that is updated or fails</span>
         </span>
         <input class="switch" type="checkbox" checked={app.ov.settings.notify} onchange={(e) => setOption("notify", e.currentTarget.checked)} />
-      </label>
-      <label class="sec-row">
-        <span class="txt">
-          <span class="lbl">Patch Wineland for SCSKiller</span>
-          <span class="small muted">After each update, changes one line of Proton-Wineland's script so that SCSKiller can read it</span>
-        </span>
-        <input class="switch" type="checkbox" checked={app.ov.settings.patch_wineland} onchange={(e) => setOption("patch_wineland", e.currentTarget.checked)} />
       </label>
       <label class="sec-row">
         <span class="txt">

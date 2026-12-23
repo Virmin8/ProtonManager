@@ -156,7 +156,7 @@ pub fn update(ctx: &Ctx, g: &Game, want: i64, s: &Settings) -> (bool, String) {
     (ok, tail)
 }
 
-/// Patch Wineland and put back build defaults (when on), then update every out-of-date prefix.
+/// Put back build defaults, then update every out-of-date prefix.
 /// None when another run is in progress.
 pub fn sync(ctx: &Ctx, opts: Options) -> Option<SyncResult> {
     let s = Settings::load(ctx);
@@ -173,9 +173,6 @@ pub fn sync(ctx: &Ctx, opts: Options) -> Option<SyncResult> {
     };
     if s.hide_wineboot && which("xvfb-run").is_none() && !opts.dry_run {
         log!("xvfb-run not found: the wineboot window will show (install xorg-server-xvfb to hide it)".into());
-    }
-    if s.patch_wineland {
-        builds::patch_wineland(ctx, opts.dry_run, &mut |l| emit(Event::Log { line: l }));
     }
     if !opts.dry_run {
         for l in builds::reapply_defaults(ctx, &s) {

@@ -280,6 +280,120 @@ pub fn scan(ctx: &Ctx) -> Vec<Item> {
     out
 }
 
+/// What clearing a column of the disk space table did.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Cleared {
+    pub freed: u64,
+    /// How many games had something removed.
+    pub games: usize,
+    /// Games left alone, each with why ("Name: running").
+    pub skipped: Vec<String>,
+    /// Proton Manager's games whose prefix was removed: set up again at once.
+    #[serde(skip)]
+    pub recreate: Vec<String>,
+}
+
+/// A folder that holds a Wine prefix (directly, or in pfx/ as Steam's do).
+fn is_prefix(dir: &Path) -> bool {
+    [dir.to_path_buf(), dir.join("pfx")].iter().any(|p| p.join("system.reg").is_file() || p.join("drive_c").is_dir())
+}
+
+/// Clear one column of the disk space table for every game: "prefix" (each game's prefix; a game
+/// installed inside its prefix keeps it), "shaders" (every shader cache a game has, its in-game ones
+/// included) or "backups" (Proton Manager's backups of each game). A game whose prefix is in use is
+/// skipped. Steam's folders of uninstalled games are not touched (they have their own Remove).
+pub fn clear(ctx: &Ctx, what: &str) -> Result<Cleared> {
+    if !["prefix", "shaders", "backups"].contains(&what) {
+        bail!("unknown column {what:?}");
+    }
+    let lib = library::Library::load(ctx);
+    let mut out = Cleared::default();
+    let mut done: HashSet<PathBuf> = HashSet::new();
+    for g in games::all(ctx) {
+        let compat = PathBuf::from(&g.compat);
+        let busy = !g.compat.is_empty() && in_use(&compat);
+        let mut freed = 0;
+        let mut errors = Vec::new();
+        match what {
+            "prefix" => {
+                if g.compat.is_empty() || !compat.is_dir() || !done.insert(compat.clone()) {
+                    continue;
+                }
+                if busy {
+                    out.skipped.push(format!("{}: running", g.name));
+                    continue;
+                }
+                let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+                let inside = !g.dir.is_empty() && canon(Path::new(&g.dir)).starts_with(canon(&compat));
+                if inside {
+                    out.skipped.push(format!("{}: the game is installed in its prefix", g.name));
+                    continue;
+                }
+                if !is_prefix(&compat) || compat.parent().is_none() || compat == ctx.home {
+                    out.skipped.push(format!("{}: {} doesn't look like a prefix", g.name, compat.display()));
+                    continue;
+                }
+                let n = size(&compat);
+                match fs::remove_dir_all(&compat) {
+                    Ok(()) => freed = n,
+                    Err(e) => errors.push(format!("{}: {e}", compat.display())),
+                }
+                if g.src == "pm" {
+                    out.recreate.push(g.id.clone());
+                }
+            }
+            "shaders" => {
+                if busy {
+                    out.skipped.push(format!("{}: running", g.name));
+                    continue;
+                }
+                // every cache folder whole (Proton Manager's own, the prefix's, Steam's), then the game's own caches
+                for root in shadercache::roots(ctx, &g).into_iter().filter(|p| p.is_dir()) {
+                    if !done.insert(root.clone()) {
+                        continue;
+                    }
+                    let n = size(&root);
+                    match fs::remove_dir_all(&root) {
+                        Ok(()) => freed += n,
+                        Err(e) => errors.push(format!("{}: {e}", root.display())),
+                    }
+                }
+                let own: Vec<String> = shadercache::list(ctx, &g).into_iter().filter(|c| c.kind == "game").flat_map(|c| c.paths).collect();
+                for p in own {
+                    let n = size(Path::new(&p));
+                    match shadercache::remove(ctx, &g, std::slice::from_ref(&p)) {
+                        Ok(_) => freed += n,
+                        Err(e) => errors.push(format!("{e:#}")),
+                    }
+                }
+            }
+            _ => {
+                if g.src != "pm" {
+                    continue;
+                }
+                for d in library::backup_dirs(ctx, &lib.prefs, &g.id) {
+                    if !d.is_dir() || !done.insert(d.clone()) {
+                        continue;
+                    }
+                    let n = size(&d);
+                    match fs::remove_dir_all(&d) {
+                        Ok(()) => freed += n,
+                        Err(e) => errors.push(format!("{}: {e}", d.display())),
+                    }
+                }
+            }
+        }
+        if !errors.is_empty() {
+            out.skipped.push(format!("{}: {}", g.name, errors.join("; ")));
+        }
+        if freed > 0 {
+            out.freed += freed;
+            out.games += 1;
+        }
+    }
+    Ok(out)
+}
+
 /// Remove a leftover Steam prefix or shader cache, or the installers' prefix, after checking again
 /// that it is one and nothing uses it. Anything else is refused.
 pub fn remove(ctx: &Ctx, path: &str) -> Result<()> {

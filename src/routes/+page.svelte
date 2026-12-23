@@ -205,7 +205,7 @@
 <dialog bind:this={dialog} oncancel={(e) => { e.preventDefault(); answer(false); }}>
   {#if app.ask}
     <h2>{app.ask.title}</h2>
-    <p>{app.ask.body}</p>
+    <p style="white-space: pre-line">{app.ask.body}</p>
     {#if app.ask.options?.length}
       <div class="askopts">
         {#each app.ask.options as o (o.id)}

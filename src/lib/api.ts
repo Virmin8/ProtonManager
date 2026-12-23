@@ -224,6 +224,8 @@ export interface StorageItem {
   removable: boolean;
   used_by: number;
 }
+/** What clearing a column of the disk space table did. */
+export interface Cleared { freed: number; games: number; skipped: string[] }
 export interface Target { src: Src; id: string }
 
 export interface Game {
@@ -291,7 +293,6 @@ export interface AudioCard {
 export interface Settings {
   hide_wineboot: boolean;
   notify: boolean;
-  patch_wineland: boolean;
   settle: number;
   /** Each game of Proton Manager's keeps its own Mesa shader cache */
   own_shader_cache: boolean;
@@ -442,6 +443,7 @@ export const api = {
   onLaunchSeen: (f: (key: string) => void): Promise<UnlistenFn> => listen<string>("launch-seen", (e) => f(e.payload)),
   storageScan: () => invoke<StorageItem[]>("storage_scan"),
   storageRemove: (path: string) => invoke<void>("storage_remove", { path }),
+  storageClear: (what: "prefix" | "shaders" | "backups") => invoke<Cleared>("storage_clear", { what }),
   onPrefixCreated: (f: (e: PrefixEvent) => void): Promise<UnlistenFn> => listen<PrefixEvent>("prefix-created", (e) => f(e.payload)),
   checkUpdates: (force: boolean) => invoke<{ updates: UpdateInfo[]; errors: string[] }>("check_updates", { force }),
   setDefaultVariant: (source: string, variant: string | null) => invoke<void>("set_default_variant", { source, variant }),

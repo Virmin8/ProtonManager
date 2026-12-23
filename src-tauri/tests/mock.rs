@@ -195,21 +195,6 @@ fn build_defaults() {
 }
 
 #[test]
-fn wineland_patch() {
-    let m = mock();
-    assert_eq!(builds::wineland_scripts(&m.ctx).len(), 2);
-    let mut log = Vec::new();
-    builds::patch_wineland(&m.ctx, true, &mut |l| log.push(l));
-    assert_eq!(builds::wineland_scripts(&m.ctx).len(), 2, "dry run patches nothing");
-    builds::patch_wineland(&m.ctx, false, &mut |l| log.push(l));
-    assert!(builds::wineland_scripts(&m.ctx).is_empty());
-    let p = m.home.join(".local/share/Steam/compatibilitytools.d/Proton-Wineland Latest/proton");
-    assert!(fs::read_to_string(&p).unwrap().contains("steamdir = os.environ[\"STEAM_COMPAT_CLIENT_INSTALL_PATH\"]"));
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o500, "mode kept");
-}
-
-#[test]
 fn sync_runs() {
     let m = mock();
     let ups: Vec<String> = sync::plan(&m.ctx, 0).into_iter().filter(|(_, s, _)| *s == "update").map(|(g, _, _)| g.id).collect();
@@ -242,7 +227,6 @@ fn sync_runs() {
     assert!(events.iter().any(|e| matches!(e, sync::Event::Failed { id, .. } if id == "1938090")));
     let left: Vec<_> = sync::plan(&m.ctx, 0).into_iter().filter(|(_, s, _)| *s != "ok").map(|(g, s, _)| (g.id, s)).collect();
     assert_eq!(left, vec![("1938090".to_string(), "update")]);
-    assert!(builds::wineland_scripts(&m.ctx).is_empty(), "sync patches Wineland");
 
     let lock = sync::take_lock(&m.ctx).unwrap();
     assert!(sync::sync(&m.ctx, sync::Options { dry_run: false, settle: None, only: None, on_event: &mut |_| {} }).is_none());

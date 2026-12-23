@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.8.8] - 2026-12-23 — Clear all, Wineland patch removed
+
+- **Disk space:** "Clear all" above the Prefix, Shader cache and Backups columns clears that column for
+  every game, after a confirmation that says what is lost. Running games, and games installed inside
+  their own prefix, are skipped. Proton Manager's games get a new prefix at once; Steam and Heroic make
+  one when the game next starts. What was freed and skipped is shown under the heading.
+- **Removed: Patch Wineland for SCSKiller.** SCSKiller 1.5 reads Proton-Wineland's script as it is.
+  Scripts patched before keep working the same way until Wineland's next update.
+- Confirmation dialogs keep their paragraph breaks.
+
 ## [1.8.7] - 2026-12-22 — Disk space per game
 
 - **Disk space** (Settings) is now a table with one row per game, whatever its launcher: its prefix,
