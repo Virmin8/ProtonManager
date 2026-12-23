@@ -133,7 +133,7 @@ fn find(mark: &str, hint: Option<&str>) -> Option<Found> {
 fn read(expected: BTreeMap<String, String>, gamemode: Option<bool>, exe: String, env: &[(String, String)]) -> Seen {
     let get = |k: &str| env.iter().rev().find(|(ek, _)| ek == k).map(|(_, v)| v.clone());
     Seen {
-        at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        at: crate::ctx::now(),
         process: exe,
         got: expected.keys().filter_map(|k| Some((k.clone(), get(k)?))).collect(),
         expected,

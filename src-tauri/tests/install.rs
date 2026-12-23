@@ -96,7 +96,7 @@ fn path_unit_watches_builds() {
     assert!(unit.contains("PathChanged=%h/.local/share/Steam/compatibilitytools.d/Proton-GE Latest/files/share/wine/wine.inf"));
     assert!(unit.contains("PathChanged=%h/.config/heroic/tools/proton/Proton-Wineland Latest/files/share/wine/wine.inf"));
     assert!(unit.contains("PathModified=%h/.config/heroic/GamesConfig/btVajtMbrXjkChq6XCcP1P.json"));
-    assert!(unit.contains("Unit=proton-prefix-sync.service"));
+    assert!(unit.contains("Unit=proton-manager-sync.service"));
     assert!(!unit.contains(&m.home.to_string_lossy().into_owned()));
 }
 

@@ -137,18 +137,18 @@ internal class StartupHook
         if (line.StartsWith("compile ", StringComparison.Ordinal))
         {
             var ids = line.Substring(8).Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (ids.Length == 0) return "error no games named";
+            if (ids.Length == 0) return "error no games given";
             Action run = () =>
             {
                 try { _compileNow!.Invoke(null, new object[] { ids }); }
                 catch (Exception e) { Log("compile: " + (e.InnerException ?? e).Message); }
             };
             var taken = _tryEnqueue!.Invoke(_ui, new object[] { run });
-            return taken is false ? "error SCSKiller's window didn't take it" : "ok";
+            return taken is false ? "error SCSKiller did not accept the request" : "ok";
         }
         if (line == "queue")
         {
-            if (_queue?.GetValue(_core) is not System.Collections.IEnumerable items) return "error SCSKiller's queue can't be read";
+            if (_queue?.GetValue(_core) is not System.Collections.IEnumerable items) return "error the compile queue cannot be read";
             var list = new List<Dictionary<string, object?>>();
             foreach (var q in items)
             {
@@ -170,13 +170,13 @@ internal class StartupHook
         }
         if (line == "stop")
         {
-            if (_stopQueue == null) return "error SCSKiller's queue can't be stopped from here";
+            if (_stopQueue == null) return "error the compile queue cannot be stopped";
             Action run = () =>
             {
                 try { _stopQueue.Invoke(_core, null); }
                 catch (Exception e) { Log("stop: " + (e.InnerException ?? e).Message); }
             };
-            return _tryEnqueue!.Invoke(_ui, new object[] { run }) is false ? "error SCSKiller's window didn't take it" : "ok";
+            return _tryEnqueue!.Invoke(_ui, new object[] { run }) is false ? "error SCSKiller did not accept the request" : "ok";
         }
         return "error unknown request";
     }

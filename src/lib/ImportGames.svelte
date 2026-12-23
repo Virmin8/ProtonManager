@@ -3,14 +3,15 @@
   // its own: kept where it is, moved or copied into the prefix folder (named after the game), or new.
   import { api, LAUNCHER_NAMES, type Candidate, type ImportRequest } from "./api";
   import { app } from "./state.svelte";
+  import { playtime } from "./format";
 
   let { firstRun = false, onclose }: { firstRun?: boolean; onclose?: () => void } = $props();
 
   const CHOICES = [
-    { id: "keep", label: "Keep in place", help: "Leave each prefix in its current location. The other launcher can continue to use it." },
-    { id: "move", label: "Move", help: "Move each prefix into the prefix folder. The other launcher is updated to use the new location." },
-    { id: "copy", label: "Copy", help: "Copy each prefix into the prefix folder. The original is left unchanged." },
-    { id: "fresh", label: "New prefix", help: "Start each game with a clean prefix. Saves stored in the old prefix are not transferred." },
+    { id: "keep", label: "Keep in place", help: "Prefixes stay where they are and remain usable by the other launcher." },
+    { id: "move", label: "Move", help: "Prefixes move to the prefix folder. The other launcher is updated." },
+    { id: "copy", label: "Copy", help: "Prefixes are copied to the prefix folder. Originals are unchanged." },
+    { id: "fresh", label: "New prefix", help: "Each game starts with an empty prefix. Saves in the existing prefix are not transferred." },
   ] as const;
 
   const list = $derived((app.lib?.candidates ?? []).filter((c) => !c.imported));
@@ -23,16 +24,15 @@
   let working = $state(false);
 
   const k = (c: Candidate) => `${c.launcher}:${c.id}`;
-  const played = (s: number) => (s >= 3600 ? `${Math.round(s / 360) / 10} h` : `${Math.round(s / 60)} min`);
   const on = (c: Candidate) => picked[k(c)] ?? true;
   const how = (c: Candidate) => per[k(c)] ?? def;
-  const rootShown = $derived(root.trim() || app.lib?.prefix_root || "~/Games/Prefixes");
+  const rootShown = $derived(root.trim() || app.lib?.prefix_root || "the prefix folder");
 
   /** What will actually happen to this game's prefix, in words. */
   function outcome(c: Candidate): string {
     if (!c.prefix || !c.prefix_exists) return `New prefix in ${rootShown}/${c.name}`;
     const h = how(c);
-    if (c.shared_with.length && (h === "keep" || h === "move")) return `Shares its prefix with ${c.shared_with.join(", ")}, so it receives its own copy in ${rootShown}/${c.name}`;
+    if (c.shared_with.length && (h === "keep" || h === "move")) return `Prefix shared with ${c.shared_with.join(", ")}. Copied to ${rootShown}/${c.name}`;
     if (h === "keep") return `Stays in ${c.prefix}`;
     if (h === "move") return `Moves to ${rootShown}/${c.name}`;
     if (h === "copy") return `Copied to ${rootShown}/${c.name}`;
@@ -75,7 +75,7 @@
 {#snippet body()}
   <div class="intro">
     <strong>{firstRun ? `Found ${list.length} game${list.length === 1 ? "" : "s"} in ${fromText}` : "Import games"}</strong>
-    <span class="small muted">Proton Manager can run {list.length === 1 ? "it" : "them"} directly, each with its own prefix. {fromText} {from.length > 1 ? "are" : "is"} not changed unless a prefix is moved.</span>
+    <span class="small muted">Each game runs here with its own prefix. {fromText} {from.length > 1 ? "are" : "is"} not changed unless prefixes are moved.</span>
   </div>
 
   <fieldset class="choices">
@@ -88,11 +88,11 @@
     {/each}
   </fieldset>
 
-  <label class="rootf"><span class="small muted">Prefix folder (new, moved and copied prefixes are stored here, in one folder per game)</span>
-    <input class="field mono" placeholder={app.lib?.prefix_root ?? "~/Games/Prefixes"} bind:value={root} /></label>
+  <label class="rootf"><span class="small muted">Prefix folder</span>
+    <input class="field mono" placeholder={app.lib?.prefix_root ?? ""} bind:value={root} /></label>
 
   {#if !list.length}
-    <p class="small muted none">No new games to import. Every Windows game in {["heroic", "lutris", "faugus"].filter((l) => app.has(l)).map((l) => LAUNCHER_NAMES[l]).join(", ") || "the installed launchers"} has already been added. Store games remain in their launcher, which they require to start.</p>
+    <p class="small muted none">No new games to import. Store games stay in their own launcher.</p>
   {/if}
   <div class="games" class:hidden={!list.length}>
     {#each list as c (k(c))}
@@ -100,7 +100,7 @@
         <input type="checkbox" checked={on(c)} onchange={(e) => (picked = { ...picked, [k(c)]: e.currentTarget.checked })} aria-label={`Import ${c.name}`} />
         <div class="col" style="gap:2px; min-width:0; flex:1">
           <span class="gn">{c.name}{#if from.length > 1}<span class="from">{LAUNCHER_NAMES[c.launcher] ?? c.launcher}</span>{/if}</span>
-          <span class="small muted ell" title={outcome(c)}>{outcome(c)}{c.playtime >= 60 ? ` · ${played(c.playtime)} played, kept` : ""}</span>
+          <span class="small muted ell" title={outcome(c)}>{outcome(c)}{c.playtime >= 60 ? ` · ${playtime(c.playtime)} played, kept` : ""}</span>
         </div>
         {#if c.prefix && c.prefix_exists}
           <select class="field sm" value={how(c)} onchange={(e) => (per = { ...per, [k(c)]: e.currentTarget.value })} aria-label={`Prefix for ${c.name}`} disabled={!on(c)}>

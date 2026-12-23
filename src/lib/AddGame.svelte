@@ -3,7 +3,8 @@
   // you have, or one made from a backup: one left by a game of this name removed earlier, or a
   // backup file of yours). Installers are run from the Add a game menu, without this dialog.
   import { open as openFile } from "@tauri-apps/plugin-dialog";
-  import { api, bytes, type Backup, type GameSnapshot } from "./api";
+  import { api, type Backup, type GameSnapshot } from "./api";
+  import { bytes, dateTime } from "./format";
   import { app } from "./state.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
@@ -35,12 +36,12 @@
   const defaultGroup = app.groups.find((g) => g.copies.some((c) => c.dir === app.lib?.default_proton))?.name ?? app.groups[0]?.name ?? "";
   let group = $state(defaultGroup);
 
-  const root = $derived(app.lib?.prefix_root ?? "~/Games/Prefixes");
+  const root = $derived(app.lib?.prefix_root ?? "the prefix folder");
   const restoreFrom = $derived(pfx === "restore" ? restore : pfx === "file" ? backupFile.trim() : "");
   const ready = $derived(!!name.trim() && !!exe && !!group && (pfx !== "own" || !!prefix.trim()) && (pfx !== "file" || !!backupFile.trim()) && (pfx !== "restore" || !!restore));
   /** "Hades's" or "its": whose backup it is, when that's a different name from the one typed. */
   const of = (b: Backup) => (b.game && b.game.toLowerCase() !== name.trim().toLowerCase() ? `${b.game}'s` : "its");
-  const when = (b: Backup) => new Date(b.made * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const when = (b: Backup) => dateTime(b.made);
 
   // Backups of a game removed earlier that this one matches (its program, folder, Steam game or
   // name), looked up as you pick the program and type the name.
@@ -124,7 +125,7 @@
 <div class="card dlg" role="dialog" aria-label="Add a game">
   <div class="intro">
     <strong>Add a game</strong>
-    <span class="small muted">An installed game. It runs here with its own prefix, like imported games.</span>
+    <span class="small muted">Runs with its own prefix.</span>
   </div>
 
   <label class="f"><span class="small muted">Executable</span>
@@ -150,7 +151,7 @@
       <label class="opt"><input type="radio" name="add-pfx" checked={pfx === "restore"} onchange={() => choosePfx("restore")} />
         <span>{#if backups.length === 1}Restore from the {of(backups[0])} backup of {when(backups[0])} ({bytes(backups[0].size)}){:else}Restore from one of {backups.length} backups{/if}</span>
       </label>
-      <span class="small muted indent">Matched by {backups[0].why || "the name"}{backups[0].game ? `: ${backups[0].game}` : ""}{backups.length > 1 && backups.some((b) => b.game !== backups[0].game) ? ", and others" : ""}. Its saves and settings are restored into a new prefix.</span>
+      <span class="small muted indent">Matched by {backups[0].why || "the name"}{backups[0].game ? `: ${backups[0].game}` : ""}{backups.length > 1 && backups.some((b) => b.game !== backups[0].game) ? ", and others" : ""}. Saves and settings are restored to a new prefix.</span>
       {#if pfx === "restore" && backups.length > 1}
         <select class="field indent" bind:value={restore}>
           {#each backups as b (b.file)}<option value={b.file}>{b.game ? `${b.game} · ` : ""}{when(b)} · {bytes(b.size)}{b.scheduled ? " · scheduled" : ""}</option>{/each}
@@ -165,14 +166,14 @@
     <label class="opt"><input type="radio" name="add-pfx" checked={pfx === "file"} onchange={() => choosePfx("file")} /> Restore from a backup file</label>
     {#if pfx === "file"}
       <span class="row indent"><input class="field mono grow" bind:value={backupFile} placeholder="/path/to/backup.tar.zst" /><button class="btn" onclick={browseBackup}>Browse…</button></span>
-      <span class="small muted indent">Its saves and settings are restored into a new prefix in {root}/{name.trim() || "…"}.</span>
+      <span class="small muted indent">Saves and settings are restored to {root}/{name.trim() || "…"}.</span>
     {/if}
     {#if snap}
       <label class="opt indent"><input type="checkbox" bind:checked={withSettings} />
         <span>Also restore its launch options{snap.env.length ? ` (${snap.env.length})` : ""}{[app.has("mangohud") && "MangoHud", app.has("gamemode") && "GameMode"].filter(Boolean).length ? `, ${[app.has("mangohud") && "MangoHud", app.has("gamemode") && "GameMode"].filter(Boolean).join(" and ")} switches` : ""}{snap.cover ? ", and cover" : ""} from the backup</span>
       </label>
     {:else if restoreFrom}
-      <span class="small muted indent">This backup predates game settings being included in backups, so only the prefix is restored.</span>
+      <span class="small muted indent">This backup contains only the prefix.</span>
     {/if}
   </div>
 

@@ -4,11 +4,11 @@
   import { untrack } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { open as openFile } from "@tauri-apps/plugin-dialog";
-  import { revealItemInDir } from "@tauri-apps/plugin-opener";
   import ProtonDb from "./ProtonDb.svelte";
   import Scs from "./Scs.svelte";
   import PendingWraps from "./PendingWraps.svelte";
-  import { api, bytes, key, type LaunchSeen, type GameSnapshot, type Backup, type ShaderCache, type CoverOption, type SteamApp, type Game, type LibGame, type Target } from "./api";
+  import { api, key, launcherName, type LaunchSeen, type GameSnapshot, type Backup, type ShaderCache, type CoverOption, type SteamApp, type Game, type LibGame, type Target } from "./api";
+  import { ago, bytes, date as day, dateTime, playtime } from "./format";
   import { app, offValue, ALL_GAMES_NOTE, WRAP_NAMES, type AskOption, type Wrap } from "./state.svelte";
 
   let { game: g, lib, onclose }: { game: Game; lib: LibGame | undefined; onclose: () => void } = $props();
@@ -16,6 +16,23 @@
   const t = $derived<Target>({ src: g.src, id: g.id });
   const scs = $derived(app.scs[key(g)]);
   const pm = $derived(g.src === "pm");
+  // the library behind stays put while the panel is open: scrolling here never moves it too
+  $effect(() => {
+    const html = document.documentElement;
+    const was = html.style.overflow;
+    html.style.overflow = "hidden";
+    return () => {
+      html.style.overflow = was;
+    };
+  });
+  // Refreshes hand the panel new game objects every few seconds: what reloads or resets follows these
+  // values, so it happens only when they really change (else lists empty and refill, and the page
+  // jumps while scrolling).
+  const libId = $derived(lib?.id);
+  const libName = $derived(lib?.name ?? g.name);
+  const libExe = $derived(lib?.exe ?? "");
+  const libArgs = $derived(lib?.args ?? "");
+  const gameKey = $derived(key(g));
   /** Its launch settings as Game settings counts them (variables with a switch of their own left out). */
   const items = $derived(app.launchSettings(g));
   const ALL_NOTE = ALL_GAMES_NOTE;
@@ -23,7 +40,7 @@
   /** What reached the game the last time it started from here (read from its own program). */
   let seen = $state<LaunchSeen | null>(null);
   $effect(() => {
-    const k = key(g);
+    const k = gameKey;
     let gone = false;
     const load = () => api.launchSeen(k).then((s) => { if (!gone) seen = s; }, () => {});
     load();
@@ -63,13 +80,6 @@
     const was = Object.entries(seen.expected).filter(([k]) => k !== "MANGOHUD" && k !== "PROTON_USE_OPTISCALER" && k !== "PROTON_MLFG_UPGRADE");
     return was.length !== now.size || was.some(([k, v]) => now.get(k) !== v);
   });
-  function ago(t: number) {
-    const s = Math.max(0, Date.now() / 1000 - t);
-    if (s < 90) return "just now";
-    if (s < 5400) return `${Math.round(s / 60)} min ago`;
-    if (s < 129600) return `${Math.round(s / 3600)} h ago`;
-    return new Date(t * 1000).toLocaleDateString();
-  }
   /** Variables that make Proton set the prefix up with other settings than its defaults (games::changes_setup). */
   const SETUP_VARS = ["PROTON_USE_WINED3D", "PROTON_USE_WINED3D11", "PROTON_DISABLE_NVAPI", "PROTON_FORCE_NVAPI", "PROTON_DXVK_D3D8", "PROTON_DLL_COPY", "PROTON_ADD_CONFIG", "STEAM_COMPAT_CONFIG"];
   const setupVar = $derived(
@@ -87,9 +97,9 @@
   let newVal = $state("1");
   let finding = $state(false);
   $effect(() => {
-    name = lib?.name ?? g.name;
-    exe = lib?.exe ?? "";
-    args = lib?.args ?? "";
+    name = libName;
+    exe = libExe;
+    args = libArgs;
   });
   const launchChanged = $derived(!!lib && (name !== lib.name || exe !== lib.exe || args !== lib.args));
 
@@ -149,7 +159,7 @@
   let broken = $state(new Set<string>());
   let saving = $state("");
   $effect(() => {
-    void lib?.id;
+    void libId;
     covers = null;
     broken = new Set();
   });
@@ -160,7 +170,7 @@
     finding = true;
     try {
       covers = await api.coverOptions(lib.id);
-      if (!covers.length) app.note(`No cover art was found for ${g.name}. You can choose an image of your own.`);
+      if (!covers.length) app.note(`No cover art found for ${g.name}. Choose an image instead.`);
     } catch (e) {
       app.fail(e);
     } finally {
@@ -194,7 +204,7 @@
   let looking = $state(false);
   const matched = $derived(!!lib?.steam_appid && lib.steam_appid !== "-");
   $effect(() => {
-    void lib?.id;
+    void libId;
     searching = false;
     found = null;
   });
@@ -257,29 +267,45 @@
       const users = info.prefix_users;
       options.push({
         id: "prefix",
-        label: info.game_inside ? "Also delete its prefix, including the game installed in it" : "Also delete its prefix",
-        hint: users.length ? `Not available: ${users.join(", ")} also ${users.length === 1 ? "uses" : "use"} it.` : lib.prefix,
+        label: info.game_inside ? "Delete the prefix, including the game installed in it" : "Delete the prefix",
+        hint: users.length ? `Unavailable: also used by ${users.join(", ")}.` : lib.prefix,
         checked: false,
         disabled: users.length > 0,
+      });
+    }
+    if (info?.files_dir || info?.files_blocked) {
+      options.push({
+        id: "files",
+        label: info.files_dir ? `Delete the game files (${bytes(info.files_size)})` : "Delete the game files",
+        hint: info.files_dir ? info.files_dir : `Unavailable: ${info.files_blocked}.`,
+        checked: false,
+        disabled: !info.files_dir,
+      });
+    }
+    if (info?.shaders_size) {
+      options.push({
+        id: "shaders",
+        label: `Delete the shader cache (${bytes(info.shaders_size)})`,
+        hint: "Rebuilt if the game is added again.",
+        checked: false,
       });
     }
     if (info?.backups) {
       options.push({
         id: "backups",
-        label: `Also delete its ${info.backups === 1 ? "backup" : `${info.backups} backups`} (${bytes(info.backups_size)})`,
-        hint: "If kept, they are offered again when the game is added back.",
+        label: `Delete ${info.backups === 1 ? "the backup" : `${info.backups} backups`} (${bytes(info.backups_size)})`,
+        hint: "Kept backups are offered when the game is added again.",
         checked: false,
       });
     }
-    const keeps = info?.game_inside ? "Its prefix, including the game installed in it, is kept unless selected below." : `Its files in ${lib.dir || "its folder"} are not changed.`;
-    const r = await app.choose(`Remove ${gname} from the library?`, `${keeps} You can add or import it again later.`, "Remove", options);
+    const r = await app.choose(`Remove ${gname} from the library?`, "Files are kept unless selected below.", "Remove", options);
     if (!r) return;
     try {
-      const problems = await api.removeLibraryGame(id, !!r.prefix, !!r.backups);
-      const also = [r.prefix && "its prefix", r.backups && "its backups"].filter(Boolean).join(" and ");
+      const problems = await api.removeLibraryGame(id, { prefix: !!r.prefix, backups: !!r.backups, files: !!r.files, shaders: !!r.shaders });
+      const also = [r.files && "its files", r.prefix && "its prefix", r.shaders && "its shader cache", r.backups && "its backups"].filter(Boolean).join(", ").replace(/, ([^,]*)$/, " and $1");
       app.note(`Removed ${gname} from the library${also ? `, and deleted ${also}` : ""}`, "ok");
       for (const p of problems) app.note(p, "bad");
-      if (problems.length) app.flash(`Removed ${gname}, with a problem: ${problems[0]}`, "bad");
+      if (problems.length) app.flash(`Removed ${gname} with errors: ${problems[0]}`, "bad");
       onclose();
       await app.refresh();
     } catch (e) {
@@ -294,64 +320,63 @@
     return true;
   }
   const WRAP_HELP: Record<Wrap, string> = {
-    mangohud: "Performance overlay, configured in Goverlay",
-    gamemode: "Feral GameMode: higher CPU performance and priority while playing",
-    optiscaler: "Replaces the game's upscaler with another one",
-    mlfg: "Uses AMD's ML frame generation instead of FSR frame generation",
+    mangohud: "Performance overlay. Configure it in Goverlay",
+    gamemode: "Raises CPU performance and priority while playing",
+    optiscaler: "Replaces the game's upscaler",
+    mlfg: "Uses AMD ML frame generation instead of FSR",
   };
-  const playtime = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.round(s / 60)} min`);
   const running = $derived(pm && app.running.has(g.id));
 
-  const mb = (n: number) => (n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(n / (1 << 20)))} MB`);
 
   // Shader caches (each driver's Mesa set, Proton's, the game's own), to remove one by one.
   let caches = $state<ShaderCache[] | null>(null);
   let removingCache = $state("");
-  const cacheKey = $derived(key(g));
   $effect(() => {
     // only when another game is opened: refreshes hand the panel a new game object every few seconds
-    const k = cacheKey;
+    const k = gameKey;
     const [src, id] = untrack(() => [g.src, g.id]);
     caches = null;
-    api.shaderCaches({ src, id }).then((c) => { if (cacheKey === k) caches = c; }).catch(() => { if (cacheKey === k) caches = []; });
+    api.shaderCaches({ src, id }).then((c) => { if (gameKey === k) caches = c; }).catch(() => { if (gameKey === k) caches = []; });
   });
   const inGame = $derived((caches ?? []).filter((c) => c.kind === "game"));
   const olderSets = $derived((caches ?? []).filter((c) => c.kind === "driver" && !c.current));
-  const day = (s: number) => new Date(s * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
   async function removeCaches(list: ShaderCache[], title: string) {
     const size = list.reduce((n, c) => n + c.size, 0);
     const why = list.every((c) => c.kind === "driver" && !c.current)
-      ? "They were compiled for an older graphics driver, which no longer uses them."
+      ? "They are no longer used by the current driver."
       : list.some((c) => c.kind === "game")
-        ? "The game compiles its shaders again the next time it starts, on its shader compiling screen if it has one. After a graphics driver update this fills the new driver's cache before you play, instead of stuttering while playing."
+        ? "The game recompiles its shaders on next launch."
         : list.some((c) => c.kind === "driver")
-          ? "The game compiles them again while it runs, so it may stutter at first. SCSKiller can compile them again."
-          : "Proton makes it again when the game runs.";
-    if (!(await app.confirm(title, `This frees ${mb(size)}. ${why}`, "Remove"))) return;
-    const k = cacheKey;
+          ? "Shaders are recompiled while playing, which may cause stutter. SCSKiller can recompile them in advance."
+          : "Proton recreates it on next launch.";
+    if (!(await app.confirm(title, `Frees ${bytes(size)}. ${why}`, "Remove"))) return;
+    const k = gameKey;
     removingCache = list[0].paths[0];
     try {
       await api.removeShaderCache({ src: g.src, id: g.id }, list.flatMap((c) => c.paths));
-      app.note(`Removed ${mb(size)} of ${g.name}'s shader caches`, "ok");
+      app.note(`Removed ${bytes(size)} of ${g.name}'s shader caches`, "ok");
     } catch (e) {
       app.fail(e);
     } finally {
       removingCache = "";
-      if (cacheKey === k) caches = await api.shaderCaches({ src: g.src, id: g.id }).catch(() => []);
+      if (gameKey === k) caches = await api.shaderCaches({ src: g.src, id: g.id }).catch(() => []);
     }
   }
 
   // Prefix backups, listed when a game of Proton Manager's is opened.
   let backups = $state<Backup[] | null>(null);
   const busyHere = $derived(!!app.prefixJob && app.prefixJob.id === lib?.id);
+  let backupsOf: string | undefined;
   $effect(() => {
-    const id = pm ? lib?.id : undefined;
+    const id = pm ? libId : undefined;
     void app.backupsChanged;
-    backups = null;
-    if (id) api.prefixBackups(id).then((b) => { if (lib?.id === id) backups = b; }).catch(() => { if (lib?.id === id) backups = []; });
+    // another game: empty until read; the same one: the list stays while it is read again
+    if (id !== backupsOf) backups = null;
+    backupsOf = id;
+    if (id) api.prefixBackups(id).then((b) => { if (libId === id) backups = b; }).catch(() => { if (libId === id) backups = []; });
   });
-  const when = (b: Backup) => new Date(b.made * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const when = (b: Backup) => dateTime(b.made);
 
   async function backup() {
     if (!lib) return;
@@ -361,7 +386,7 @@
     app.note(`Backing up ${gname}'s prefix…`);
     try {
       const b = await api.backupPrefix(id);
-      app.note(`Backed up ${gname}'s prefix (${mb(b.size)})`, "ok");
+      app.note(`Backed up ${gname}'s prefix (${bytes(b.size)})`, "ok");
       if (lib?.id === id) backups = [b, ...(backups ?? [])];
       app.backupsChanged++;
     } catch (e) {
@@ -391,17 +416,17 @@
     const gname = g.name;
     const none = g.state === "no-prefix" || g.state === "not-custom";
     const title = `Restore ${gname}'s prefix from ${label}?`;
-    const body = none ? `Its prefix is made from the backup, with the saves and settings it had then. The backup itself is kept.` : `The prefix is replaced with the backup. Saves, settings and anything installed since the backup was made are reverted. The backup itself is kept.`;
+    const body = none ? "The prefix is created from the backup. The backup is kept." : "The prefix is replaced. Changes made since the backup, including saves, are lost. The backup is kept.";
     let withSettings = false;
     const s = b.settings;
     if (s) {
       const diff = snapshotDiff(s);
       const pick = await app.choose(title, body, "Restore", [
-        { id: "settings", label: "Also put back its settings from then", hint: diff.length ? `Changed since the backup: ${diff.join(", ")}.` : "The same as now: launch options, switches, arguments, Proton and cover.", checked: diff.length > 0 },
+        { id: "settings", label: "Restore game settings too", hint: diff.length ? `Changed since the backup: ${diff.join(", ")}.` : "Unchanged since the backup.", checked: diff.length > 0 },
       ]);
       if (!pick) return;
       withSettings = pick.settings;
-    } else if (!(await app.confirm(title, body + (b.made ? " This backup is from before Proton Manager kept a game's settings with it, so only the prefix comes back." : ""), "Restore"))) return;
+    } else if (!(await app.confirm(title, body + (b.made ? " This backup contains only the prefix." : ""), "Restore"))) return;
     app.prefixJob = { id, file: b.file };
     try {
       await api.restorePrefix(id, b.file, withSettings);
@@ -417,7 +442,7 @@
   async function deleteBackup(b: Backup) {
     if (!lib) return;
     const { id } = lib;
-    const ok = await app.confirm(`Delete the backup from ${when(b)}?`, `This frees ${mb(b.size)}. ${g.name}'s prefix is not affected.`, "Delete");
+    const ok = await app.confirm(`Delete the backup from ${when(b)}?`, `Frees ${bytes(b.size)}. The prefix is not affected.`, "Delete");
     if (!ok) return;
     try {
       await api.deleteBackup(id, b.file);
@@ -430,7 +455,7 @@
 
   /** Restore from a backup file kept anywhere (another drive, say). */
   async function restoreFromFile() {
-    const file = await openFile({ title: `A backup of ${g.name}'s prefix`, filters: [{ name: "Prefix backups", extensions: ["zst", "gz", "tgz", "xz", "tar"] }, { name: "All files", extensions: ["*"] }] });
+    const file = await openFile({ title: `Choose a backup of ${g.name}'s prefix`, filters: [{ name: "Prefix backups", extensions: ["zst", "gz", "tgz", "xz", "tar"] }, { name: "All files", extensions: ["*"] }] });
     if (typeof file !== "string") return;
     const name = file.split("/").pop() ?? file;
     const settings = (await api.backupSnapshot(file).catch(() => null)) ?? undefined;
@@ -445,7 +470,7 @@
     {#if g.cover || g.icon}<img class="thumb" src={convertFileSrc(g.cover || g.icon)} alt="" />{/if}
     <div class="col" style="gap:2px; min-width:0; flex:1">
       <h2>{g.name}</h2>
-      <span class="small muted">{pm ? "Runs in Proton Manager" : "Runs through Steam"}{lib?.playtime ? ` · ${playtime(lib.playtime)} played` : ""}</span>
+      <span class="small muted">{pm ? "Runs in Proton Manager" : `Runs through ${launcherName(g.src)}`}{lib?.playtime ? ` · ${playtime(lib.playtime)} played` : ""}</span>
       {#if app.ratings[key(g)]?.tier}<span class="pdbrow"><ProtonDb rating={app.ratings[key(g)]} /></span>{/if}
     </div>
     <button class="btn sm ghost" aria-label="Close" onclick={onclose}>✕</button>
@@ -460,7 +485,7 @@
     <div class="scsrow">
       <Scs status={scs} full />
       {#if scs?.state === "ready" && app.scsOn && app.scsWin?.connected}
-        <button class="btn sm" title="Send this game to SCSKiller's compile queue" onclick={() => app.compile(g)}>Compile</button>
+        <button class="btn sm" title="Add to SCSKiller's compile queue" onclick={() => app.compile(g)}>Compile</button>
       {/if}
     </div>
 
@@ -470,7 +495,7 @@
         {#if !current}<option value="">{g.tool_label || "Not set"}</option>{/if}
         {#each groups as gr (gr.name)}<option value={gr.name}>{gr.label}</option>{/each}
       </select>
-      {#if !pm}<p class="small muted">Steam is closed while this is changed, then restarted.</p>{/if}
+      {#if !pm}<p class="small muted">{launcherName(g.src)} restarts to apply changes.</p>{/if}
     </section>
 
     <section>
@@ -496,15 +521,15 @@
           <label class="small muted" for="pm-exe">Program</label>
           <div class="row"><input id="pm-exe" class="field mono grow" bind:value={exe} /><button class="btn sm" onclick={browseExe}>Browse…</button></div>
         </div>
-        <label class="fl"><span class="small muted">Arguments</span><input class="field mono" bind:value={args} placeholder="For example: -dx12 -skipintro" /></label>
+        <label class="fl"><span class="small muted">Arguments</span><input class="field mono" bind:value={args} placeholder="e.g. -dx12 -skipintro" /></label>
         {#if launchChanged}<div class="row"><button class="btn sm primary" onclick={saveLaunch}>Save</button><button class="btn sm" onclick={() => { name = lib.name; exe = lib.exe; args = lib.args; }}>Undo</button></div>{/if}
               </section>
       <section>
         <h3>On Steam</h3>
         {#if matched}
-          <p class="small">Matched to <strong>{lib.steam_name || g.name}</strong> <span class="muted">(Steam app {lib.steam_appid})</span>. Its ProtonDB rating and cover art come from this.</p>
+          <p class="small">Matched to <strong>{lib.steam_name || g.name}</strong> <span class="muted">(Steam app {lib.steam_appid})</span>. Used for its ProtonDB rating and cover art.</p>
         {:else}
-          <p class="small muted">{lib.steam_appid === "-" ? "Set as not on Steam, so it has no ProtonDB rating." : "Not matched to a Steam game yet."}</p>
+          <p class="small muted">{lib.steam_appid === "-" ? "Marked as not on Steam." : "Not matched to a Steam game."}</p>
         {/if}
         <div class="row wrap">
           {#if matched && lib.steam_name && lib.steam_name !== lib.name}<button class="btn sm" onclick={useSteamName}>Rename to “{lib.steam_name}”</button>{/if}
@@ -521,7 +546,7 @@
                   <li><button class="hit" class:on={f.id === lib.steam_appid} onclick={() => setMatch(f.id, f.name)}><span>{f.name}</span><span class="small muted mono">{f.id}</span></button></li>
                 {/each}
               </ul>
-            {:else}<p class="small muted">No Steam game matches that name.</p>{/if}
+            {:else}<p class="small muted">No matching Steam game.</p>{/if}
           {/if}
         {/if}
       </section>
@@ -535,16 +560,16 @@
           <span class="mono">{it.text}{#if it.kind === "all"}<span class="star"> *</span>{/if}
             {#if it.kind === "override"}<span class="small ovnote"> set for this game only · {it.key}={gv} for all games</span>{/if}</span>
           {#if it.kind === "own"}<button class="btn sm ghost" aria-label={`Remove ${it.key}`} onclick={() => changeVars([], [it.key])}>✕</button>
-          {:else if it.kind === "all"}<button class="btn sm ghost" aria-label={`Turn ${it.key} off for this game`} title={`Turn it off for this game only (${it.key}=${offValue(gv) || '""'}). Other games keep it.`} onclick={() => changeVars([[it.key, offValue(gv)]], [])}>✕</button>
-          {:else if it.kind === "override"}<button class="btn sm ghost" aria-label={`Use the All games setting for ${it.key}`} title={`Use the All games setting again (${it.key}=${gv})`} onclick={() => { const c = app.followAll(g, it.key); changeVars(c.set, c.remove); }}>↺</button>
+          {:else if it.kind === "all"}<button class="btn sm ghost" aria-label={`Turn ${it.key} off for this game`} title={`Turn off for this game only (${it.key}=${offValue(gv) || '""'})`} onclick={() => changeVars([[it.key, offValue(gv)]], [])}>✕</button>
+          {:else if it.kind === "override"}<button class="btn sm ghost" aria-label={`Use the All games setting for ${it.key}`} title={`Revert to the All games setting (${it.key}=${gv})`} onclick={() => { const c = app.followAll(g, it.key); changeVars(c.set, c.remove); }}>↺</button>
           {:else}<span class="small muted">{it.kind === "wrap" ? "wrapper" : "in Steam's launch options"}</span>{/if}
         </div>
       {:else}
-        <p class="small muted">None. The build's defaults still apply.</p>
+        <p class="small muted">None. Build defaults apply.</p>
       {/each}
       {#if items.some((i) => i.kind === "all")}<p class="small muted">* {ALL_NOTE}</p>{/if}
       {#if setupVar}
-        <p class="small warnt">{setupVar} makes Proton set the prefix up differently each time the game starts. Proton Manager sets it back after the game closes, so shader compilers like SCSKiller can use it, but each start takes a little longer.</p>
+        <p class="small warnt">{setupVar} changes the prefix each time the game starts. Proton Manager restores it after the game closes, so launches take slightly longer.</p>
       {/if}
       <div class="add">
         <input class="field mono" placeholder="VARIABLE" bind:value={newKey} onkeydown={(e) => e.key === "Enter" && addVar()} aria-label="Variable name" />
@@ -554,25 +579,25 @@
       <div class="seen">
         <h4>Checked at last launch</h4>
         {#if !seen}
-          <p class="small muted">Start it with Play here{pm ? "" : " (not from Steam)"} and Proton Manager reads, from the game's own program, which options it really got, including the ones Proton adds itself.</p>
+          <p class="small muted">Launch the game with Play{pm ? "" : ` here, not from ${launcherName(g.src)},`} to see which options it received.</p>
         {:else}
-          <p class="small muted">Read from <span class="mono">{seen.process}</span> when it last started here, {ago(seen.at)}:</p>
+          <p class="small muted">Read from <span class="mono">{seen.process}</span> at its last launch, {ago(seen.at)}:</p>
           {#each seenRows as r (r.k)}
             <div class="seenrow">
               {#if r.ok}<span class="okt" aria-label="reached the game">✓</span>
               {:else}<span class="badt" aria-label="not applied to the game">✗</span>{/if}
               <span class="mono">{r.k}={r.want}</span>
               {#if r.got === undefined}<span class="small badt">not set in the game</span>
-              {:else if r.ok && r.got !== r.want}<span class="small muted" title={r.got}>with Proton's own overrides added</span>
+              {:else if r.ok && r.got !== r.want}<span class="small muted" title={r.got}>plus Proton's own overrides</span>
               {:else if r.got !== r.want}<span class="small badt">the game had {r.got}</span>{/if}
             </div>
           {:else}
-            <p class="small muted">There were no launch options to check.</p>
+            <p class="small muted">No launch options to check.</p>
           {/each}
-          {#if seen.radv}<div class="seenrow"><span class="okt">✓</span><span>Proton switched to its own RADV driver <span class="mono">{seen.radv}</span></span></div>
-          {:else if seen.got.PROTON_RADV === "1"}<div class="seenrow"><span class="badt">✗</span><span class="small">PROTON_RADV was applied, but Proton did not switch to its RADV driver. The Proton log gives the reason.</span></div>{/if}
-          {#if seen.gamemode !== null && app.has("gamemode")}<div class="seenrow">{#if seen.gamemode}<span class="okt">✓</span><span>GameMode on for the game</span>{:else}<span class="badt">✗</span><span class="small">GameMode was enabled, but gamemoded did not register the game. Check that gamemoded is installed and running.</span>{/if}</div>{/if}
-          {#if seenStale}<p class="small warnt">The options have changed since then. Launch the game again to check them.</p>{/if}
+          {#if seen.radv}<div class="seenrow"><span class="okt">✓</span><span>Using Proton's RADV driver <span class="mono">{seen.radv}</span></span></div>
+          {:else if seen.got.PROTON_RADV === "1"}<div class="seenrow"><span class="badt">✗</span><span class="small">PROTON_RADV is set, but Proton's RADV driver was not loaded. See the Proton log.</span></div>{/if}
+          {#if seen.gamemode !== null && app.has("gamemode")}<div class="seenrow">{#if seen.gamemode}<span class="okt">✓</span><span>GameMode active</span>{:else}<span class="badt">✗</span><span class="small">GameMode is enabled, but gamemoded did not register the game. Check that gamemoded is running.</span>{/if}</div>{/if}
+          {#if seenStale}<p class="small warnt">Options have changed since. Launch the game again to check.</p>{/if}
         {/if}
       </div>
     </section>
@@ -582,15 +607,15 @@
         <section>
           <h3>Shader cache</h3>
           <div class="row wrap">
-            <span class="small muted">{mb(caches.reduce((n, c) => n + c.size, 0))} in all</span>
-            {#if olderSets.length}<button class="btn sm ghost" disabled={!!removingCache || running} onclick={() => removeCaches(olderSets, `Remove the shaders of older graphics drivers?`)}>Remove older drivers' shaders</button>{/if}
+            <span class="small muted">{bytes(caches.reduce((n, c) => n + c.size, 0))} in all</span>
+            {#if olderSets.length}<button class="btn sm ghost" disabled={!!removingCache || running} onclick={() => removeCaches(olderSets, `Remove shaders for older drivers?`)}>Remove older drivers' shaders</button>{/if}
           </div>
           <ul class="backups">
             {#each caches.filter((c) => c.kind !== "game") as c (c.paths[0])}
               <li>
                 <span class="col" style="gap:1px; min-width:0">
-                  <span class="cname">{c.label}{#if c.kind === "driver"}<span class="sched" class:old={!c.current}>{c.current ? "Current driver" : "Older driver"}</span>{:else if c.kind === "game"}<span class="sched" title="The game's own cache: removing it makes the game compile its shaders again at its next start, on its compile screen if it has one">In-game cache</span>{/if}</span>
-                  <span class="small muted cname" title={c.paths.join("\n")}>{c.place} · {mb(c.size)} · last written {day(c.used)}</span>
+                  <span class="cname">{c.label}{#if c.kind === "driver"}<span class="sched" class:old={!c.current}>{c.current ? "Current driver" : "Older driver"}</span>{:else if c.kind === "game"}<span class="sched" title="Created by the game. Removing it makes the game recompile its shaders">In-game cache</span>{/if}</span>
+                  <span class="small muted cname" title={c.paths.join("\n")}>{c.place} · {bytes(c.size)} · last written {day(c.used)}</span>
                 </span>
                 <span class="grow"></span>
                 <button class="btn sm ghost" disabled={!!removingCache || running} title={running ? "Close the game first" : ""} aria-label={`Remove ${c.label}`} onclick={() => removeCaches([c], `Remove ${c.kind === "driver" ? `the ${c.label} shaders` : c.label}?`)}>{removingCache === c.paths[0] ? "…" : "✕"}</button>
@@ -599,14 +624,14 @@
             {#if inGame.length}
               <li class="ingame">
                 <span class="col" style="gap:1px; min-width:0">
-                  <span class="cname">In-game caches<span class="sched" title="The game's own caches: removing them makes the game compile its shaders again at its next start, on its compile screen if it has one">{inGame.length}</span></span>
-                  <span class="small muted">{mb(inGame.reduce((n, c) => n + c.size, 0))} · last written {day(Math.max(...inGame.map((c) => c.used)))}</span>
+                  <span class="cname">In-game caches<span class="sched" title="Created by the game. Removing them makes the game recompile its shaders">{inGame.length}</span></span>
+                  <span class="small muted">{bytes(inGame.reduce((n, c) => n + c.size, 0))} · last written {day(Math.max(...inGame.map((c) => c.used)))}</span>
                 </span>
                 <span class="grow"></span>
                 <button class="btn sm ghost" disabled={!!removingCache || running} title={running ? "Close the game first" : ""} aria-label="Remove all in-game caches" onclick={() => removeCaches(inGame, `Remove ${inGame.length === 1 ? "the in-game cache" : `all ${inGame.length} in-game caches`}?`)}>{removingCache === inGame[0].paths[0] ? "…" : "✕"}</button>
                 <ul class="sub">
                   {#each inGame as c (c.paths[0])}
-                    <li title={c.paths[0]}><span class="cname">{c.label}</span><span class="small muted cname">{c.place} · {mb(c.size)} · {day(c.used)}</span></li>
+                    <li title={c.paths[0]}><span class="cname">{c.label}</span><span class="small muted cname">{c.place} · {bytes(c.size)} · {day(c.used)}</span></li>
                   {/each}
                 </ul>
               </li>
@@ -624,7 +649,7 @@
           <ul class="backups">
             {#each l as b (b.file)}
               <li>
-                <span class="col" style="gap:1px; min-width:0"><span>{when(b)}{#if b.scheduled}<span class="sched" title="Created by the schedule or by Back up all. Only the most recent ones are kept.">Scheduled</span>{/if}</span><span class="small muted">{mb(b.size)}</span></span>
+                <span class="col" style="gap:1px; min-width:0"><span>{when(b)}{#if b.scheduled}<span class="sched" title="Scheduled backup. Only the newest are kept.">Scheduled</span>{/if}</span><span class="small muted">{bytes(b.size)}</span></span>
                 <span class="grow"></span>
                 <button class="btn sm" disabled={!!app.prefixJob || !!app.backupProgress || running || app.creating.has(lib.id)} onclick={() => restore(b)}>{busyHere && app.prefixJob?.file === b.file ? "Restoring…" : "Restore"}</button>
                 <button class="btn sm ghost" disabled={!!app.prefixJob} aria-label={`Delete the backup from ${when(b)}`} onclick={() => deleteBackup(b)}>✕</button>
@@ -638,19 +663,19 @@
             <button class="btn sm ghost" disabled={app.creating.has(lib.id) || !!app.prefixJob || !!app.backupProgress} onclick={restoreFromFile}>{busyHere && app.prefixJob?.file ? "Restoring…" : "Restore from a file…"}</button>
           </div>
           {#if backups?.length}
-            <p class="small muted">Or make it from one of its backups:</p>
+            <p class="small muted">Or restore one from a backup:</p>
             {@render backupList(backups)}
           {/if}
         {:else}
           <div class="row wrap">
             <button class="btn sm" disabled={!!app.prefixJob || !!app.backupProgress || running} onclick={backup} title={running ? "Close the game first" : ""}>{busyHere && !app.prefixJob?.file ? "Backing up…" : "Back up prefix"}</button>
             <button class="btn sm ghost" disabled={!!app.prefixJob || !!app.backupProgress || running} onclick={restoreFromFile}>Restore from a file…</button>
-            {#if backups?.length}<button class="btn sm ghost" onclick={() => backups?.[0] && revealItemInDir(backups[0].file).catch((e) => app.fail(e))}>Show backups</button>{/if}
+            {#if backups?.length}<button class="btn sm ghost" onclick={() => backups?.[0] && app.showInFolder(backups[0].file)}>Show backups</button>{/if}
           </div>
           {#if backups?.length}
             {@render backupList(backups)}
           {:else}
-            <p class="small muted">A backup is the whole prefix in one file. Restore one if a new Proton build or a mod breaks the game. Kept in {app.lib?.prefix_root ?? "~/Games/Prefixes"}/.backups. To back up every game on a schedule, see Settings.</p>
+            <p class="small muted">Saves the whole prefix to one file, to restore if an update or mod breaks the game. Scheduled backups are set up in Settings.</p>
           {/if}
         {/if}
       </section>
@@ -673,9 +698,9 @@
               {/each}
             </div>
           {/if}
-          {#if !app.lib?.steamgriddb_key}<p class="small muted">Add a SteamGridDB key in Settings for more choices.</p>{/if}
+          {#if !app.lib?.steamgriddb_key}<p class="small muted">Add a SteamGridDB key in Settings for more covers.</p>{/if}
         {:else}
-          <p class="small muted">Searches SteamGridDB and the Steam store for box art by the game's name{app.has("heroic") ? ", and includes any that Heroic already has" : ""}.</p>
+          <p class="small muted">Searches SteamGridDB and the Steam store{app.has("heroic") ? ", including Heroic's artwork" : ""}.</p>
         {/if}
       </section>
       <section>
@@ -693,7 +718,7 @@
   header { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line-soft); }
   h2 { margin: 0; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .thumb { width: 44px; height: 66px; object-fit: cover; border-radius: 6px; flex: none; }
-  .body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px 24px; display: flex; flex-direction: column; gap: 18px; }
+  .body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 18px 24px; display: flex; flex-direction: column; gap: 18px; }
   .body > * { flex-shrink: 0; }
   section { display: flex; flex-direction: column; gap: 8px; }
   h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }

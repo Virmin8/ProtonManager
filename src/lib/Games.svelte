@@ -102,7 +102,7 @@
     try {
       await api.disableGlobalMangohud();
       app.note("MangoHud is no longer enabled globally. Each game's switch now controls it.", "ok");
-      app.flash(`Done. Log out and back in, or restart, so that ${[app.has("steam") && "Steam", app.has("heroic") && "Heroic"].filter(Boolean).join(" and ") || "games"} start without it.`);
+      app.flash("Done. Log out and back in to apply.");
       await app.refresh();
     } catch (e) {
       app.fail(e);
@@ -243,7 +243,7 @@
 
 <div class="page">
   <header class="phead">
-    <div><h1 class="title">Game settings</h1><div class="small muted">Select games to change their Proton build, edit launch settings or update prefixes in one step.</div></div>
+    <div><h1 class="title">Game settings</h1><div class="small muted">Change Proton versions, launch settings and prefixes for one or more games.</div></div>
   </header>
       <section class="card games" aria-label="Games">
         <div class="card-head">
@@ -338,14 +338,14 @@
                 {#if groupBy !== "launcher"}<th scope="col" class="c">Launcher</th>{/if}
                 {#if groupBy !== "proton"}<th scope="col">Proton</th>{/if}
                 <th scope="col" class="c">Launch settings</th>
-                <th scope="col" title="Upscalers the game ships, found from the DLLs in its folder. FSR 1 and 2 are often built into the game itself and cannot be detected.">Upscalers{#if !app.upscalersLoaded}<span class="small muted"> …</span>{/if}</th>
-                <th scope="col" title="Frame generation the game ships, found from the DLLs in its folder">Frame Generation</th>
-                <th scope="col" title="Ray reconstruction (ML denoising for ray tracing) the game ships, found from the DLLs in its folder">Ray Reconstruction</th>
-                {#if hasHud}<th scope="col" class="c" title="MangoHud overlay (configured in Goverlay)">MangoHud</th>{/if}
-                {#if showCap}<th scope="col" class="c" title={`MangoHud frame rate limit. Every game with MangoHud on uses the global limit (${globalCap ? `${globalCap} FPS` : "none"}, set in Settings) unless it has its own. Click a value to change it.`}>FPS limit</th>{/if}
+                <th scope="col" title="Detected from the game's files. FSR 1 and 2 are often built in and cannot be detected.">Upscalers{#if !app.upscalersLoaded}<span class="small muted"> …</span>{/if}</th>
+                <th scope="col" title="Detected from the game's files">Frame Generation</th>
+                <th scope="col" title="ML denoising for ray tracing, detected from the game's files">Ray Reconstruction</th>
+                {#if hasHud}<th scope="col" class="c" title="Performance overlay, configured in Goverlay">MangoHud</th>{/if}
+                {#if showCap}<th scope="col" class="c" title={`MangoHud frame rate limit. Global limit: ${globalCap ? `${globalCap} FPS` : "none"}. Click a value to change it.`}>FPS limit</th>{/if}
                 {#if hasGm}<th scope="col" class="c" title="Feral GameMode">GameMode</th>{/if}
-                <th scope="col" class="c optic" title="OptiScaler: replaces the game's upscaler with another (★ recommended for this PC)">OptiScaler</th>
-                {#if app.mlfgGpu}<th scope="col" class="c" title={`AMD's machine-learning frame generation in place of the game's FSR frame generation (PROTON_MLFG_UPGRADE). Detected GPU: RDNA ${app.mlfgGpu === 11 ? "3 (emulated and slower)" : "4"}.`}>ML FG</th>{/if}
+                <th scope="col" class="c optic" title="Replaces the game's upscaler (★ recommended for this PC)">OptiScaler</th>
+                {#if app.mlfgGpu}<th scope="col" class="c" title={`AMD ML frame generation in place of FSR frame generation. GPU: RDNA ${app.mlfgGpu === 11 ? "3 (emulated, slower)" : "4"}.`}>ML FG</th>{/if}
                 <th scope="col">Prefix</th>
               </tr>
             </thead>
@@ -400,21 +400,21 @@
                       <td>
                         <div class="tags uptags">
                           {#each ups as u (u.kind)}<span class={`up ${u.kind}`} class:upg={!!u.up} title={u.title}>{u.text}{#if u.up}<span class="arrow" aria-label=", upgraded">↑</span>{/if}</span>{/each}
-                          {#if up && !ups.length}<span class="small muted" title="No DLSS, FSR or XeSS files were found in the game folder. FSR 1 or 2 may still be built into the game.">Not supported</span>{/if}
+                          {#if up && !ups.length}<span class="small muted" title="No DLSS, FSR or XeSS files found. FSR 1 or 2 may be built in.">Not supported</span>{/if}
                           {#if !up && app.upscalersLoaded}<span class="small muted" title={g.dir ? `Could not read ${g.dir}` : "Game folder unknown"}>—</span>{/if}
                         </div>
                       </td>
                       <td>
                         <div class="tags uptags">
                           {#each fgs as u (u.kind)}<span class={`up ${u.kind}`} class:upg={!!u.up} title={u.title}>{u.text}{#if u.up}<span class="arrow" aria-label=", upgraded">↑</span>{/if}</span>{/each}
-                          {#if up && !fgs.length}<span class="small muted" title="No DLSS, FSR or XeSS frame generation files were found in the game folder">Not supported</span>{/if}
+                          {#if up && !fgs.length}<span class="small muted" title="No frame generation files found">Not supported</span>{/if}
                           {#if !up && app.upscalersLoaded}<span class="small muted">—</span>{/if}
                         </div>
                       </td>
                       <td>
                         <div class="tags uptags">
                           {#each rrs as u (u.kind)}<span class={`up ${u.kind}`} class:upg={!!u.up} title={u.title}>{u.text}{#if u.up}<span class="arrow" aria-label=", upgraded">↑</span>{/if}</span>{/each}
-                          {#if up && !rrs.length}<span class="small muted" title="No DLSS or FSR ray reconstruction files were found in the game folder">Not supported</span>{/if}
+                          {#if up && !rrs.length}<span class="small muted" title="No ray reconstruction files found">Not supported</span>{/if}
                           {#if !up && app.upscalersLoaded}<span class="small muted">—</span>{/if}
                         </div>
                       </td>
@@ -424,17 +424,17 @@
                         <td class="c cap">
                           {#if capEdit === key(g)}
                             <input class="field capin mono" type="text" inputmode="numeric" placeholder={globalCap ? String(globalCap) : "None"} bind:value={capDraft}
-                              aria-label={`Frame rate limit for ${g.name}`} title="Enter a number of frames per second, 0 for unlimited, or leave empty to use the global limit"
+                              aria-label={`Frame rate limit for ${g.name}`} title="FPS limit. 0 for unlimited, empty for the global limit"
                               use:focusSelect onkeydown={(e) => { if (e.key === "Enter") saveCap(g); else if (e.key === "Escape") capEdit = null; }} onblur={() => saveCap(g)} />
                           {:else if !app.wrapOn(g, "mangohud")}
-                            <span class="small muted" title={own === null ? "MangoHud is off for this game, so no frame rate limit applies" : `Own limit ${capLabel(own)}; it applies once MangoHud is on`}>—</span>
+                            <span class="small muted" title={own === null ? "MangoHud is off for this game" : `Limit ${capLabel(own)} applies when MangoHud is on`}>—</span>
                           {:else if own !== null}
                             <span class="capv">
-                              <button class="capbtn own" disabled={app.busy} title={`${g.name} has its own limit (MANGOHUD_CONFIG). Click to change it.`} onclick={() => editCap(g)}>{capLabel(own)}</button>
+                              <button class="capbtn own" disabled={app.busy} title={`Game-specific limit. Click to change.`} onclick={() => editCap(g)}>{capLabel(own)}</button>
                               <button class="capx" disabled={app.busy} aria-label={`Use the global limit for ${g.name}`} title={`Use the global limit (${globalCap ? globalCap : "none"})`} onclick={() => app.setFpsCap(g, null)}>×</button>
                             </span>
                           {:else}
-                            <button class="capbtn" disabled={app.busy} title={`Global limit from MangoHud.conf. Click to set a limit for ${g.name} only.`} onclick={() => editCap(g)}>{globalCap ? globalCap : "None"}</button>
+                            <button class="capbtn" disabled={app.busy} title={`Global limit. Click to set a limit for this game.`} onclick={() => editCap(g)}>{globalCap ? globalCap : "None"}</button>
                           {/if}
                         </td>
                       {/if}
@@ -443,19 +443,19 @@
                         <span class="opti" class:starred={!!why}>
                           {#if why}<span class="star" role="img" aria-label="Recommended" title={`Recommended for this PC: ${why}`}>★</span>{/if}
                           {#if app.optiscalerWorks(g) || g.optiscaler}
-                            {@render wrapSwitch(g, "optiscaler", `${g.optiscaler ? `PROTON_USE_OPTISCALER=${g.env.find(([k]) => k === "PROTON_USE_OPTISCALER")?.[1]}` : `Turns on PROTON_USE_OPTISCALER=${app.optiscalerValue(g)}`}${why ? `\n★ ${why}` : ""}${up?.optiscaler_files ? "\nOptiScaler files are already in the game folder (installed manually)." : ""}`)}
-                          {:else}<span class="small muted" title={`${g.tool_label || "This Proton"} cannot install OptiScaler. Use GE, CachyOS or Wineland.`}>—</span>{/if}
+                            {@render wrapSwitch(g, "optiscaler", `${g.optiscaler ? `PROTON_USE_OPTISCALER=${g.env.find(([k]) => k === "PROTON_USE_OPTISCALER")?.[1]}` : `Turns on PROTON_USE_OPTISCALER=${app.optiscalerValue(g)}`}${why ? `\n★ ${why}` : ""}${up?.optiscaler_files ? "\nOptiScaler is already installed manually in the game folder." : ""}`)}
+                          {:else}<span class="small muted" title={`Not supported by ${g.tool_label || "this Proton"}.${app.buildsWith("PROTON_USE_OPTISCALER") ? ` Supported by: ${app.buildsWith("PROTON_USE_OPTISCALER")}.` : ""}`}>—</span>{/if}
                         </span>
                       </td>
                       {#if app.mlfgGpu}
                         {@const block = mlfgBlocker(up, app.wrapOn(g, "optiscaler"))}
                         <td class="c">
                           {#if !app.buildReads(g, "PROTON_MLFG_UPGRADE") && !g.mlfg}
-                            <span class="small muted" title={`${g.tool_label || "This Proton"} does not support ML frame generation. Use GE, CachyOS or Wineland.`}>—</span>
+                            <span class="small muted" title={`Not supported by ${g.tool_label || "this Proton"}.${app.buildsWith("PROTON_MLFG_UPGRADE") ? ` Supported by: ${app.buildsWith("PROTON_MLFG_UPGRADE")}.` : ""}`}>—</span>
                           {:else if block && !g.mlfg}
                             <span class="small muted" title={block}>—</span>
                           {:else}
-                            {@render wrapSwitch(g, "mlfg", g.mlfg ? "PROTON_MLFG_UPGRADE=1" : "Sets PROTON_MLFG_UPGRADE=1 so that AMD's ML frame generation replaces the game's FSR frame generation. Frame generation must also be enabled in the game.")}
+                            {@render wrapSwitch(g, "mlfg", g.mlfg ? "PROTON_MLFG_UPGRADE=1" : "Replaces FSR frame generation with AMD ML frame generation. Frame generation must be enabled in the game.")}
                           {/if}
                         </td>
                       {/if}
@@ -521,7 +521,6 @@
   .search { display: flex; align-items: center; gap: 8px; height: var(--field-h); width: 260px; max-width: 100%; padding: 0 10px; border-radius: var(--r-field); border: 1px solid var(--field); color: var(--muted); }
   .search input { border: 0; outline: 0; flex: 1; min-width: 0; background: transparent; }
   .bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; background: var(--accent-soft); border-bottom: 1px solid var(--bulk-line); color: var(--accent-ink); }
-  .waitbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; background: var(--warn-soft); border-bottom: 1px solid var(--warn-edge); color: var(--warn); font-size: 13px; }
   .bulk .field { height: 30px; border-color: var(--accent-line); }
   .sep { width: 1px; height: 22px; background: var(--accent-line); }
   .tags { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; overflow: hidden; }

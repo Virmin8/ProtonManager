@@ -17,7 +17,7 @@
     const others = (app.launchers.find((l) => l.id === "steam")?.apps ?? []).filter((a) => a !== "Steam");
     const list = others.length > 1 ? `${others.slice(0, -1).join(", ")} and ${others[others.length - 1]}` : others[0];
     const folder = app.has("steam") ? "Steam's" : "Steam's compatibility tools folder";
-    return (hasHeroic ? "Each launcher receives its own copy · " : "") + `${list} ${others.length > 1 ? "use" : "uses"} ${folder}`;
+    return (hasHeroic ? "Installed separately for each launcher · " : "") + `${list} ${others.length > 1 ? "use" : "uses"} ${folder}`;
   });
   /** What Heroic can pick: its own copy of a build, else Steam's. */
   const heroicChoices = $derived(
@@ -28,7 +28,7 @@
   const pmUses = (dir: string) => (app.lib?.games ?? []).filter((x) => x.proton === dir).length;
   const pmDefault = $derived(app.lib?.default_proton ?? "");
   async function stopSkipping(source: string, tags: string[]) {
-    if (!(await app.confirm("Stop skipping?", `Automatic updates will install ${tags.join(", ")} again when it is the newest release. Do this once the game works with it, or to test it again.`, "Stop skipping"))) return;
+    if (!(await app.confirm("Stop skipping?", `Automatic updates will install ${tags.join(", ")} again when it is the newest release.`, "Stop skipping"))) return;
     try {
       await api.stopSkipping(source);
       await app.refresh();
@@ -46,7 +46,7 @@
     try {
       await api.setLibraryPrefs({ ...app.lib.prefs, default_proton: dir });
       await app.loadLibrary();
-      app.note(`New games in Proton Manager now use ${g!.label}`, "ok");
+      app.note(`New Proton Manager games use ${g!.label}`, "ok");
     } catch (err) {
       app.fail(err);
     }
@@ -68,7 +68,7 @@
     try {
       if (which === "steam") await api.setSteamDefault(dir);
       else await api.setHeroicDefault(dir);
-      app.note(`New ${who} games now use ${b.display_name}`, "ok");
+      app.note(`New ${who} games use ${b.display_name}`, "ok");
       app.flash(`New ${who} games use ${b.display_name}`);
     } catch (err) {
       app.fail(err);
@@ -90,12 +90,12 @@
     <section class="card pad newgames" aria-labelledby="ng-h">
       <div>
         <h2 id="ng-h" class="h2">New games use</h2>
-        <div class="small muted">The Proton build a launcher assigns to newly installed games. Changing it restarts the launcher.</div>
+        <div class="small muted">The Proton version for newly installed games. Changing it restarts the launcher.</div>
       </div>
       {#if app.has("steam")}
       <label class="pick">
         <span class="lname">Steam</span>
-        <select class="field" value={steamDefault} disabled={app.busy} onchange={(e) => setDefault("steam", e)} title="Also used by Steam games without their own Proton setting">
+        <select class="field" value={steamDefault} disabled={app.busy} onchange={(e) => setDefault("steam", e)} title="Also used by Steam games without a Proton version set">
           {#if !steamDefault}<option value="">Steam’s default</option>{/if}
           {#each steamChoices as b (b.dir)}<option value={b.dir}>{b.display_name}{b.location === "system" ? " (system)" : ""}</option>{/each}
         </select>
@@ -114,7 +114,7 @@
       {#if app.lib}
         <label class="pick">
           <span class="lname">Proton Manager</span>
-          <select class="field" value={app.groups.find((g) => g.copies.some((c) => c.dir === pmDefault))?.name ?? ""} disabled={app.busy} onchange={setPmDefault} title="Games added to the Games tab">
+          <select class="field" value={app.groups.find((g) => g.copies.some((c) => c.dir === pmDefault))?.name ?? ""} disabled={app.busy} onchange={setPmDefault} title="Used for games added to Proton Manager">
             {#if !app.groups.some((g) => g.copies.some((c) => c.dir === pmDefault))}<option value="">Not set</option>{/if}
             {#each app.groups as g (g.name)}<option value={g.name}>{g.label}</option>{/each}
           </select>
@@ -135,11 +135,11 @@
         <div class="card pad build">
           <strong class="bname">{g.label}</strong>
           <div class="row" style="gap:6px">
-            {#if g.copies.some((c) => c.installed.latest)}<span class="pill info" title="Kept on the newest working release automatically">Auto-updates</span>{/if}
-            {#if upd}<button class="pill warn as-btn" title={upd.rollback ? (held.includes(upd.current) ? `${upd.current} is on hold because a game stopped working with it` : `${upd.current} has been marked as broken by its developer`) : `Install ${upd.newest}`} onclick={() => (app.view = { name: "install", source: upd.source })}>{upd.rollback ? `Roll back: ${upd.newest}` : upd.variant_change ? "Switch to default variant" : `Update: ${upd.newest}`}</button>{/if}
-            {#if held.length}<button class="pill dim as-btn" title={`Automatic updates skip ${held.join(", ")} because a game stopped working with it. Click to stop skipping.`} disabled={app.busy} onclick={() => stopSkipping(fam, held)}>Skipping {held.join(", ")} ✕</button>{/if}
-            {#if g.copies.some((c) => c.steam_default)}<span class="pill dim" title="Steam games without their own Proton setting use this">Steam default</span>{/if}
-            {#if g.copies.some((c) => pmUses(c.dir) > 0)}{@const n = g.copies.reduce((s, c) => s + pmUses(c.dir), 0)}<span class="pill pm" title={`${n} game${n === 1 ? "" : "s"} in Proton Manager's Games tab use ${g.copies.find((c) => pmUses(c.dir) > 0)?.location === "steam" ? "Steam's copy of " : ""}this build`}>Proton Manager · {n}</span>{/if}
+            {#if g.copies.some((c) => c.installed.latest)}<span class="pill info" title="Updated automatically to the newest working release">Auto-updates</span>{/if}
+            {#if upd}<button class="pill warn as-btn" title={upd.rollback ? (held.includes(upd.current) ? `${upd.current} is on hold because a game failed with it` : `${upd.current} is marked broken by its developer`) : `Install ${upd.newest}`} onclick={() => (app.view = { name: "install", source: upd.source })}>{upd.rollback ? `Roll back: ${upd.newest}` : upd.variant_change ? "Switch to default variant" : `Update: ${upd.newest}`}</button>{/if}
+            {#if held.length}<button class="pill dim as-btn" title={`Skipped because a game failed with it. Click to stop skipping.`} disabled={app.busy} onclick={() => stopSkipping(fam, held)}>Skipping {held.join(", ")} ✕</button>{/if}
+            {#if g.copies.some((c) => c.steam_default)}<span class="pill dim" title="Used by Steam games without a Proton version set">Steam default</span>{/if}
+            {#if g.copies.some((c) => pmUses(c.dir) > 0)}{@const n = g.copies.reduce((s, c) => s + pmUses(c.dir), 0)}<span class="pill pm" title={`${n} Proton Manager game${n === 1 ? "" : "s"} use ${g.copies.find((c) => pmUses(c.dir) > 0)?.location === "steam" ? "Steam's copy of " : ""}this build`}>Proton Manager · {n}</span>{/if}
           </div>
           <ul class="copies" aria-label={`${g.label}: installed for`}>
             {#each app.launchers as l (l.id)}
@@ -158,7 +158,7 @@
             {/each}
           </ul>
           <div class="links">
-            <button class="link" title="Every option this build supports, with descriptions" onclick={() => (app.view = { name: "guide", build: g.name })}>{settingCount(first)} options</button>
+            <button class="link" title="All options supported by this build" onclick={() => (app.view = { name: "guide", build: g.name })}>{settingCount(first)} options</button>
             <span class="muted small">·</span>
             <button class="link" onclick={() => (app.view = { name: "build", dir: first.dir })}>
               {builtin} defaults · {yours ? `${yours} set by you` : "none set by you"}{allGames ? ` · ${allGames} for all games` : ""}

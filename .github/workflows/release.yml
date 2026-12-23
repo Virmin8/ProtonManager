@@ -46,6 +46,9 @@ jobs:
       - name: check frontend
         run: npm run check
 
+      - name: test frontend
+        run: npm test
+
       - name: test
         working-directory: src-tauri
         run: cargo test --release --locked

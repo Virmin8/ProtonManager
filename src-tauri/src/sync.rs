@@ -56,9 +56,9 @@ pub fn plan(ctx: &Ctx, settle: u64) -> Vec<(Game, &'static str, Option<i64>)> {
         .collect()
 }
 
-/// The run lock shared with prefix_sync.py; None while another run holds it.
+/// The run lock: one prefix update at a time; None while another run holds it.
 pub fn take_lock(ctx: &Ctx) -> Option<File> {
-    let f = OpenOptions::new().create(true).write(true).truncate(false).open(ctx.runtime_dir.join("proton-prefix-sync.lock")).ok()?;
+    let f = OpenOptions::new().create(true).write(true).truncate(false).open(ctx.runtime_dir.join("proton-manager-sync.lock")).ok()?;
     let r = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if r == 0 { Some(f) } else { None }
 }
@@ -175,7 +175,7 @@ pub fn sync(ctx: &Ctx, opts: Options) -> Option<SyncResult> {
         log!("xvfb-run not found: the wineboot window will show (install xorg-server-xvfb to hide it)".into());
     }
     if !opts.dry_run {
-        for l in builds::reapply_defaults(ctx, &s) {
+        for l in builds::reapply_defaults(ctx) {
             log!(l);
         }
     }
@@ -213,7 +213,7 @@ pub fn sync(ctx: &Ctx, opts: Options) -> Option<SyncResult> {
             emit(Event::Updated { src: g.src.clone(), id: g.id.clone(), name: g.name.clone(), secs });
             r.done.push(g.name.clone());
             if s.notify {
-                notify(&format!("{} updated", g.name), &format!("Prefix is ready for {proton}."), false);
+                notify(&format!("{} updated", g.name), &format!("Prefix updated for {proton}."), false);
             }
         } else {
             emit(Event::Log { line: format!("FAILED  {:6} {}  ({secs}s)\n    {}", g.src, g.name, err.replace('\n', "\n    ")) });
@@ -222,7 +222,7 @@ pub fn sync(ctx: &Ctx, opts: Options) -> Option<SyncResult> {
             if s.notify {
                 notify(
                     &format!("{}: prefix update failed", g.name),
-                    &format!("Could not update it for {proton}. Details: journalctl --user -u proton-prefix-sync"),
+                    &format!("Could not update it for {proton}. Details: journalctl --user -u proton-manager-sync"),
                     true,
                 );
             }

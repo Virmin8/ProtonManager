@@ -3,19 +3,21 @@
 # Packages the binary built by the release workflow (it sits next to this file there):
 # nothing is compiled here.
 pkgname=proton-manager
-pkgver=1.8.9
+pkgver=1.9.0
 pkgrel=1
 pkgdesc='Install Proton builds, run and manage your games (Steam, Heroic, Lutris, Faugus and your own), and keep their prefixes updated'
 arch=(x86_64)
 url='https://github.com/Virmin8/ProtonManager'
 license=(AGPL-3.0-only)
 depends=(webkit2gtk-4.1 gtk3 libayatana-appindicator libsoup3 glib2 cairo pango gdk-pixbuf2 dbus xz gcc-libs glibc
-         coreutils systemd hicolor-icon-theme)
+         coreutils tar systemd python hicolor-icon-theme)
 optdepends=('umu-launcher: play games in Proton Manager itself (umu-run)'
             'xorg-server-xvfb: update prefixes without a window flashing up'
             'libnotify: a notification for each updated game'
             'mangohud: the per-game MangoHud toggle and frame rate limit'
-            'gamemode: the per-game GameMode toggle')
+            'gamemode: the per-game GameMode toggle'
+            'zstd: faster, smaller prefix backups'
+            'libpulse: switch the sound output while a game runs (pactl)')
 options=(!strip !debug)
 install=proton-manager.install
 source=(proton-manager

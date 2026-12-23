@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 pub struct Item {
     /// "game" (one per game, whatever its launcher), "leftover" (the prefix and shader cache of a
     /// Steam game that's no longer installed), "build", "installers", "backups" (backups of games no
-    /// longer in the library), "shared" (Mesa's shared shader cache: the desktop and other programs).
+    /// longer in the library), "shared" (Mesa's shared shader cache: the desktop and other programs),
+    /// "steamtools" (Steam's prefix 0, for its own test programs, no game's).
     pub kind: String,
     pub name: String,
     /// Games: "steam", "heroic" or "pm".
@@ -31,7 +32,10 @@ pub struct Item {
     pub old_shaders: u64,
     /// Games: Proton Manager's backups of its prefix.
     pub backups: u64,
-    /// All of it, each byte once (shader caches inside the prefix are part of the prefix).
+    /// Games: the game's own folder (0 when it is inside the prefix, which counts it, or another row
+    /// counts the same folder).
+    pub install: u64,
+    /// All of it, each byte once (shader caches inside the prefix or the game folder count there).
     pub bytes: u64,
     /// Games: the game whose row counts the prefix this one shares.
     pub shared_with: String,
@@ -124,6 +128,8 @@ pub fn scan(ctx: &Ctx) -> Vec<Item> {
     // a prefix two games share (Heroic can) is counted on the first one's row
     let mut prefixes: std::collections::HashMap<PathBuf, String> = Default::default();
     let mut steam_seen: HashSet<String> = HashSet::new();
+    let mut dirs: HashSet<PathBuf> = HashSet::new();
+    let home = ctx.home.canonicalize().unwrap_or_else(|_| ctx.home.clone());
     for g in &all {
         let mut it = Item { kind: "game".into(), name: g.name.clone(), launcher: g.src.clone(), ..Default::default() };
         let pfx = PathBuf::from(&g.compat);
@@ -137,10 +143,19 @@ pub fn scan(ctx: &Ctx) -> Vec<Item> {
                 }
             }
         }
+        // the game's own folder, unless it's inside the prefix (counted there) or holds your home
+        let dir = if g.dir.is_empty() { PathBuf::new() } else { PathBuf::from(&g.dir).canonicalize().unwrap_or_default() };
+        let dir_counted =
+            !dir.as_os_str().is_empty() && dir.is_dir() && !(it.prefix > 0 && dir.starts_with(&pfx)) && !home.starts_with(&dir) && dirs.insert(dir.clone());
+        if dir_counted {
+            it.install = size(&dir);
+            it.paths.push(path_str(&dir));
+        }
+        let in_dir = |p: &Path| dir_counted && p.starts_with(&dir);
+        let mut covered = 0;
         // shader caches: each game's folders whole, then the game's own caches outside them
         let roots: Vec<PathBuf> = shadercache::roots(ctx, g).into_iter().filter(|p| p.is_dir()).collect();
         let rows = shadercache::list_with(ctx, g, &history);
-        let mut inside = 0;
         let mut parts: Vec<PathBuf> = roots.clone();
         for r in rows.iter().filter(|r| r.kind == "game") {
             for p in r.paths.iter().map(PathBuf::from) {
@@ -152,8 +167,8 @@ pub fn scan(ctx: &Ctx) -> Vec<Item> {
         for p in &parts {
             let n = size(p);
             it.shaders += n;
-            if !g.compat.is_empty() && p.starts_with(&pfx) {
-                inside += n;
+            if (it.prefix > 0 && p.starts_with(&pfx)) || in_dir(p) {
+                covered += n;
             }
             if !p.starts_with(&pfx) || g.compat.is_empty() {
                 it.paths.push(path_str(p));
@@ -171,8 +186,10 @@ pub fn scan(ctx: &Ctx) -> Vec<Item> {
         if g.src == "steam" {
             steam_seen.insert(g.id.clone());
         }
-        // the prefix's own size already holds the caches inside it (unless another row counts it)
-        it.bytes = (it.prefix + it.shaders + it.backups).saturating_sub(if it.prefix > 0 { inside } else { 0 });
+        // each byte once: the prefix and the game's folder hold the caches inside them, and the folder
+        // holds a prefix kept inside it
+        let prefix_in_dir = it.prefix > 0 && in_dir(&pfx);
+        it.bytes = (it.install + if prefix_in_dir { 0 } else { it.prefix } + it.shaders + it.backups).saturating_sub(covered);
         if it.bytes > 0 || !it.paths.is_empty() {
             out.push(it);
         }
@@ -182,21 +199,35 @@ pub fn scan(ctx: &Ctx) -> Vec<Item> {
     let installed = installed_appids(ctx);
     let names: std::collections::HashMap<String, String> = steam::games(ctx).into_iter().map(|g| (g.appid, g.name)).collect();
     let mut steam_items: std::collections::BTreeMap<String, Item> = Default::default();
+    // a library's compatdata may be a link to another's: each folder is counted once
+    let mut counted: HashSet<PathBuf> = HashSet::new();
     for l in steam::libraries(ctx) {
         for kind in ["compatdata", "shadercache"] {
             let Ok(rd) = fs::read_dir(l.join("steamapps").join(kind)) else { continue };
             for e in rd.flatten() {
                 let id = e.file_name().to_string_lossy().into_owned();
                 let p = e.path();
-                if !p.is_dir() || !id.chars().all(|c| c.is_ascii_digit()) || steam_seen.contains(&id) {
+                if !p.is_dir()
+                    || !id.chars().all(|c| c.is_ascii_digit())
+                    || steam_seen.contains(&id)
+                    || !counted.insert(p.canonicalize().unwrap_or_else(|_| p.clone()))
+                {
                     continue;
                 }
                 let leftover_kind = !is_shortcut(&id) && !installed.contains(&id) && id != "0";
                 let it = steam_items.entry(id.clone()).or_insert_with(|| Item {
-                    kind: if leftover_kind { "leftover" } else { "game" }.into(),
+                    // 0: no game's; Steam runs its DirectX test programs in it when it starts
+                    kind: if id == "0" {
+                        "steamtools"
+                    } else if leftover_kind {
+                        "leftover"
+                    } else {
+                        "game"
+                    }
+                    .into(),
                     launcher: "steam".into(),
                     name: names.get(&id).cloned().unwrap_or_else(|| match id.as_str() {
-                        "0" => "Steam's shared prefix".into(),
+                        "0" => "Steam's own prefix".into(),
                         _ if is_shortcut(&id) => format!("Non-Steam game {id}"),
                         _ => format!("Steam app {id}"),
                     }),
@@ -330,7 +361,7 @@ pub fn clear(ctx: &Ctx, what: &str) -> Result<Cleared> {
                     continue;
                 }
                 if !is_prefix(&compat) || compat.parent().is_none() || compat == ctx.home {
-                    out.skipped.push(format!("{}: {} doesn't look like a prefix", g.name, compat.display()));
+                    out.skipped.push(format!("{}: {} is not a prefix", g.name, compat.display()));
                     continue;
                 }
                 let n = size(&compat);

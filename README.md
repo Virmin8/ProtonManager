@@ -10,12 +10,12 @@
 through Steam, and the rest (from Heroic, Lutris, Faugus, or your own installers) right here,
 each with a prefix of its own. Install and update GE-Proton, Proton-CachyOS, Proton-Wineland
 and others, switch games between them in bulk, edit launch settings, and keep every game's
-prefix up to date after a Proton update. It replaces ProtonPlus / ProtonUp-Qt and a pile of scripts.
+prefix up to date after a Proton update.
 
 <sub>🤖 Built with help from [Claude](https://claude.com/claude-code), Anthropic's AI coding assistant.</sub>
 
 <p align="center">
-  <img src="docs/screenshots/library.png" alt="The Games tab: a grid of game covers, each marked Steam or In-house with its ProtonDB rating and a Play button" width="850">
+  <img src="docs/screenshots/library.png" alt="The Games tab: a grid of game covers, each marked Steam or Proton Manager with its ProtonDB rating and a Play button" width="850">
 </p>
 
 ## ✨ Features
@@ -44,7 +44,7 @@ prefix up to date after a Proton update. It replaces ProtonPlus / ProtonUp-Qt an
 - 🖼 **Cover art to choose from**: Steam's, SteamGridDB's (with a free key), Heroic's, or your own.
 - 🧷 **System tray**: play recent games or stop one from the tray, and start at login with
   just the tray icon.
-- 🎨 **Two looks, light and dark**: the Classic look or a flatter Graphite look, each in light,
+- 🎨 **Two looks, light and dark**: the Classic look or the Flat look, each in light,
   dark or following the desktop. Menus and controls follow the theme, and narrow windows switch
   the sidebar to an icon rail.
 - 📦 **Install, update and uninstall Proton builds**: GE-Proton, Proton-CachyOS (pick your CPU
@@ -100,8 +100,9 @@ prefix up to date after a Proton update. It replaces ProtonPlus / ProtonUp-Qt an
    sudo pacman -Syu proton-manager
    ```
 3. Open **Proton Manager** from your app menu once. It sets up its background services for
-   your user: prefix updates after Proton changes, and the hourly check for Proton build
-   updates. Both run whether or not the app is open.
+   your user: prefix updates after Proton changes and the hourly check for Proton build
+   updates. Scheduled backups are added when you turn them on. All run whether or not the
+   app is open.
 
 **Updates** to Proton Manager arrive with your normal system update (`sudo pacman -Syu`,
 or your update notifier). The app tells you when a new version is out, and shows **Restart**
@@ -114,11 +115,11 @@ package from [Releases](../../releases) and installing it with
 ### Uninstall
 
 ```bash
-systemctl --user disable --now proton-prefix-sync.path proton-prefix-sync.timer proton-manager-update.timer
+systemctl --user disable --now proton-manager-sync.path proton-manager-sync.timer proton-manager-update.timer proton-manager-backup.timer
 sudo pacman -R proton-manager
 ```
 
-Your Proton builds and your settings (`~/.config/proton-prefix-sync`) are kept.
+Your Proton builds, prefixes, backups and settings (`~/.config/proton-manager`) are kept.
 
 ## 🛠 Good to know
 
@@ -139,6 +140,7 @@ Needs Rust, Node.js and the Tauri 2 dependencies (`webkit2gtk-4.1`, `gtk3`, `lib
 ```bash
 npm ci
 npm run tauri build -- --no-bundle     # src-tauri/target/release/proton-manager
+npm test                               # the screen's helpers
 cd src-tauri && cargo test --release   # tests run against a fake home, never your real files
 cargo fmt                              # the style is in src-tauri/rustfmt.toml
 ```

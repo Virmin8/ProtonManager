@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { api, key, KNOWN_VARS, type Game, type LaunchChange, launcherName } from "./api";
   import { app, ALL_GAMES_NOTE } from "./state.svelte";
   import { VARS } from "./vars";
@@ -51,9 +52,11 @@
   const pending = $derived(change.set.length + change.remove.length + (change.mangohud !== null ? 1 : 0) + (change.gamemode !== null ? 1 : 0));
   const steamGames = $derived(games.filter((g) => g.src === "steam"));
 
+  // Asked again only when the change or the games' launch options really change, not on every refresh.
+  const previewFor = $derived(JSON.stringify({ c: change, g: steamGames.map((g) => [g.id, g.env, g.extra, g.mangohud, g.gamemode]) }));
   $effect(() => {
-    const c = change;
-    const targets = steamGames.map((g) => ({ src: g.src, id: g.id }));
+    void previewFor;
+    const [c, targets] = untrack(() => [change, steamGames.map((g) => ({ src: g.src, id: g.id }))] as const);
     if (!targets.length) { preview = {}; return; }
     const t = setTimeout(() => api.launchPreview(targets, c).then((p) => (preview = p)).catch(() => {}), 150);
     return () => clearTimeout(t);
@@ -169,7 +172,7 @@
   </div>
 
   {#if !games.length}
-    <div class="card pad muted">Select games on the Game settings page, then open Launch settings.</div>
+    <div class="card pad muted">Select games on the Game settings page first.</div>
   {:else}
     <section class="card presets" aria-label="Presets">
       <strong class="small">Presets</strong>
@@ -179,7 +182,7 @@
           <button class="btn sm ghost" aria-label={`Delete preset ${name}`} onclick={() => deletePreset(name)}>×</button>
         </span>
       {:else}
-        <span class="small muted">Stage changes, then save them as a preset to reuse on other games.</span>
+        <span class="small muted">Save staged changes as a preset to reuse them.</span>
       {/each}
       <span class="grow"></span>
       <label class="sr" for="preset-name">Preset name</label>
@@ -190,7 +193,7 @@
       <section class="card main" aria-labelledby="env-h">
         <div class="card-head">
           <h2 id="env-h">Environment variables</h2>
-          <span class="small muted">From {[app.has("steam") && "Steam launch options", app.has("heroic") && "Heroic game settings", app.lib?.games.length && "Proton Manager's own"].filter(Boolean).join(", ") || "each game's settings"}</span>
+          <span class="small muted">From {[app.has("steam") && "Steam launch options", app.has("heroic") && "Heroic game settings", app.lib?.games.length && "Proton Manager settings"].filter(Boolean).join(", ") || "each game's settings"}</span>
           <span class="grow"></span>
           <button class="btn sm ghost" onclick={() => (app.view = { name: "guide" })}>Browse Proton options →</button>
         </div>
@@ -238,7 +241,7 @@
                     {:else}
                       <div class="row" style="gap:6px;flex-wrap:nowrap">
                         {#if r.count < games.length || r.value === null}
-                          <button class="btn sm" title="Set this value on every selected game" onclick={() => stage(r.key, { kind: "set", value: r.value ?? r.vals.find((v) => v !== undefined) ?? "1" })}>Set on all</button>
+                          <button class="btn sm" title="Set on all selected games" onclick={() => stage(r.key, { kind: "set", value: r.value ?? r.vals.find((v) => v !== undefined) ?? "1" })}>Set on all</button>
                         {/if}
                         {#if r.count}<button class="btn sm" onclick={() => stage(r.key, { kind: "remove" })}>Remove</button>{/if}
                       </div>
@@ -246,7 +249,7 @@
                   </td>
                 </tr>
               {:else}
-                <tr><td colspan={games.length + 3} class="muted" style="height:60px">None of the selected games set any variables.</td></tr>
+                <tr><td colspan={games.length + 3} class="muted" style="height:60px">The selected games have no variables set.</td></tr>
               {/each}
             </tbody>
           </table>
@@ -263,7 +266,7 @@
           <datalist id="var-suggestions">{#each suggestions as s (s)}<option value={s} label={VARS[s]?.d}></option>{/each}</datalist>
           <div class="small muted" style="flex-basis:100%">
             {#if newInfo}<span class="mono">{newKey.trim()}</span>: {newInfo.d}{#if newInfo.v}{" "}Typical value: <button type="button" class="vlink mono" onclick={() => (newVal = newInfo.v ?? "1")}>{newInfo.v}</button>{/if}
-            {:else}Adding a variable that a game already has replaces its value.{/if}
+            {:else}Replaces the value in games that already set it.{/if}
           </div>
         </form>
       </section>
@@ -283,8 +286,7 @@
               {/if}
             </label>
           {/each}
-          {#if count((g) => g.gamescope)}<div class="small muted">{count((g) => g.gamescope)} use gamescope. Change its options in the launcher.</div>{/if}
-          {#if app.has("mangohud") || app.has("gamemode")}<div class="small muted">{#if app.has("steam")}Steam: written as {[app.has("gamemode") && "gamemoderun", app.has("mangohud") && "mangohud"].filter(Boolean).join(" / ")} before %command%.{" "}{/if}{#if app.has("heroic")}Heroic: its own settings.{" "}{/if}Proton Manager: its own settings.</div>{/if}
+          {#if count((g) => g.gamescope)}<div class="small muted">{count((g) => g.gamescope)} use gamescope. Its options are set in the launcher.</div>{/if}
         </section>
         {/if}
 

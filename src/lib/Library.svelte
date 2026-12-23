@@ -1,9 +1,10 @@
 <script lang="ts">
   // The game library: Steam games (launched through Steam) and Proton Manager's own (launched
-  // in-house through umu-run), as a grid of covers or a list. Each game's settings open beside it.
+  // through umu-run), as a grid of covers or a list. Each game's settings open beside it.
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { key, LAUNCHER_NAMES, type Game, type LibGame } from "./api";
   import { app } from "./state.svelte";
+  import { ago, playtime } from "./format";
   import GamePanel from "./GamePanel.svelte";
   import ProtonDb from "./ProtonDb.svelte";
   import Scs from "./Scs.svelte";
@@ -51,17 +52,7 @@
   }
   const opened = $derived(app.libOpen ? games.find((g) => key(g) === app.libOpen) : undefined);
 
-  function playtime(s: number): string {
-    if (!s) return "";
-    const h = Math.floor(s / 3600);
-    const m = Math.round((s % 3600) / 60);
-    return h ? `${h} h ${m} min` : `${m} min`;
-  }
-  function ago(t: number): string {
-    if (!t) return "Never";
-    const d = Math.floor((Date.now() / 1000 - t) / 86400);
-    return d <= 0 ? "Today" : d === 1 ? "Yesterday" : d < 30 ? `${d} days ago` : new Date(t * 1000).toLocaleDateString();
-  }
+  const lastPlayed = (t: number) => (t ? ((s) => s.charAt(0).toUpperCase() + s.slice(1))(ago(t)) : "Never");
   const art = (g: Game) => g.cover || g.icon;
   const isRunning = (g: Game) => g.src === "pm" && app.running.has(g.id);
   const playLabel = (g: Game) => (isRunning(g) ? "Stop" : app.creating.has(g.id) ? "Setting up…" : "Play");
@@ -69,7 +60,7 @@
     if (isRunning(g)) void app.stop(g);
     else void app.play(g);
   }
-  const intro = $derived(app.has("steam") ? "Steam games launch through Steam. All other games run here, each with its own prefix." : "Games run here, each with its own prefix.");
+  const intro = $derived(app.has("steam") ? "Steam games launch through Steam. Other games run here, each with its own prefix." : "Games run here, each with its own prefix.");
 </script>
 
 <div class="page">
@@ -84,7 +75,7 @@
         <div class="menuscrim" onclick={() => (addMenu = false)}></div>
         <div class="menu card" role="menu">
           <button role="menuitem" onclick={() => { adding = true; addMenu = false; }}><strong>The game is already installed</strong><span class="small muted">Select its executable</span></button>
-          <button role="menuitem" onclick={() => { addMenu = false; void app.runInstaller(); }}><strong>Run an installer</strong><span class="small muted">Run a setup.exe or .msi, then add the game</span></button>
+          <button role="menuitem" onclick={() => { addMenu = false; void app.runInstaller(); }}><strong>Run an installer</strong><span class="small muted">Run setup.exe or .msi, then add the game</span></button>
         </div>
       {/if}
     </div>
@@ -92,13 +83,17 @@
 
   <PendingWraps card />
 
+  {#if app.ov && !app.has("umu")}
+    <div class="waitbar card" role="alert"><span><strong>umu-launcher is not installed.</strong> Proton Manager games and installers cannot start until it is installed (sudo pacman -S umu-launcher).</span></div>
+  {/if}
+
   {#if firstRun}
     <ImportGames firstRun />
   {:else if showHint}
     <section class="card hint">
       <div class="col" style="gap:4px; flex:1; min-width:0">
-        <strong>Games from outside Steam play here too</strong>
-        <span class="small muted">Add GOG, itch.io, disc-based or any other Windows games with Add a game. Each game receives its own prefix and runs on the installed Proton builds, with the same switches and options as Steam games.</span>
+        <strong>Play games from outside Steam</strong>
+        <span class="small muted">Add GOG, itch.io or any other Windows game. Each game gets its own prefix and the same options as Steam games.</span>
       </div>
       <div class="row hint-btns">
         <button class="btn sm primary" onclick={() => (adding = true)}>Add a game</button>
@@ -128,7 +123,7 @@
     </div>
 
     {#if !shown.length}
-      <div class="empty muted">{app.loading ? "Loading games…" : games.length ? "No games match." : "No games added. Use Add a game to add one."}</div>
+      <div class="empty muted">{app.loading ? "Loading games…" : games.length ? "No games match." : "No games yet. Use Add a game to get started."}</div>
     {:else if view === "grid"}
       <div class="grid">
         {#each shown as g (key(g))}
@@ -177,7 +172,7 @@
               <td>{#if app.ratings[key(g)]}<ProtonDb rating={app.ratings[key(g)]} />{:else}<span class="muted">—</span>{/if}</td>
               {#if hasScs}<td>{#if app.scs[key(g)]}<Scs status={app.scs[key(g)]} />{:else}<span class="muted">—</span>{/if}</td>{/if}
               <td class="muted">{g.src === "steam" ? "In Steam" : playtime(e?.playtime ?? 0) || "—"}</td>
-              <td class="muted">{g.src === "steam" ? "—" : ago(e?.last_played ?? 0)}</td>
+              <td class="muted">{g.src === "steam" ? "—" : lastPlayed(e?.last_played ?? 0)}</td>
               <td class="acts">
                 <button class="btn sm" onclick={() => (app.libOpen = key(g))}>Settings</button>
                 <button class="btn sm" class:primary={!isRunning(g)} class:stop={isRunning(g)} disabled={app.creating.has(g.id)} onclick={() => playOrStop(g)}>{playLabel(g)}</button>

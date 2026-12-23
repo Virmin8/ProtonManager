@@ -337,7 +337,7 @@ fn apply_one(cfg: &mut Map<String, Value>, ch: &HeroicChange) {
 /// Apply a change to the given games; returns the ones changed. Keeps one backup of each file.
 pub fn apply(ctx: &Ctx, apps: &[String], ch: &HeroicChange) -> Result<Vec<String>> {
     if ctx.check_running && running() {
-        bail!("Heroic is running. Close it first so that it does not overwrite the change.");
+        bail!("Heroic is running. Close it first, or it will overwrite the change.");
     }
     let wanted: HashSet<&str> = apps.iter().map(String::as_str).collect();
     let mut changed = Vec::new();
@@ -392,7 +392,7 @@ pub fn default_tool(ctx: &Ctx) -> Option<PathBuf> {
 /// Make a Proton build Heroic's default for games it hasn't set up yet. Keeps one backup.
 pub fn set_default_tool(ctx: &Ctx, (name, dir): &(String, PathBuf)) -> Result<()> {
     if ctx.check_running && running() {
-        bail!("Heroic is running. Close it first so that it does not overwrite the change.");
+        bail!("Heroic is running. Close it first, or it will overwrite the change.");
     }
     let f = global_config(ctx);
     let Some(Value::Object(mut d)) = load(&f) else { bail!("could not read {}", f.display()) };

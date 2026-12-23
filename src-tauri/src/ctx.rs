@@ -22,6 +22,8 @@ pub struct Ctx {
     pub check_installed: bool,
     /// Where the pacman package installs the app (/usr/bin/proton-manager).
     pub package_bin: PathBuf,
+    /// Ask GitHub for release lists. Off in tests, which use saved lists only.
+    pub network: bool,
 }
 
 impl Ctx {
@@ -37,17 +39,20 @@ impl Ctx {
             check_running: true,
             check_installed: true,
             package_bin: "/usr/bin/proton-manager".into(),
+            network: !cfg!(test),
             home,
         }
     }
 
+    /// The real home, or PM_HOME when set: test runs point it at a copy so they never touch the data
+    /// the installed version uses.
     pub fn from_env() -> Ctx {
-        Ctx::for_home(std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into()))
+        let home = std::env::var_os("PM_HOME").filter(|h| !h.is_empty()).or_else(|| std::env::var_os("HOME"));
+        Ctx::for_home(home.map(PathBuf::from).unwrap_or_else(|| "/".into()))
     }
 
     pub fn settings_path(&self) -> PathBuf {
-        // Shared with prefix_sync.py, so the old service and the app read the same options.
-        self.home.join(".config/proton-prefix-sync/settings.json")
+        self.home.join(".config/proton-manager/settings.json")
     }
 
     /// Is this launcher (steam, heroic, lutris or faugus) installed: its program, natively or as a
@@ -102,7 +107,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 /// Unix seconds of an ISO 8601 time: "2026-08-23T07:14:40.432Z", "…+02:00", or without a zone
-/// ("2026-12-16T20:00:00.123456", as Python writes it), which is local time.
+/// ("2026-12-16T20:00:00.123456"), which is local time.
 pub fn iso_time(s: &str) -> Option<u64> {
     let (date, time) = s.trim().split_once(['T', ' '])?;
     let mut d = date.split('-');
@@ -202,9 +207,6 @@ pub struct Settings {
     pub start_scskiller: bool,
     /// Sound card profile while a game runs (e.g. HDMI 5.1); None: off (audio::watch).
     pub game_audio: Option<crate::audio::GameAudio>,
-    /// Anything else in the file (kept as is).
-    #[serde(flatten)]
-    pub other: BTreeMap<String, serde_json::Value>,
 }
 
 impl Default for Settings {
@@ -224,20 +226,85 @@ impl Default for Settings {
             scskiller_compile: false,
             start_scskiller: true,
             game_audio: None,
-            other: BTreeMap::new(),
         }
     }
 }
 
 impl Settings {
+    /// The settings, or the defaults when the file is missing or cannot be read. For reading only:
+    /// anything that saves them or writes them into builds uses try_load.
     pub fn load(ctx: &Ctx) -> Settings {
-        fs::read_to_string(ctx.settings_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        Settings::try_load(ctx).unwrap_or_default()
     }
 
+    /// The settings; the defaults when there is no file yet. An error when the file is there but
+    /// cannot be read, so nothing acts on (or saves over) settings that were lost.
+    pub fn try_load(ctx: &Ctx) -> Result<Settings> {
+        read_json(&ctx.settings_path()).map(Option::unwrap_or_default)
+    }
+
+    pub fn exists(ctx: &Ctx) -> bool {
+        ctx.settings_path().exists()
+    }
+
+    /// Save, first moving a damaged file aside (settings.json.damaged-<time>) rather than overwriting it.
     pub fn save(&self, ctx: &Ctx) -> Result<()> {
         let text = serde_json::to_string_pretty(self)?;
+        keep_damaged::<Settings>(&ctx.settings_path());
         write_atomic(&ctx.settings_path(), text.as_bytes())
     }
+}
+
+/// A JSON file of ours: None when there is none, an error when it is there but unreadable.
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    serde_json::from_slice(&bytes).map(Some).with_context(|| format!("{} is damaged", path.display()))
+}
+
+/// Before a file of ours is written: if what is there cannot be read, keep it beside as
+/// <name>.damaged-<unix time> so it can be recovered.
+pub fn keep_damaged<T: serde::de::DeserializeOwned>(path: &Path) {
+    if read_json::<T>(path).is_err() {
+        let aside = PathBuf::from(format!("{}.damaged-{}", path.display(), now()));
+        let _ = fs::rename(path, aside);
+    }
+}
+
+/// Unix seconds now.
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Held while a shared file is read, changed and saved, by every Proton Manager process at once
+/// (the window and tray, the background services), so two changes can't undo each other.
+/// Let go when dropped.
+pub struct FileLock {
+    _file: Option<fs::File>,
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+pub(crate) fn file_lock(m: &'static std::sync::Mutex<()>, name: &str) -> FileLock {
+    use std::os::unix::io::AsRawFd;
+    let guard = m.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("proton-manager");
+    let _ = fs::create_dir_all(&dir);
+    let file = fs::OpenOptions::new().create(true).write(true).truncate(false).open(dir.join(name)).ok();
+    if let Some(f) = &file {
+        // SAFETY: flock on a descriptor this function owns.
+        while unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {}
+    }
+    FileLock { _file: file, _guard: guard }
+}
+
+static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Held while the settings are loaded, changed and saved.
+pub fn settings_lock() -> FileLock {
+    file_lock(&SETTINGS_LOCK, "settings.lock")
 }
 
 /// Write via a temp file and rename, keeping the old file's permissions.

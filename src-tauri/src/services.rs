@@ -1,40 +1,38 @@
-//! Setting the app up on the system: the systemd user units that sync prefixes after Proton updates and
-//! keep "Latest" builds updated. Installed from the pacman package, the app lives in /usr/bin and the
-//! package brings the menu entry; run from a downloaded binary, setup copies it to ~/.local/bin and adds one.
+//! The background services: systemd user units that update prefixes after Proton changes, keep
+//! Latest builds updated and run scheduled backups. They run the package's binary (/usr/bin); a
+//! development build without the package runs itself.
 
-use crate::ctx::{Ctx, backup_once, read_lossy, subdirs, write_atomic};
+use crate::ctx::{Ctx, read_lossy, subdirs, write_atomic};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 
-const ICON: &[u8] = include_bytes!("../icons/128x128.png");
-
-pub fn bin_path(ctx: &Ctx) -> PathBuf {
-    ctx.home.join(".local/bin/proton-manager")
-}
+pub const SYNC_SERVICE: &str = "proton-manager-sync.service";
+pub const SYNC_PATH: &str = "proton-manager-sync.path";
+pub const SYNC_TIMER: &str = "proton-manager-sync.timer";
+const UPDATE_SERVICE: &str = "proton-manager-update.service";
+const UPDATE_TIMER: &str = "proton-manager-update.timer";
 
 /// Installed from the pacman package (/usr/bin/proton-manager).
 pub fn packaged(ctx: &Ctx) -> bool {
     ctx.package_bin.is_file()
 }
 
-/// The binary the services run: the package's when it's installed, else the copy in ~/.local/bin.
+/// The binary the services run: the package's when it's installed, else this one.
 fn service_exe(ctx: &Ctx) -> String {
-    if packaged(ctx) { ctx.package_bin.to_string_lossy().into_owned() } else { "%h/.local/bin/proton-manager".into() }
+    if packaged(ctx) {
+        return ctx.package_bin.to_string_lossy().into_owned();
+    }
+    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| ctx.package_bin.to_string_lossy().into_owned())
 }
 
-fn icon_path(ctx: &Ctx) -> PathBuf {
-    ctx.home.join(".local/share/icons/hicolor/128x128/apps/proton-manager.png")
-}
-
-fn unit_dir(ctx: &Ctx) -> PathBuf {
+pub fn unit_dir(ctx: &Ctx) -> PathBuf {
     ctx.home.join(".config/systemd/user")
 }
 
-fn systemctl(args: &[&str]) -> Result<String> {
+pub(crate) fn systemctl(args: &[&str]) -> Result<String> {
     let out = Command::new("systemctl").arg("--user").args(args).output().context("running systemctl")?;
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -44,73 +42,57 @@ pub struct UnitState {
     pub name: String,
     pub enabled: String,
     pub active: String,
+    /// A timer's interval as its unit file sets it ("every 6 hours", "weekly"); "" for other units.
+    pub every: String,
+}
+
+/// How often a timer unit runs, from its OnUnitActiveSec= or OnCalendar= line, for people.
+fn every(unit: &str) -> String {
+    for line in unit.lines().map(str::trim) {
+        if let Some(v) = line.strip_prefix("OnCalendar=") {
+            return v.trim().to_string();
+        }
+        if let Some(v) = line.strip_prefix("OnUnitActiveSec=") {
+            let v = v.trim();
+            let split = v.find(|c: char| !c.is_ascii_digit()).unwrap_or(v.len());
+            let (n, unit) = v.split_at(split);
+            let n: u64 = n.parse().unwrap_or(0);
+            let word = match unit.trim() {
+                "h" | "hr" | "hour" | "hours" => "hour",
+                "min" | "m" | "minute" | "minutes" => "minute",
+                "d" | "day" | "days" => "day",
+                "s" | "sec" | "" => "second",
+                _ => return format!("every {v}"),
+            };
+            return if n == 1 { format!("every {word}") } else { format!("every {n} {word}s") };
+        }
+    }
+    String::new()
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
-    /// The app is installed: from the pacman package, or copied to ~/.local/bin.
-    pub installed: bool,
-    /// Installed from the pacman package.
-    pub packaged: bool,
-    /// The prefix-sync service runs Proton Manager (not the old Python script).
-    pub service_uses_app: bool,
-    pub menu_entry: bool,
+    /// Every unit file is in place and current (it runs this installation's binary).
+    pub set_up: bool,
     pub units: Vec<UnitState>,
-    /// ProtonPlus's own update timer is still enabled.
-    pub protonplus_timer: bool,
 }
 
-pub const UNITS: [&str; 3] = ["proton-prefix-sync.path", "proton-prefix-sync.timer", "proton-manager-update.timer"];
+/// The units that can be switched on and off.
+pub const UNITS: [&str; 3] = [SYNC_PATH, SYNC_TIMER, UPDATE_TIMER];
 
 pub fn status(ctx: &Ctx) -> Status {
-    let units = UNITS
+    let states = UNITS
         .iter()
         .map(|u| UnitState {
             name: u.to_string(),
             enabled: systemctl(&["is-enabled", u]).unwrap_or_default(),
             active: systemctl(&["is-active", u]).unwrap_or_default(),
+            every: every(&fs::read_to_string(unit_dir(ctx).join(u)).unwrap_or_default()),
         })
         .collect();
-    let svc = read_lossy(&unit_dir(ctx).join("proton-prefix-sync.service")).unwrap_or_default();
-    Status {
-        installed: packaged(ctx) || bin_path(ctx).is_file(),
-        packaged: packaged(ctx),
-        service_uses_app: svc.contains("proton-manager --sync"),
-        menu_entry: packaged(ctx) || desktop_path(ctx).is_file(),
-        units,
-        protonplus_timer: systemctl(&["is-enabled", "protonplus.timer"]).map(|s| s == "enabled").unwrap_or(false),
-    }
-}
-
-fn desktop_path(ctx: &Ctx) -> PathBuf {
-    ctx.home.join(".local/share/applications/proton-manager.desktop")
-}
-
-/// Copy the running binary to ~/.local/bin (when it isn't that file already).
-pub fn install_binary(ctx: &Ctx) -> Result<()> {
-    let me = std::env::current_exe()?;
-    let target = bin_path(ctx);
-    if fs::canonicalize(&me).ok() == fs::canonicalize(&target).ok() {
-        return Ok(());
-    }
-    let data = fs::read(&me)?;
-    write_atomic(&target, &data)?;
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
-    Ok(())
-}
-
-pub fn install_menu_entry(ctx: &Ctx) -> Result<()> {
-    let icon = icon_path(ctx);
-    write_atomic(&icon, ICON)?;
-    let desktop = format!(
-        "[Desktop Entry]\nType=Application\nName=Proton Manager\nGenericName=Game launcher and Proton manager\n\
-         Comment=Play your games with Proton, install Proton builds, and manage per-game settings and prefixes\n\
-         Exec={} %U\nIcon=proton-manager\nTerminal=false\nCategories=Game;Utility;\nKeywords=proton;wine;steam;heroic;lutris;faugus;launcher;games;\n",
-        bin_path(ctx).display()
-    );
-    write_atomic(&desktop_path(ctx), desktop.as_bytes())?;
-    let _ = Command::new("update-desktop-database").arg(ctx.home.join(".local/share/applications")).status();
-    Ok(())
+    let dir = unit_dir(ctx);
+    let set_up = units(ctx).iter().all(|(name, text)| read_lossy(&dir.join(name)).as_deref() == Some(text.as_str()));
+    Status { set_up, units: states }
 }
 
 /// The path unit: run a sync when a build or a game's Proton choice changes.
@@ -151,7 +133,7 @@ pub fn path_unit(ctx: &Ctx) -> String {
     format!(
         "# Written by Proton Manager; rewritten when builds are installed or removed.\n[Unit]\n\
          Description=Watch Proton builds and per-game Proton choices for changes\n\n[Path]\n{}\n\
-         Unit=proton-prefix-sync.service\n\n[Install]\nWantedBy=default.target\n",
+         Unit={SYNC_SERVICE}\n\n[Install]\nWantedBy=default.target\n",
         watch.join("\n")
     )
 }
@@ -215,48 +197,39 @@ fn units(ctx: &Ctx) -> Vec<(&'static str, String)> {
     let exe = service_exe(ctx);
     vec![
         (
-            "proton-prefix-sync.service",
+            SYNC_SERVICE,
             "# Written by Proton Manager.\n[Unit]\nDescription=Update game prefixes after a Proton update (Proton Manager)\n\n\
              [Service]\nType=oneshot\n# let a Proton update finish unpacking first\nExecStartPre=/usr/bin/sleep 60\n\
              ExecStart=@EXE@ --sync\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=1h\n"
                 .replace("@EXE@", &exe),
         ),
-        ("proton-prefix-sync.path", path_unit(ctx)),
+        (SYNC_PATH, path_unit(ctx)),
         (
-            "proton-prefix-sync.timer",
-            "# Written by Proton Manager.\n[Unit]\nDescription=Backup check for out-of-date Proton prefixes\n\n\
-             [Timer]\nOnBootSec=5min\nOnUnitActiveSec=6h\nUnit=proton-prefix-sync.service\n\n[Install]\nWantedBy=timers.target\n"
-                .into(),
+            SYNC_TIMER,
+            format!(
+                "# Written by Proton Manager.\n[Unit]\nDescription=Scheduled check for out-of-date prefixes (Proton Manager)\n\n\
+                 [Timer]\nOnBootSec=5min\nOnUnitActiveSec=6h\nUnit={SYNC_SERVICE}\n\n[Install]\nWantedBy=timers.target\n"
+            ),
         ),
         (
-            "proton-manager-update.service",
-            "# Written by Proton Manager.\n[Unit]\nDescription=Update auto-updated Proton builds (Proton Manager)\n\
+            UPDATE_SERVICE,
+            "# Written by Proton Manager.\n[Unit]\nDescription=Update Latest Proton builds (Proton Manager)\n\
              After=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\n\
              ExecStart=@EXE@ --update-builds\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=2h\n"
                 .replace("@EXE@", &exe),
         ),
         (
-            "proton-manager-update.timer",
-            "# Written by Proton Manager.\n[Unit]\nDescription=Check for Proton build updates every hour\n\n\
+            UPDATE_TIMER,
+            "# Written by Proton Manager.\n[Unit]\nDescription=Check for Proton build updates (Proton Manager)\n\n\
              [Timer]\nOnBootSec=3min\nOnUnitActiveSec=1h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"
                 .into(),
         ),
     ]
 }
 
-/// Install everything: binary, menu entry, units; enable ours and turn off ProtonPlus's timer.
-/// Returns log lines.
-pub fn setup(ctx: &Ctx, disable_protonplus: bool) -> Result<Vec<String>> {
-    let mut log = Vec::new();
-    if packaged(ctx) {
-        log.extend(remove_local_copy(ctx));
-        log.push(format!("using {} from the package", ctx.package_bin.display()));
-    } else {
-        install_binary(ctx)?;
-        log.push(format!("installed {}", bin_path(ctx).display()));
-        install_menu_entry(ctx)?;
-        log.push("added Proton Manager to the app menu".into());
-    }
+/// Write the units and switch them all on. Returns log lines.
+pub fn setup(ctx: &Ctx) -> Result<Vec<String>> {
+    let mut log = vec![format!("Services run {}", service_exe(ctx))];
     log.extend(write_units(ctx)?);
     systemctl(&["daemon-reload"])?;
     let st = Command::new("systemctl").args(["--user", "enable", "--now"]).args(UNITS).status().context("enabling the units")?;
@@ -264,18 +237,14 @@ pub fn setup(ctx: &Ctx, disable_protonplus: bool) -> Result<Vec<String>> {
         bail!("systemctl could not enable the units");
     }
     // pick up a rewritten path unit
-    let _ = systemctl(&["restart", "proton-prefix-sync.path"]);
-    log.push("enabled prefix sync and hourly Proton updates".into());
-    if disable_protonplus {
-        let _ = Command::new("systemctl").args(["--user", "disable", "--now", "protonplus.timer"]).status();
-        log.push("turned off ProtonPlus's update timer".into());
-    }
+    let _ = systemctl(&["restart", SYNC_PATH]);
+    log.push("Enabled prefix updates and automatic Proton updates".into());
     Ok(log)
 }
 
 /// After builds are added or removed: rewrite the path unit if ours is installed.
 pub fn refresh_path_unit(ctx: &Ctx) {
-    let path = unit_dir(ctx).join("proton-prefix-sync.path");
+    let path = unit_dir(ctx).join(SYNC_PATH);
     let Some(cur) = read_lossy(&path) else { return };
     if !cur.starts_with("# Written by Proton Manager") {
         return;
@@ -283,12 +252,12 @@ pub fn refresh_path_unit(ctx: &Ctx) {
     let new = path_unit(ctx);
     if new != cur && write_atomic(&path, new.as_bytes()).is_ok() {
         let _ = systemctl(&["daemon-reload"]);
-        let _ = systemctl(&["restart", "proton-prefix-sync.path"]);
+        let _ = systemctl(&["restart", SYNC_PATH]);
     }
 }
 
 pub fn set_unit(unit: &str, on: bool) -> Result<()> {
-    if !UNITS.contains(&unit) && unit != "protonplus.timer" {
+    if !UNITS.contains(&unit) {
         bail!("unknown unit {unit}");
     }
     let st = Command::new("systemctl").args(["--user", if on { "enable" } else { "disable" }, "--now", unit]).status()?;
@@ -298,7 +267,7 @@ pub fn set_unit(unit: &str, on: bool) -> Result<()> {
     Ok(())
 }
 
-fn write_units(ctx: &Ctx) -> Result<Vec<String>> {
+pub(crate) fn write_units(ctx: &Ctx) -> Result<Vec<String>> {
     let mut log = Vec::new();
     let dir = unit_dir(ctx);
     for (name, text) in units(ctx) {
@@ -306,55 +275,16 @@ fn write_units(ctx: &Ctx) -> Result<Vec<String>> {
         if read_lossy(&path).as_deref() == Some(text.as_str()) {
             continue;
         }
-        backup_once(&path)?;
         write_atomic(&path, text.as_bytes())?;
-        log.push(format!("wrote {name}"));
+        log.push(format!("Wrote {name}"));
     }
     Ok(log)
-}
-
-/// With the package installed, the copy setup put in ~/.local/bin and its menu entry and icon are
-/// leftovers: the user's menu entry would hide the package's and keep starting the old copy.
-fn remove_local_copy(ctx: &Ctx) -> Vec<String> {
-    let mut log = Vec::new();
-    for p in [bin_path(ctx), desktop_path(ctx), icon_path(ctx)] {
-        if p.is_file() && fs::remove_file(&p).is_ok() {
-            log.push(format!("removed the old {}", p.display()));
-        }
-    }
-    if !log.is_empty() && ctx.check_running {
-        let _ = Command::new("update-desktop-database").arg(ctx.home.join(".local/share/applications")).status();
-    }
-    log
-}
-
-/// Moving to the package: once it's installed, point the services at it and remove the ~/.local/bin
-/// copy. Which units are on or off is left alone. Runs at every start; does nothing after the first.
-pub fn adopt_package(ctx: &Ctx) -> Vec<String> {
-    if !packaged(ctx) {
-        return Vec::new();
-    }
-    let mut log = Vec::new();
-    let svc = read_lossy(&unit_dir(ctx).join("proton-prefix-sync.service")).unwrap_or_default();
-    if svc.contains("/.local/bin/proton-manager") {
-        match write_units(ctx) {
-            Ok(l) => {
-                log.extend(l);
-                if ctx.check_running {
-                    let _ = systemctl(&["daemon-reload"]);
-                }
-            }
-            Err(e) => log.push(format!("could not rewrite the services: {e:#}")),
-        }
-    }
-    log.extend(remove_local_copy(ctx));
-    log
 }
 
 /// The services were never set up for this user (a fresh install).
 pub fn never_set_up(ctx: &Ctx) -> bool {
     let dir = unit_dir(ctx);
-    !dir.join("proton-manager-update.service").exists() && !dir.join("proton-prefix-sync.service").exists()
+    !dir.join(UPDATE_SERVICE).exists() && !dir.join(SYNC_SERVICE).exists()
 }
 
 #[cfg(test)]
@@ -370,5 +300,13 @@ mod tests {
         assert_eq!((svc, timer), (BACKUP_SERVICE, BACKUP_TIMER));
         assert!(s.contains("ExecStart=") && s.contains(" --scheduled-backup\n") && s.contains("Type=oneshot"), "{s}");
         assert!(tm.contains("OnCalendar=weekly\n") && tm.contains("Persistent=true") && tm.contains("WantedBy=timers.target"), "{tm}");
+    }
+
+    #[test]
+    fn reads_how_often_a_timer_runs() {
+        assert_eq!(super::every("[Timer]\nOnBootSec=5min\nOnUnitActiveSec=6h\n"), "every 6 hours");
+        assert_eq!(super::every("OnUnitActiveSec=1h"), "every hour");
+        assert_eq!(super::every("OnCalendar=weekly\nPersistent=true"), "weekly");
+        assert_eq!(super::every("[Path]\nPathChanged=/x"), "");
     }
 }

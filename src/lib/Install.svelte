@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, mib, type CatalogSource, type ReleaseInfo } from "./api";
+  import { api, type CatalogSource, type ReleaseInfo } from "./api";
+  import { bytes, date } from "./format";
   import { app } from "./state.svelte";
   import Changelog from "./Changelog.svelte";
 
@@ -38,7 +39,6 @@
   const latestOnBad = $derived(latestCopies.some((b) => releases.find((r) => r.tag === b.installed.tag)?.bad));
   const busyTag = $derived(new Set(app.installs.filter((i) => !i.done && i.source === current).map((i) => i.tag)));
 
-  const date = (s: string) => (s ? new Date(s).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" }) : "");
 
   onMount(async () => {
     try {
@@ -89,7 +89,7 @@
     if (r.bad) {
       const ok = await app.confirm(
         "Install a release marked as broken?",
-        `The developer marked it “${r.name}”. Install it anyway? Latest builds never receive it.`,
+        `The developer marked it “${r.name}”. Latest builds skip it.`,
         "Install anyway",
       );
       if (!ok) return;
@@ -97,7 +97,7 @@
     if (latest && latestBuild && latestBuild.used_by > 0) {
       const ok = await app.confirm(
         `Replace ${latestBuild.display_name}?`,
-        `${latestBuild.used_by} game${latestBuild.used_by === 1 ? " uses" : "s use"} it. They continue to use the same folder and receive ${r.tag}. Their prefixes are updated on the next sync.`,
+        `${latestBuild.used_by} game${latestBuild.used_by === 1 ? " uses" : "s use"} it and will switch to ${r.tag}.`,
         "Replace",
       );
       if (!ok) return;
@@ -105,7 +105,7 @@
     // a Latest update goes to every launcher that has a copy, plus the ticked ones
     const launchers = latest ? [...new Set([...latestCopies.map((b) => b.location), ...targets])] : targets;
     if (!launchers.length) {
-      app.flash("Select at least one launcher to install for.", "bad");
+      app.flash("Select at least one launcher.", "bad");
       return;
     }
     // Latest builds always get your default variant
@@ -129,7 +129,7 @@
   <div class="row">
     <button class="btn" onclick={() => (app.view = { name: "builds" })}>← Proton builds</button>
     <h1 class="title">Install Proton</h1>
-    <span class="small muted">Each selected launcher receives its own copy</span>
+    <span class="small muted">Installed separately for each launcher</span>
     <span class="grow"></span>
     <button class="btn" onclick={checkAll} disabled={checking}>{checking ? "Checking…" : "Check Latest builds for updates"}</button>
   </div>
@@ -145,7 +145,7 @@
           {:else}
             <span class="pill info"><span class="dot"></span>{i.progress?.phase === "download" ? "Downloading" : i.progress?.phase === "verify" ? "Checking checksum" : i.progress?.phase === "extract" ? "Unpacking" : i.progress?.phase === "finish" ? "Finishing" : "Starting"}</span>
             <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct(i.progress)}><div style={`width:${pct(i.progress)}%`}></div></div>
-            <span class="small muted mono">{i.progress?.phase === "download" && i.progress.total ? `${mib(i.progress.done)} / ${mib(i.progress.total)}` : `${pct(i.progress)}%`}</span>
+            <span class="small muted mono">{i.progress?.phase === "download" && i.progress.total ? `${bytes(i.progress.done)} / ${bytes(i.progress.total)}` : `${pct(i.progress)}%`}</span>
           {/if}
         </div>
       {/each}
@@ -178,7 +178,7 @@
               </select>
             </label>
             {#if variant !== defaultVariant}
-              <button class="btn sm soft" onclick={makeDefault} title="Used for new installs. Latest builds switch to it on their next update.">Make default</button>
+              <button class="btn sm soft" onclick={makeDefault} title="Used for new installs and Latest builds">Make default</button>
             {/if}
           {/if}
           <fieldset class="row small for">
@@ -197,9 +197,9 @@
             <strong>{src.latest_name}</strong>
             <span class="small muted">
               {#if latestBuild}
-                Has {latestCopies.map((b) => `${b.installed.tag || b.version}${b.installed.variant_label ? ` (${b.installed.variant_label})` : ""} for ${app.launcherApps(b.location)}`).join("; ")}.{#if variantOff}{" "}The default is {vlabel(defaultVariant!)}, so it will be switched to that.{/if}{#if latestOnBad}{" "}The developer marked that release as broken, so it will revert to the newest working release.{/if} It is kept on the newest working release automatically, in the same folder, so games using it never need to be switched.
+                Has {latestCopies.map((b) => `${b.installed.tag || b.version}${b.installed.variant_label ? ` (${b.installed.variant_label})` : ""} for ${app.launcherApps(b.location)}`).join("; ")}.{#if variantOff}{" "}Switches to the default, {vlabel(defaultVariant!)}.{/if}{#if latestOnBad}{" "}That release is marked broken and will be rolled back.{/if} Updated automatically in place.
               {:else}
-                A folder that is kept on the newest release automatically, so games using it never need to be switched.
+                Always on the newest release, updated in place.
               {/if}
             </span>
           </div>
@@ -218,7 +218,7 @@
         {#if error}
           <div class="pad err">Could not load releases: {error}</div>
         {:else if loading && !releases.length}
-          <div class="pad muted">Reading releases from GitHub…</div>
+          <div class="pad muted">Loading releases…</div>
         {:else}
           <div class="scroll-x">
             <table class="t">
@@ -237,11 +237,11 @@
                     <th scope="row" class="name">
                       <span class="mono">{r.tag}</span>
                       {#if r.prerelease}<span class="pill dim">pre-release</span>{/if}
-                      {#if r.bad}<span class="pill bad" title={`${r.name}: skipped by Latest builds`}>marked broken</span>{/if}
+                      {#if r.bad}<span class="pill bad" title={`${r.name}. Skipped by Latest builds`}>marked broken</span>{/if}
                       {#if r.name && r.name !== r.tag}<div class="small muted rname">{r.name}</div>{/if}
                     </th>
                     <td class="muted">{date(r.published)}</td>
-                    <td class="muted">{size ? mib(size) : "—"}</td>
+                    <td class="muted">{size ? bytes(size) : "—"}</td>
                     <td>
                       <span class="acts">
                       <button class="btn sm ghost" onclick={() => (notes = r)} title={`What's new in ${r.tag}`}>Changelog</button>

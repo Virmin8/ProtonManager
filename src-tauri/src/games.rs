@@ -363,7 +363,7 @@ pub fn prefix_state(g: &Game, active: &HashSet<String>, settle: u64) -> (&'stati
     if read_ts(&pfx) == Some(want) && set_up_for(Path::new(&g.proton_dir), Path::new(&g.compat), g.src == "pm") {
         return ("ok", Some(want));
     }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let now = crate::ctx::now() as i64;
     if settle > 0 && now - want < settle as i64 {
         return ("unpacking", Some(want));
     }
@@ -422,7 +422,7 @@ pub fn set_proton(ctx: &Ctx, targets: &[Target], build_dir: Option<&Path>) -> Re
                 steam::tools(ctx)
                     .into_values()
                     .find(|t| t.dir == dir)
-                    .ok_or_else(|| anyhow!("Steam cannot use {}: it is not in Steam's compatibilitytools.d", dir.display()))?
+                    .ok_or_else(|| anyhow!("Steam cannot use {}: it is not installed for Steam", dir.display()))?
                     .internal,
             ),
         };
@@ -589,7 +589,7 @@ pub fn mangohud_fps_limit(ctx: &Ctx) -> Option<u32> {
 /// own MangoHud would no longer show its default overlay.
 pub fn set_mangohud_fps_limit(ctx: &Ctx, limit: u32) -> Result<()> {
     let file = mangohud_conf(ctx);
-    let text = crate::ctx::read_lossy(&file).ok_or_else(|| anyhow!("MangoHud.conf was not found. Open Goverlay once to create it."))?;
+    let text = crate::ctx::read_lossy(&file).ok_or_else(|| anyhow!("MangoHud.conf not found. Open Goverlay once to create it."))?;
     let mut found = false;
     let mut lines: Vec<String> = text
         .lines()

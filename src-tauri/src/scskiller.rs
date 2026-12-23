@@ -100,7 +100,7 @@ fn socket(ctx: &Ctx) -> PathBuf {
 
 /// One request to the add-on, its one-line answer.
 fn ask(ctx: &Ctx, line: &str) -> Result<String> {
-    let mut s = UnixStream::connect(socket(ctx)).context("SCSKiller doesn't run with Proton Manager's add-on")?;
+    let mut s = UnixStream::connect(socket(ctx)).context("SCSKiller is running without the add-on")?;
     s.set_read_timeout(Some(Duration::from_secs(3)))?;
     s.set_write_timeout(Some(Duration::from_secs(3)))?;
     s.write_all(format!("{line}\n").as_bytes())?;
@@ -130,8 +130,8 @@ pub fn start(ctx: &Ctx) -> Result<()> {
     if window_pid().is_some() {
         bail!("SCSKiller is running already");
     }
-    let exe = program(ctx).ok_or_else(|| anyhow!("SCSKiller's program wasn't found"))?;
-    let hook = hook().ok_or_else(|| anyhow!("Proton Manager's add-on for SCSKiller is missing (scskiller-hook.dll)"))?;
+    let exe = program(ctx).ok_or_else(|| anyhow!("SCSKiller is not installed"))?;
+    let hook = hook().ok_or_else(|| anyhow!("the SCSKiller add-on (scskiller-hook.dll) is missing. Reinstall Proton Manager"))?;
     let mut cmd = Command::new(&exe);
     cmd.arg("--tray").env("DOTNET_STARTUP_HOOKS", &hook).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // its own session: it stays when Proton Manager quits
@@ -152,14 +152,14 @@ pub fn start(ctx: &Ctx) -> Result<()> {
 /// while it compiles.
 pub fn restart(ctx: &Ctx) -> Result<()> {
     if !crate::others::scskiller_compiling().is_empty() {
-        bail!("SCSKiller is compiling: restart it when it's done");
+        bail!("SCSKiller is compiling. Try again when it finishes");
     }
     if let Some(pid) = window_pid() {
         unsafe { libc::kill(pid as i32, libc::SIGTERM) };
         let mut waited = 0;
         while window_pid().is_some() {
             if waited >= 200 {
-                bail!("SCSKiller didn't quit: close it from its tray icon, then start it here");
+                bail!("SCSKiller did not close. Quit it from its tray icon and try again");
             }
             std::thread::sleep(Duration::from_millis(100));
             waited += 1;
@@ -229,7 +229,7 @@ mod tests {
         let l = std::os::unix::net::UnixListener::bind(socket(&ctx)).unwrap();
         let srv = std::thread::spawn(move || {
             let mut got = Vec::new();
-            for answer in ["ok", "error SCSKiller's window didn't take it"] {
+            for answer in ["ok", "error SCSKiller did not accept the request"] {
                 let (s, _) = l.accept().unwrap();
                 let mut line = String::new();
                 BufReader::new(s.try_clone().unwrap()).read_line(&mut line).unwrap();
@@ -240,7 +240,7 @@ mod tests {
         });
         compile(&ctx, &["steam:1".into(), "faugus:proton-manager.x".into()]).unwrap();
         let e = compile(&ctx, &["steam:2".into()]).unwrap_err().to_string();
-        assert_eq!(e, "SCSKiller: SCSKiller's window didn't take it");
+        assert_eq!(e, "SCSKiller: SCSKiller did not accept the request");
         assert_eq!(srv.join().unwrap(), vec!["compile steam:1|faugus:proton-manager.x", "compile steam:2"]);
     }
 }

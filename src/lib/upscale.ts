@@ -170,16 +170,16 @@ export function optiscalerReason(f: Found | undefined, sys: SystemInfo | undefin
   if (!has.length) return null; // nothing found to work with
   if (amd) {
     if (f.fsr?.upgradable) return null; // FSR 3.1+: the FSR 4 upgrade does it, no OptiScaler needed
-    if (f.fsr) return `It only has ${f.fsr.label}, which the FSR 4 upgrade cannot replace. OptiScaler can substitute FSR 4${f.dlss !== null ? " (through the game's DLSS option)" : ""}.`;
-    return `It has ${has.join(" and ")} but no FSR 3.1. OptiScaler allows an AMD GPU to run FSR 4 through the game's ${has[0]} option.`;
+    if (f.fsr) return `${f.fsr.label} cannot be upgraded to FSR 4 directly. OptiScaler can provide FSR 4${f.dlss !== null ? " through the DLSS option" : ""}.`;
+    return `No FSR 3.1. OptiScaler provides FSR 4 through the game's ${has[0]} option.`;
   }
   if (nvidia) {
     if (f.dlss !== null) return null;
-    return `It has no DLSS. OptiScaler allows an NVIDIA GPU to use DLSS through the game's ${has[0]} option.`;
+    return `No DLSS. OptiScaler provides DLSS through the game's ${has[0]} option.`;
   }
   if (intel) {
     if (f.xess !== null) return null;
-    return `It has no XeSS. OptiScaler allows an Intel GPU to use XeSS through the game's ${has[0]} option.`;
+    return `No XeSS. OptiScaler provides XeSS through the game's ${has[0]} option.`;
   }
   return null;
 }
@@ -212,6 +212,6 @@ export function mlfgBlocker(f: Found | undefined, optiscaler: boolean): string |
   if (optiscaler) return null;
   if (!f) return "Upscalers have not been scanned yet";
   if (f.fsr_fg_version) return null; // its own FSR 3.1+ frame generation DLL
-  if (f.fsr_fg_legacy) return "It only has FSR 3.0 frame interpolation, which is too old to replace. Enable OptiScaler to use ML frame generation.";
-  return "No FSR frame generation was found in the game folder. Enable OptiScaler to use ML frame generation.";
+  if (f.fsr_fg_legacy) return "FSR 3.0 frame generation is too old to replace. Enable OptiScaler for ML frame generation.";
+  return "No FSR frame generation found. Enable OptiScaler for ML frame generation.";
 }

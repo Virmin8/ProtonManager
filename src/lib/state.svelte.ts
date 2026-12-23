@@ -1,5 +1,7 @@
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import { type BackupProgress, bytes, type InstallerExit, api, key, type LibraryInfo, type Rating, type GameExit, type ProtonSuspect, type RolledBack, type ScsStatus, type ScsWindow, type StorageItem, type PrefixEvent, type Build, type Found, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { bytes } from "./format";
+import { type BackupProgress, type InstallerExit, api, key, type LibraryInfo, type Rating, type GameExit, type ProtonSuspect, type RolledBack, type ScsStatus, type ScsWindow, type StorageItem, type PrefixEvent, type Build, type Found, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
 import { capLabel, FPS_VAR, withCap } from "./fpscap";
 
 /** One Proton build, with each launcher's own copy of it (same folder name). */
@@ -13,7 +15,7 @@ export type View = { name: "library" } | { name: "games" } | { name: "builds" } 
 
 export type Wrap = "mangohud" | "gamemode" | "optiscaler" | "mlfg";
 /** What the * after a launch setting means, wherever it shows. */
-export const ALL_GAMES_NOTE = "Enabled for all games in Proton options, so Proton applies it to every game on that build. A different value set on the game takes precedence.";
+export const ALL_GAMES_NOTE = "Set for all games in Proton options. A value set for this game takes precedence.";
 /** One of a game's launch settings: its own variable, a wrapper, Steam's other launch text, or an option on for all games. */
 /** own: set on the game; all: from All games (*); override: the game's own value of an All games
  * option (e.g. turned off for just this game); wrap/extra: the rest of Steam's launch options. */
@@ -42,6 +44,10 @@ export interface Ask {
   options?: AskOption[];
   resolve: (ok: boolean) => void;
 }
+
+/** Did a refresh bring anything new? Unchanged answers are not assigned, so screens don't redraw
+ *  and effects don't run again for nothing (the cause of panels jumping while you scroll). */
+export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 class AppState {
   ov = $state<Overview | null>(null);
@@ -117,7 +123,7 @@ class AppState {
     if (have) return have;
     const ok = await this.confirm(
       `Add ${g.label} for ${this.launcherApps(launcher)}?`,
-      `It is not yet installed for ${this.launcherApps(launcher)}. Proton Manager will copy it into that launcher's folder (${this.launchers.find((l) => l.id === launcher)?.dir}).`,
+      `It will be copied to ${this.launchers.find((l) => l.id === launcher)?.dir}.`,
       "Add it",
     );
     if (!ok) return undefined;
@@ -140,16 +146,17 @@ class AppState {
   }
 
   #libSeq = 0;
-  async loadLibrary() {
+  /** ratings: also read ProtonDB ratings (refresh reads them itself, once the games are in). */
+  async loadLibrary(ratings = true) {
     // Loads can overlap: only the newest one's answer is used, so an older one can't undo a change.
     const seq = ++this.#libSeq;
     try {
       const lib = await api.libraryInfo();
-      if (seq === this.#libSeq) this.lib = lib;
+      if (seq === this.#libSeq && !same(this.lib, lib)) this.lib = lib;
     } catch (e) {
       if (seq === this.#libSeq) this.fail(e);
     }
-    void this.loadRatings();
+    if (ratings) void this.loadRatings();
   }
 
   /** ProtonDB ratings for the library's games, by key (cached on disk for a few days). */
@@ -166,7 +173,8 @@ class AppState {
 
   async loadScsWindow() {
     try {
-      this.scsWin = await api.scskillerWindow();
+      const w = await api.scskillerWindow();
+      if (!same(this.scsWin, w)) this.scsWin = w;
     } catch {
       // only a check
     }
@@ -176,10 +184,19 @@ class AppState {
     } else if ((!this.scsOn || !this.scsQueue) && this.#scsPoll) {
       clearInterval(this.#scsPoll);
       this.#scsPoll = null;
-      api.scskillerStatus().then((s) => (this.scs = s)).catch(() => {});
+      void this.loadScs();
     }
   }
   #scsPoll: ReturnType<typeof setInterval> | null = null;
+
+  async loadScs() {
+    try {
+      const s = await api.scskillerStatus();
+      if (!same(this.scs, s)) this.scs = s;
+    } catch {
+      // only a check
+    }
+  }
 
   /** SCSKiller's queue while it has games left: how far it is, and the game compiling now. */
   get scsQueue() {
@@ -204,7 +221,7 @@ class AppState {
   async stopScsQueue() {
     try {
       await api.scskillerStop();
-      this.note("Asked SCSKiller to stop its compile queue", "info");
+      this.note("Stopping SCSKiller's compile queue", "info");
       void this.loadScsWindow();
     } catch (e) {
       this.fail(e);
@@ -221,7 +238,7 @@ class AppState {
         await this.loadScsWindow();
         if (this.scsWin?.connected) break;
       }
-      if (!this.scsWin?.connected) this.fail("SCSKiller started, but Proton Manager's add-on doesn't answer. See ~/.cache/proton-manager/scskiller-hook.log");
+      if (!this.scsWin?.connected) this.fail("SCSKiller started, but the add-on is not responding. See ~/.cache/proton-manager/scskiller-hook.log");
     } catch (e) {
       this.fail(e);
     } finally {
@@ -233,7 +250,7 @@ class AppState {
   async compile(g: Game) {
     try {
       await api.scsCompile([{ src: g.src, id: g.id }]);
-      this.note(`Sent ${g.name} to SCSKiller's compile queue`, "ok");
+      this.note(`Added ${g.name} to SCSKiller's compile queue`, "ok");
       void this.loadScsWindow();
     } catch (e) {
       this.fail(e);
@@ -245,13 +262,13 @@ class AppState {
     const n = Object.values(this.scs).filter((s) => s.state !== "unsupported").length;
     const ok = await this.confirm(
       `Compile shaders for all ${n} games?`,
-      `They go into SCSKiller's compile queue, including games it already compiled, which are compiled again. This can take a long time, and the PC stays busy meanwhile.\n\nGames SCSKiller can't compile are left out. Follow and stop the compiles in SCSKiller's Queue page.`,
+      `All games are added to SCSKiller's compile queue, including games already compiled. This may take a long time.`,
       "Compile all",
     );
     if (!ok) return;
     try {
       const sent = await api.scsCompile();
-      this.note(`Sent ${sent} games to SCSKiller's compile queue`, "ok");
+      this.note(`Added ${sent} games to SCSKiller's compile queue`, "ok");
       void this.loadScsWindow();
     } catch (e) {
       this.fail(e);
@@ -270,9 +287,10 @@ class AppState {
     this.#rating = true;
     try {
       const appid = (g: Game) => (g.src === "steam" ? g.id : this.lib?.games.find((x) => x.id === g.id)?.steam_appid || undefined);
-      this.ratings = await api.protondbRatings(games.map((g) => ({ key: key(g), name: g.name, appid: appid(g) })));
+      const r = await api.protondbRatings(games.map((g) => ({ key: key(g), name: g.name, appid: appid(g) })));
+      if (!same(this.ratings, r)) this.ratings = r;
       // Steam matches found just now were saved with the game: pick them up.
-      if (this.lib?.games.some((x) => !x.steam_appid && this.ratings[`pm:${x.id}`]?.appid)) this.lib = await api.libraryInfo();
+      if (this.lib?.games.some((x) => !x.steam_appid && this.ratings[`pm:${x.id}`]?.appid)) void this.loadLibrary(false);
     } catch {
       // Ratings are a nicety; no network just means no tags.
     } finally {
@@ -280,7 +298,7 @@ class AppState {
     }
   }
 
-  /** Start a game: Steam's through Steam, Proton Manager's in-house. */
+  /** Start a game: Steam's through Steam, Proton Manager's through umu-run. */
   async play(g: Game) {
     try {
       await api.play(g.src, g.id);
@@ -303,7 +321,7 @@ class AppState {
     void this.loadLibrary();
   }
 
-  /** Is this launcher (steam, heroic, lutris, faugus) installed? Others aren't mentioned anywhere. */
+  /** Is this launcher (steam, heroic, lutris, faugus) or tool (mangohud, gamemode, umu, notify) installed? */
   has(launcher: string): boolean {
     return this.ov?.installed?.includes(launcher) ?? false;
   }
@@ -323,7 +341,7 @@ class AppState {
     localStorage.setItem("pm.installerDir", file.slice(0, file.lastIndexOf("/")) || "/");
     try {
       await api.runInstaller(file);
-      this.note(`Running ${file.split("/").pop()}. Install the game to any location, then add it with Add a game.`, "ok");
+      this.note(`Running ${file.split("/").pop()}. Once installed, add the game with Add a game.`, "ok");
       this.flash("Installer started");
     } catch (e) {
       this.fail(e);
@@ -347,14 +365,14 @@ class AppState {
     const to = e.back_to || "the release before";
     const ok = await this.confirm(
       `${e.name} closed right after starting`,
-      `It uses ${build}, which has been updated to ${e.tag} since ${e.name} last ran successfully${e.back_to ? ` (on ${e.back_to})` : ""}. Roll back to ${to}? ${build} will then stay on that release, for every game that uses it, until a release newer than ${e.tag} is available.`,
+      `${build} was updated to ${e.tag} since ${e.name} last ran successfully. Roll back to ${to}? This applies to every game using ${build} until a newer release is available.`,
       `Roll back to ${to}`,
     );
     if (!ok) return;
     try {
       const back = await api.rollBackBuild(e.dir, e.back_to);
       this.rollingBack = back;
-      this.note(`Rolling ${build} back to ${back} (downloading)…`, "info");
+      this.note(`Rolling ${build} back to ${back}…`, "info");
     } catch (err) {
       this.fail(err);
     }
@@ -373,7 +391,7 @@ class AppState {
     s.delete(e.id);
     this.creating = s;
     if (e.ok) this.note(`Created the prefix for ${e.name}`, "ok");
-    else this.fail(`Creating the prefix for ${e.name} failed: ${e.error}`);
+    else this.fail(`Could not create the prefix for ${e.name}: ${e.error}`);
     void this.refresh();
   }
 
@@ -396,24 +414,20 @@ class AppState {
     }, 250);
   }
 
-  #scsAt = 0;
-
-  /** Check whether anything changed on disk since the last refresh, and refresh if so. SCSKiller's
-   * verdicts (a compile starting or finishing, a driver update) are read again every 10 seconds. */
+  /** Check whether anything changed on disk since the last refresh, and refresh if so. */
   async checkChanged() {
     try {
       const s = await api.changesStamp();
-      if (s !== this.stamp) {
-        this.#scsAt = Date.now();
-        await this.refresh();
-      } else if (Date.now() - this.#scsAt >= 10_000) {
-        this.#scsAt = Date.now();
-        this.scs = await api.scskillerStatus();
-        void this.loadScsWindow();
-      }
+      if (s !== this.stamp) await this.refresh();
     } catch {
       // only a check
     }
+  }
+
+  /** Read SCSKiller's status again: a compile starting or finishing, a driver update. */
+  checkScs() {
+    void this.loadScs();
+    void this.loadScsWindow();
   }
 
   async refresh() {
@@ -422,7 +436,7 @@ class AppState {
       this.#soon = null;
     }
     const seq = ++this.#seq;
-    void this.loadLibrary();
+    const lib = this.loadLibrary(false);
     try {
       // Taken first: anything changing while this reads is seen by the next check.
       const stamp = await api.changesStamp().catch(() => 0);
@@ -430,15 +444,16 @@ class AppState {
       // An older refresh finishing after a newer one mustn't put its older picture back.
       if (seq !== this.#seq) return;
       this.stamp = stamp;
-      this.ov = ov;
-      void this.loadRatings();
-      api.scskillerStatus().then((s) => (this.scs = s)).catch(() => {});
+      if (!same(this.ov, ov)) this.ov = ov;
+      void lib.then(() => this.loadRatings());
+      void this.loadScs();
       void this.loadScsWindow();
       // builds may have changed (installed, copied, removed, switched variant): re-check which need updating,
       // from the cached release lists (GitHub is asked at most every 20 minutes)
       void this.checkUpdates(false, true);
       const keys = new Set(this.games.map(key));
-      this.selected = new Set([...this.selected].filter((k) => keys.has(k)));
+      const kept = [...this.selected].filter((k) => keys.has(k));
+      if (kept.length !== this.selected.size) this.selected = new Set(kept);
     } catch (e) {
       if (seq === this.#seq) this.fail(e);
     } finally {
@@ -455,6 +470,16 @@ class AppState {
 
   setSelection(keys: string[]) {
     this.selected = new Set(keys);
+  }
+
+  /** Open a web page in the browser. */
+  openLink(url: string) {
+    openUrl(url).catch(() => this.fail(`Could not open ${url}. Check that a web browser is set as the default.`));
+  }
+
+  /** Show a file or folder in the file manager. */
+  showInFolder(path: string) {
+    revealItemInDir(path).catch(() => this.fail(`Could not show ${path}. It may have been moved, or no file manager is set as the default.`));
   }
 
   note(text: string, tone: "ok" | "bad" | "info" = "info") {
@@ -553,6 +578,10 @@ class AppState {
   /** The game's Proton reads PROTON_USE_OPTISCALER. */
   optiscalerWorks(g: Game): boolean {
     return this.buildReads(g, "PROTON_USE_OPTISCALER");
+  }
+  /** The installed Proton builds that read this option, by name ("GE-Proton, Proton-CachyOS"). */
+  buildsWith(k: string): string {
+    return this.groups.filter((gr) => gr.copies.some((c) => this.builds.find((b) => b.dir === c.dir)?.options.some((o) => o.key === k))).map((gr) => gr.label).join(", ");
   }
   /** The game's Proton reads this option. */
   buildReads(g: Game, k: string): boolean {
@@ -684,7 +713,7 @@ class AppState {
     this.busy = true;
     try {
       await api.applyLaunch([target], ch);
-      this.note(cap === null ? `${g.name} now uses the global frame rate limit` : `Frame rate limit for ${g.name}: ${capLabel(cap)}`, "ok");
+      this.note(cap === null ? `${g.name} uses the global frame rate limit` : `Frame rate limit for ${g.name}: ${capLabel(cap)}`, "ok");
     } catch (e) {
       this.fail(e);
     } finally {
@@ -714,7 +743,7 @@ class AppState {
     try {
       for (const { ch, targets } of byChange.values()) await api.applyLaunch(targets, ch);
       const n = this.pendingWrapCount;
-      this.note(`Applied ${n} game setting change${n === 1 ? "" : "s"}: ${items.map((p) => p.name).join(", ")}`, "ok");
+      this.note(`Applied ${n} change${n === 1 ? "" : "s"}: ${items.map((p) => p.name).join(", ")}`, "ok");
       this.flash(`Applied ${n} change${n === 1 ? "" : "s"}`);
       this.pendingWraps = {};
     } catch (e) {
@@ -748,8 +777,7 @@ class AppState {
     const who = [steam && "Steam", heroic && "Heroic"].filter(Boolean).join(" and ");
     const ok = await this.confirm(
       `Restart ${who}?`,
-      `${who} must be closed while ${steam && heroic ? "their" : "its"} settings are changed; otherwise ${steam && heroic ? "they overwrite" : "it overwrites"} the change. Proton Manager will close ${steam && heroic ? "them" : "it"}, save the change and start ${steam && heroic ? "them" : "it"} again.` +
-        (heroic ? " Closing Heroic's window is not sufficient, because it continues running in the tray." : ""),
+      `${who} must be closed to apply this change. Proton Manager will close ${steam && heroic ? "them" : "it"}, apply the change and restart ${steam && heroic ? "them" : "it"}.`,
       `Restart ${who} and apply`,
     );
     if (!ok) return false;
@@ -758,7 +786,7 @@ class AppState {
       if (heroic) {
         this.busyText = "Closing Heroic…";
         if (!(await api.closeHeroic())) {
-          this.flash("Heroic did not quit within 20 seconds. Quit it from its tray icon and try again.", "bad");
+          this.flash("Heroic did not close. Quit it from its tray icon and try again.", "bad");
           return false;
         }
         this.toReopen.add("heroic");
@@ -766,7 +794,7 @@ class AppState {
       if (steam) {
         this.busyText = "Closing Steam…";
         if (!(await api.closeSteam())) {
-          this.flash("Steam did not close within 40 seconds. Close it and try again.", "bad");
+          this.flash("Steam did not close. Close it and try again.", "bad");
           await this.reopenLaunchers();
           return false;
         }
@@ -787,7 +815,7 @@ class AppState {
       const name = l === "steam" ? "Steam" : "Heroic";
       try {
         await (l === "steam" ? api.startSteam() : api.startHeroic());
-        this.note(`Started ${name} again`, "ok");
+        this.note(`Restarted ${name}`, "ok");
       } catch (e) {
         this.note(`Could not restart ${name}: ${e}`, "bad");
         this.flash(`Could not restart ${name}. Start it manually.`, "bad");
@@ -820,7 +848,7 @@ class AppState {
     if (!e.done) return;
     const name = `${e.source} ${e.tag}`;
     if (e.error) {
-      this.fail(`Installing ${name} failed: ${e.error}`);
+      this.fail(`Could not install ${name}: ${e.error}`);
     } else {
       this.note(`Installed ${name} in ${e.dir}`, "ok");
       this.flash(`Installed ${e.dir?.split("/").pop()}`);
@@ -832,7 +860,7 @@ class AppState {
   async checkUpdates(force: boolean, quiet = false) {
     try {
       const r = await api.checkUpdates(force);
-      this.updates = r.updates;
+      if (!same(this.updates, r.updates)) this.updates = r.updates;
       if (!quiet) for (const e of r.errors) this.note(e, "bad");
       return r;
     } catch (e) {

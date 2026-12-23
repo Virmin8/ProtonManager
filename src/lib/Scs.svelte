@@ -2,15 +2,12 @@
   // SCSKiller's verdict on a game as a small tag, with its reason on hover; `full` adds the reason
   // as text (the game's settings).
   import type { ScsStatus } from "./api";
+  import { date } from "./format";
 
   let { status, overlay = false, full = false }: { status?: ScsStatus; overlay?: boolean; full?: boolean } = $props();
 
   const LABELS = { compiled: "Shaders compiled", ready: "Shaders to compile", compiling: "Compiling shaders", recording: "Needs recording", unsupported: "Not supported by SCSKiller" } as const;
-  const when = $derived.by(() => {
-    if (!status?.compiled_at) return "";
-    const d = new Date(status.compiled_at);
-    return isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
-  });
+  const when = $derived(date(status?.compiled_at));
   const reason = $derived(status ? status.reason.charAt(0).toUpperCase() + status.reason.slice(1) : "");
   const tip = $derived.by(() => {
     if (!status) return "";
@@ -18,12 +15,12 @@
       status.state === "compiled"
         ? `SCSKiller compiled this game's shaders${when ? ` on ${when}` : ""}`
         : status.state === "ready"
-          ? "SCSKiller is ready to compile this game's shaders"
+          ? "Ready to compile in SCSKiller"
           : status.state === "compiling"
-            ? "SCSKiller is compiling this game's shaders now"
+            ? "SCSKiller is compiling this game's shaders"
           : status.state === "recording"
-            ? "SCSKiller needs a recording of this game first"
-            : "SCSKiller cannot compile this game's shaders";
+            ? "SCSKiller needs a recording of this game"
+            : "Not supported by SCSKiller";
     return reason ? `${head}. ${reason}.` : `${head}.`;
   });
 </script>

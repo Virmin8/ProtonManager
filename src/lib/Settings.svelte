@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { api, type AudioCard, type LibPrefs, type ServiceStatus } from "./api";
   import { app } from "./state.svelte";
   import BackupSettings from "./BackupSettings.svelte";
@@ -10,13 +9,13 @@
   const MODE_NAMES: [Mode, string][] = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
 
   let st = $state<ServiceStatus | null>(null);
-  let disablePP = $state(true);
   let log = $state<string[]>([]);
 
-  const LABELS: Record<string, [string, string]> = {
-    "proton-prefix-sync.path": ["Sync after changes", "Updates prefixes when a Proton build or a game's Proton setting changes."],
-    "proton-prefix-sync.timer": ["Sync every 6 hours", "Catches any change that was missed."],
-    "proton-manager-update.timer": ["Keep Latest builds updated", "Checks every hour, updates the Latest folders in place, then updates prefixes."],
+  // the intervals come from the timer files themselves
+  const LABELS: Record<string, (every: string) => [string, string]> = {
+    "proton-manager-sync.path": () => ["Update prefixes after changes", "Runs when a Proton build or a game's Proton version changes."],
+    "proton-manager-sync.timer": (every) => ["Scheduled prefix updates", `Catches changes that were missed${every ? `. Runs ${every}` : ""}.`],
+    "proton-manager-update.timer": (every) => ["Keep Latest builds updated", `Updates Latest builds and their prefixes${every ? `. Runs ${every}` : ""}.`],
   };
 
   // Sound while playing: a device and profile games get, put back when the last game closes
@@ -31,7 +30,7 @@
     try {
       await api.setGameAudio(card, profile);
       const c = cards.find((x) => x.name === card);
-      app.note(card ? `While a game runs: ${c?.description ?? card}, ${c?.profiles.find((p) => p.name === profile)?.description ?? profile}` : "Sound device switching for games turned off", "ok");
+      app.note(card ? `While a game runs: ${c?.description ?? card}, ${c?.profiles.find((p) => p.name === profile)?.description ?? profile}` : "Game sound device turned off", "ok");
     } catch (e) {
       app.fail(e);
     }
@@ -56,7 +55,7 @@
   }
   onMount(load);
 
-  const ready = $derived(st && st.installed && st.service_uses_app && st.menu_entry);
+  const ready = $derived(!!st?.set_up);
 
   // --- startup and library ---
   let rootDraft = $state<string | null>(null);
@@ -94,7 +93,7 @@
       await api.setSteamgriddbKey(k);
       keyDraft = "";
       await app.loadLibrary();
-      app.note(k ? "SteamGridDB key saved. Find cover art now shows covers from SteamGridDB." : "SteamGridDB key removed", "ok");
+      app.note(k ? "SteamGridDB key saved" : "SteamGridDB key removed", "ok");
     } catch (e) {
       app.fail(e);
     } finally {
@@ -105,7 +104,7 @@
     try {
       await api.setAutostart(on);
       await app.loadLibrary();
-      app.note(on ? "Proton Manager starts when you log in" : "Proton Manager no longer starts when you log in", "ok");
+      app.note(on ? "Proton Manager starts at login" : "Proton Manager no longer starts at login", "ok");
     } catch (e) {
       app.fail(e);
     }
@@ -120,9 +119,9 @@
   async function setup() {
     try {
       app.busy = true;
-      log = await api.setupServices(disablePP);
+      log = await api.setupServices();
       log.forEach((l) => app.note(l, "ok"));
-      app.flash("Background services set up");
+      app.flash("Background services repaired");
     } catch (e) {
       app.fail(e);
     } finally {
@@ -169,9 +168,9 @@
   </div>
 
   <section class="card" aria-labelledby="look-h">
-    <header class="sec-head"><div class="col" style="gap:4px"><h2 id="look-h">Appearance</h2><p class="small muted">How Proton Manager looks. Saved on this computer.</p></div></header>
+    <header class="sec-head"><div class="col" style="gap:4px"><h2 id="look-h">Appearance</h2><p class="small muted">Saved on this computer.</p></div></header>
     <div class="sec-row">
-      <span class="txt"><span class="lbl">Look</span><span class="small muted">Classic is the original design. Flat is quieter, with thin lines instead of shadows.</span></span>
+      <span class="txt"><span class="lbl">Look</span><span class="small muted">Classic uses shadows. Flat uses thin borders.</span></span>
       <div class="looks" role="radiogroup" aria-label="Look">
         {#each LOOK_NAMES as [id, name] (id)}
           <button class="lookbtn" role="radio" aria-checked={theme.look === id} class:on={theme.look === id} onclick={() => theme.set(id, theme.mode)}>
@@ -182,7 +181,7 @@
       </div>
     </div>
     <div class="sec-row">
-      <span class="txt"><span class="lbl">Mode</span><span class="small muted">{theme.mode === "system" ? `Follows the desktop setting (currently ${theme.systemDark ? "dark" : "light"})` : "Always light or always dark, regardless of the desktop setting"}</span></span>
+      <span class="txt"><span class="lbl">Mode</span><span class="small muted">{theme.mode === "system" ? `Follows the desktop (currently ${theme.systemDark ? "dark" : "light"})` : "Ignores the desktop setting"}</span></span>
       <div class="seg" role="radiogroup" aria-label="Mode">
         {#each MODE_NAMES as [id, name] (id)}
           <button role="radio" aria-checked={theme.mode === id} class:on={theme.mode === id} onclick={() => theme.set(theme.look, id)}>{name}</button>
@@ -194,13 +193,13 @@
   {#if app.lib}
     {@const lib = app.lib}
     <section class="card" aria-labelledby="start-h">
-      <header class="sec-head"><div class="col" style="gap:4px"><h2 id="start-h">Startup and games</h2><p class="small muted">How Proton Manager starts, and where the games it runs keep their prefixes.</p></div></header>
+      <header class="sec-head"><div class="col" style="gap:4px"><h2 id="start-h">Startup and games</h2><p class="small muted">Startup behaviour and defaults for new games.</p></div></header>
       <label class="sec-row">
-        <span class="txt"><span class="lbl">Start when I log in</span><span class="small muted">Adds Proton Manager to the desktop's autostart programs</span></span>
+        <span class="txt"><span class="lbl">Start at login</span><span class="small muted">Adds Proton Manager to autostart</span></span>
         <input class="switch" type="checkbox" checked={lib.autostart} onchange={(e) => setStartup(e.currentTarget.checked)} />
       </label>
       <label class="sec-row" class:dim={!lib.autostart}>
-        <span class="txt"><span class="lbl">When it starts at login</span><span class="small muted">Opening Proton Manager manually always shows the window</span></span>
+        <span class="txt"><span class="lbl">At login</span><span class="small muted">Opening Proton Manager manually always shows the window</span></span>
         <select class="field" value={startMode} onchange={(e) => setStartMode(e.currentTarget.value)}>
           <option value="window">Open the window</option>
           <option value="min">Open minimized</option>
@@ -208,19 +207,19 @@
         </select>
       </label>
       <label class="sec-row" class:dim={!lib.tray_supported}>
-        <span class="txt"><span class="lbl">Show in the system tray</span><span class="small muted">{lib.tray_supported ? "An icon for opening Proton Manager, playing recent games, stopping a running game, or quitting. GNOME requires the AppIndicator extension. Opening Proton Manager again always restores its window." : "Requires libayatana-appindicator (sudo pacman -S libayatana-appindicator)"}</span></span>
+        <span class="txt"><span class="lbl">Show in the system tray</span><span class="small muted">{lib.tray_supported ? "Quick access to recent games and running games. GNOME requires the AppIndicator extension." : "Requires libayatana-appindicator (sudo pacman -S libayatana-appindicator)"}</span></span>
         <input class="switch" type="checkbox" checked={lib.prefs.tray && lib.tray_supported} disabled={!lib.tray_supported} onchange={(e) => setPrefs(e.currentTarget.checked ? { tray: true } : { tray: false, start_in_tray: false })} />
       </label>
       <label class="sec-row" class:dim={!lib.prefs.tray || !lib.tray_supported}>
-        <span class="txt"><span class="lbl">Closing the window keeps it in the tray</span><span class="small muted">Games keep running either way. Use the tray icon to quit.</span></span>
+        <span class="txt"><span class="lbl">Keep running in the tray when closed</span><span class="small muted">Quit from the tray icon. Games keep running either way.</span></span>
         <input class="switch" type="checkbox" checked={lib.prefs.close_to_tray} disabled={!lib.prefs.tray || !lib.tray_supported} onchange={(e) => setPrefs({ close_to_tray: e.currentTarget.checked })} />
       </label>
       <div class="sec-row">
-        <span class="txt"><span class="lbl">Prefix folder</span><span class="small muted">Each game's prefix is created in a folder named after the game. Existing prefixes are not moved.</span></span>
+        <span class="txt"><span class="lbl">Prefix folder</span><span class="small muted">New prefixes are created here. Existing prefixes are not moved.</span></span>
         <input class="field mono rootin" value={rootDraft ?? lib.prefs.prefix_root} placeholder={lib.prefix_root} oninput={(e) => (rootDraft = e.currentTarget.value)} onchange={() => { void setPrefs({ prefix_root: (rootDraft ?? "").trim() }); rootDraft = null; }} />
       </div>
       <label class="sec-row">
-        <span class="txt"><span class="lbl">When importing games</span><span class="small muted">The default action for a game's existing prefix</span></span>
+        <span class="txt"><span class="lbl">When importing games</span><span class="small muted">Default action for an existing prefix</span></span>
         <select class="field" value={lib.prefs.import_default} onchange={(e) => setPrefs({ import_default: e.currentTarget.value })}>
           <option value="keep">Keep in place (recommended)</option>
           <option value="move">Move into the prefix folder</option>
@@ -229,14 +228,14 @@
         </select>
       </label>
       <label class="sec-row">
-        <span class="txt"><span class="lbl">Proton for new games</span><span class="small muted">Used by games added without a Proton build</span></span>
+        <span class="txt"><span class="lbl">Proton for new games</span><span class="small muted">Used when a new game has no Proton version set</span></span>
         <select class="field" value={defaultGroup} onchange={(e) => { const g = app.groups.find((x) => x.name === e.currentTarget.value); const d = g ? app.dirForLibrary(g) : ""; void setPrefs({ default_proton: d ?? "" }); }}>
           {#if !defaultGroup}<option value="">{app.has("heroic") ? "Heroic's default" : "Not set"}</option>{/if}
           {#each app.groups as g (g.name)}<option value={g.name}>{g.label}</option>{/each}
         </select>
       </label>
       {#if app.has("mangohud")}<div class="sec-row">
-        <span class="txt"><span class="lbl">Frame rate limit (MangoHud)</span><span class="small muted">{fpsLimit === null ? "MangoHud.conf was not found. Open Goverlay once to create it." : "Applies to every game with MangoHud on. Stored in MangoHud.conf, so Goverlay shows the same value. A game can have its own limit on the Game settings page. 0 or empty means unlimited."}</span></span>
+        <span class="txt"><span class="lbl">Frame rate limit (MangoHud)</span><span class="small muted">{fpsLimit === null ? "MangoHud.conf not found. Open Goverlay once to create it." : "Applies to all games with MangoHud enabled, unless a game sets its own. Empty or 0 means unlimited."}</span></span>
         <span class="row fpsrow">
           <input class="field mono fpsin" type="text" inputmode="numeric" disabled={fpsLimit === null} aria-label="Global frame rate limit"
             value={fpsDraft ?? (fpsLimit ? String(fpsLimit) : "")} placeholder="Unlimited"
@@ -245,12 +244,12 @@
         </span>
       </div>{/if}
       <div class="sec-row">
-        <span class="txt"><span class="lbl">SteamGridDB key</span><span class="small muted">{lib.steamgriddb_key ? "Saved. Find cover art includes covers from SteamGridDB." : "Optional and free. With a key, Find cover art offers many more covers. Sign in at steamgriddb.com and copy the key from Preferences › API."}</span></span>
+        <span class="txt"><span class="lbl">SteamGridDB key</span><span class="small muted">{lib.steamgriddb_key ? "Saved. Cover search includes SteamGridDB." : "Optional. Adds SteamGridDB covers to cover search. Get a free key at steamgriddb.com under Preferences › API."}</span></span>
         {#if lib.steamgriddb_key}
           <button class="btn sm" disabled={keyBusy} onclick={() => saveKey("")}>Remove key</button>
         {:else}
           <span class="keyrow">
-            <button class="btn sm ghost" onclick={() => openUrl("https://www.steamgriddb.com/profile/preferences/api")}>Get a key</button>
+            <button class="btn sm ghost" onclick={() => app.openLink("https://www.steamgriddb.com/profile/preferences/api")}>Get a key</button>
             <input class="field mono keyin" type="password" autocomplete="off" placeholder="API key" bind:value={keyDraft} onkeydown={(e) => e.key === "Enter" && keyDraft.trim() && saveKey(keyDraft)} aria-label="SteamGridDB API key" />
             <button class="btn sm primary" disabled={keyBusy || !keyDraft.trim()} onclick={() => saveKey(keyDraft)}>{keyBusy ? "Checking…" : "Save"}</button>
           </span>
@@ -261,9 +260,9 @@
 
   {#if cards.length}
     <section class="card" aria-labelledby="snd-h">
-      <header class="sec-head"><div class="col" style="gap:4px"><h2 id="snd-h">Sound while playing</h2><p class="small muted">While any game runs, from any launcher, sound goes to this device on this profile. When the last game closes, the previous device and profile are restored. Proton Manager must be running, for example in the tray.</p></div></header>
+      <header class="sec-head"><div class="col" style="gap:4px"><h2 id="snd-h">Sound while playing</h2><p class="small muted">Switches the sound output while a game is running, from any launcher, and restores it afterwards. Requires Proton Manager to be running.</p></div></header>
       <label class="sec-row">
-        <span class="txt"><span class="lbl">Device</span><span class="small muted">Off leaves the sound as it is</span></span>
+        <span class="txt"><span class="lbl">Device</span><span class="small muted">Off leaves the sound unchanged</span></span>
         <select class="field sndsel" value={audioCard} onchange={(e) => pickCard(e.currentTarget.value)}>
           <option value="">Off</option>
           {#each cards as c (c.name)}<option value={c.name}>{c.description}</option>{/each}
@@ -271,7 +270,7 @@
       </label>
       {#if chosenCard}
         <label class="sec-row">
-          <span class="txt"><span class="lbl">Profile</span><span class="small muted">{gameAudio?.card === chosenCard.name ? `In use now: ${chosenCard.profiles.find((p) => p.name === chosenCard.active)?.description ?? chosenCard.active}` : "Choose the profile games get, for example Digital Surround 5.1"}</span></span>
+          <span class="txt"><span class="lbl">Profile</span><span class="small muted">{gameAudio?.card === chosenCard.name ? `Current: ${chosenCard.profiles.find((p) => p.name === chosenCard.active)?.description ?? chosenCard.active}` : "For example, Digital Surround 5.1"}</span></span>
           <select class="field sndsel" value={gameAudio?.card === chosenCard.name ? gameAudio.profile : ""} onchange={(e) => setGameAudio(chosenCard.name, e.currentTarget.value)}>
             {#if gameAudio?.card !== chosenCard.name}<option value="" disabled>Choose a profile</option>{/if}
             {#each chosenCard.profiles as p (p.name)}<option value={p.name}>{p.description}{p.available ? "" : " (not connected)"}</option>{/each}
@@ -289,7 +288,7 @@
     <header class="sec-head">
       <div class="col" style="gap:4px">
         <h2 id="pfx-h">Prefix updates</h2>
-        <p class="small muted">When a Proton build changes, each game's prefix is updated (wineboot) so the game starts without delay. This runs automatically in the background.</p>
+        <p class="small muted">Prefixes are updated automatically when a Proton build changes, so games start without delay.</p>
       </div>
       {#if app.syncing}
         <span class="pill info"><span class="dot"></span>{total ? `Updating ${position} of ${total}` : "Updating…"}</span>
@@ -304,7 +303,7 @@
         <span class="lbl">Update now</span>
         <span class="small muted">
           {#if app.syncing}{app.syncCurrent ? `Now: ${app.syncCurrent}` : "Starting…"}{doneNow ? ` · ${doneNow - failedNow} done` : ""}{failedNow ? ` · ${failedNow} failed` : ""}
-          {:else}Update every prefix that needs it, at once. Running games are skipped.{/if}
+          {:else}Updates all outdated prefixes. Running games are skipped.{/if}
         </span>
       </div>
       <button class="btn primary" disabled={app.syncing} onclick={() => app.sync(null)}>{app.syncing ? "Updating…" : "Update prefixes now"}</button>
@@ -313,29 +312,30 @@
       <label class="sec-row">
         <span class="txt">
           <span class="lbl">Hide the wineboot window</span>
-          <span class="small muted">Runs wineboot on a hidden display</span>
+          <span class="small muted">Runs prefix updates without a visible window</span>
           {#if app.ov.settings.hide_wineboot && !app.ov.xvfb}<span class="small warnt">Requires xvfb-run (sudo pacman -S xorg-server-xvfb)</span>{/if}
         </span>
         <input class="switch" type="checkbox" checked={app.ov.settings.hide_wineboot} onchange={(e) => setOption("hide_wineboot", e.currentTarget.checked)} />
       </label>
       <label class="sec-row">
         <span class="txt">
-          <span class="lbl">Notify per game</span>
-          <span class="small muted">Shows a desktop notification for each prefix that is updated or fails</span>
+          <span class="lbl">Notify for each game</span>
+          <span class="small muted">Shows a notification when a prefix is updated or fails</span>
+          {#if app.ov.settings.notify && !app.has("notify")}<span class="small warnt">Requires libnotify (sudo pacman -S libnotify)</span>{/if}
         </span>
         <input class="switch" type="checkbox" checked={app.ov.settings.notify} onchange={(e) => setOption("notify", e.currentTarget.checked)} />
       </label>
       <label class="sec-row">
         <span class="txt">
-          <span class="lbl">Separate shader cache for each game</span>
-          <span class="small muted">Each game stores its shaders in its own folder with no size limit, so a large game cannot evict another game's shaders. SCSKiller compiles into the same folder. A game that sets MESA_SHADER_CACHE_DIR itself keeps its own setting. Games recompile their shaders once after this is turned on or off.</span>
+          <span class="lbl">Separate shader cache per game</span>
+          <span class="small muted">Gives each game its own unlimited shader cache, so games cannot evict each other's shaders. Games recompile their shaders once after changing this.</span>
         </span>
         <input class="switch" type="checkbox" checked={app.ov.settings.own_shader_cache} onchange={(e) => setOption("own_shader_cache", e.currentTarget.checked)} />
       </label>
       <label class="sec-row">
         <span class="txt">
           <span class="lbl">Clear shader caches after a graphics driver update</span>
-          <span class="small muted">For Proton Manager's games: the in-game caches go, so each game compiles its shaders again for the new driver, on its compile screen if it has one, instead of stuttering while playing. Shaders compiled for the old driver (by SCSKiller or the game) go once the game has shaders for the new one. Steam does this for its own games. Checked every hour. Game settings lists each game's shader caches to remove by hand.</span>
+          <span class="small muted">Removes outdated shader caches from Proton Manager games, so they recompile for the new driver instead of stuttering. Steam does this for its own games.</span>
         </span>
         <input class="switch" type="checkbox" checked={app.ov.settings.tidy_shader_caches} onchange={(e) => setOption("tidy_shader_caches", e.currentTarget.checked)} />
       </label>
@@ -343,7 +343,7 @@
         <label class="sec-row">
           <span class="txt">
             <span class="lbl">Compile shaders through SCSKiller</span>
-            <span class="small muted">Adds a Compile button to games that need their shaders compiled, and "Compile all shaders" to the sidebar, which compiles every game again whatever its state. The games go into SCSKiller's own compile queue, and the sidebar shows its progress. Needs SCSKiller running with Proton Manager's add-on: the sidebar shows whether it is and can restart it that way.</span>
+            <span class="small muted">Adds Compile buttons that add games to SCSKiller's compile queue, with progress shown in the sidebar.</span>
           </span>
           <input class="switch" type="checkbox" checked={app.ov.settings.scskiller_compile} onchange={(e) => setOption("scskiller_compile", e.currentTarget.checked)} />
         </label>
@@ -352,7 +352,7 @@
         <label class="sec-row">
           <span class="txt">
             <span class="lbl">Start SCSKiller with Proton Manager</span>
-            <span class="small muted">Starts SCSKiller in the tray with Proton Manager's add-on, so the Compile buttons can put games in its compile queue. Without it running that way, the buttons are hidden.{#if app.scsWin.autostarts} SCSKiller also starts by itself at sign-in, without the add-on: turn off its "Start at sign-in" setting so Proton Manager starts it instead.{/if}</span>
+            <span class="small muted">Required for the Compile buttons.{#if app.scsWin.autostarts} Turn off "Start at sign-in" in SCSKiller to avoid starting it twice.{/if}</span>
           </span>
           <input class="switch" type="checkbox" checked={app.ov.settings.start_scskiller} onchange={(e) => setOption("start_scskiller", e.currentTarget.checked)} />
         </label>
@@ -364,30 +364,20 @@
     <section class="card" aria-labelledby="units-h">
       <header class="sec-head">
         <div class="col" style="gap:4px">
-          <h2 id="units-h">Timers and triggers</h2>
-          <p class="small muted">Tasks that run automatically while Proton Manager is closed (systemd user units).</p>
+          <h2 id="units-h">Scheduled tasks</h2>
+          <p class="small muted">Run in the background, even when Proton Manager is closed.</p>
         </div>
       </header>
       {#each st.units as u (u.name)}
         <label class="sec-row">
           <span class="txt">
-            <span class="lbl">{LABELS[u.name]?.[0] ?? u.name}</span>
-            <span class="small muted">{LABELS[u.name]?.[1]}</span>
+            <span class="lbl">{LABELS[u.name]?.(u.every)[0] ?? u.name}</span>
+            <span class="small muted">{LABELS[u.name]?.(u.every)[1]}</span>
             <span class="small muted"><span class="mono">{u.name}</span> · {u.enabled || "not installed"}{u.active ? `, ${u.active}` : ""}</span>
           </span>
           <input class="switch" type="checkbox" checked={u.enabled === "enabled"} disabled={app.busy || u.enabled === "not-found" || !u.enabled} onchange={(e) => toggle(u.name, e.currentTarget.checked)} />
         </label>
       {/each}
-      {#if st.protonplus_timer}
-        <label class="sec-row">
-          <span class="txt">
-            <span class="lbl">ProtonPlus update timer</span>
-            <span class="small muted">Proton Manager updates builds itself. Turn this off before uninstalling ProtonPlus.</span>
-            <span class="small muted"><span class="mono">protonplus.timer</span></span>
-          </span>
-          <input class="switch" type="checkbox" checked={st.protonplus_timer} disabled={app.busy} onchange={(e) => toggle("protonplus.timer", e.currentTarget.checked)} />
-        </label>
-      {/if}
     </section>
   {/if}
 
@@ -395,31 +385,19 @@
     <header class="sec-head">
       <div class="col" style="gap:4px">
         <h2 id="svc-h">Background services</h2>
-        <p class="small muted">{st?.packaged ? "Points the systemd user units to the installed app and enables them." : "Installs Proton Manager to ~/.local/bin, adds it to the application menu and points the systemd user units to it."} Existing unit files are backed up first.</p>
+        <p class="small muted">Prefix updates, Proton updates and scheduled backups. Required for the scheduled tasks above.</p>
       </div>
       {#if st}
-        {#if ready}<span class="pill ok"><span class="dot"></span>Set up</span>{:else}<span class="pill warn"><span class="dot"></span>Not set up</span>{/if}
+        {#if ready}<span class="pill ok"><span class="dot"></span>Ready</span>{:else}<span class="pill warn"><span class="dot"></span>Needs repair</span>{/if}
       {/if}
     </header>
     {#if st}
-      {#each [[st.installed, st.packaged ? "Installed from the package" : "Installed in ~/.local/bin", st.packaged ? "/usr/bin/proton-manager, updated with system updates" : "The copy used by the background services"], [st.menu_entry, "In the application menu", "Opens like any other application"], [st.service_uses_app, "The prefix sync service uses Proton Manager", st.service_uses_app ? "Instead of the old Python script" : "It still uses the old script"]] as [ok, lbl, sub] (lbl)}
-        <div class="sec-row">
-          <span class="txt"><span class="lbl">{lbl}</span><span class="small muted">{sub}</span></span>
-          {#if ok}<span class="pill ok"><span class="dot"></span>Done</span>{:else}<span class="pill warn"><span class="dot"></span>Missing</span>{/if}
-        </div>
-      {/each}
-      {#if st.protonplus_timer}
-        <label class="sec-row">
-          <span class="txt"><span class="lbl">Also turn off ProtonPlus's update timer</span><span class="small muted">When setting up</span></span>
-          <input class="switch" type="checkbox" bind:checked={disablePP} />
-        </label>
-      {/if}
       <div class="sec-row">
         <span class="txt">
-          <span class="lbl">{ready ? "Set up again" : "Set up"}</span>
-          <span class="small muted">{ready ? "Copies in the new version after Proton Manager is rebuilt" : "Install the background services now"}</span>
+          <span class="lbl">Repair</span>
+          <span class="small muted">{ready ? "Rewrites the services and turns them all on" : "The services are missing or out of date. Rewrites them and turns them all on"}</span>
         </span>
-        <button class="btn primary" disabled={app.busy} onclick={setup}>{ready ? "Set up again" : "Set up background services"}</button>
+        <button class={ready ? "btn" : "btn primary"} disabled={app.busy} onclick={setup}>Repair</button>
       </div>
       {#if log.length}<pre class="mono small out">{log.join("\n")}</pre>{/if}
     {/if}

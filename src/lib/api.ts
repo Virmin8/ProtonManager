@@ -20,13 +20,9 @@ async function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
   }
 }
 
-/** A size for people: "3.2 GB", "840 MB". */
-export function bytes(n: number): string {
-  return n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(n / (1 << 20)))} MB`;
-}
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-/** pm: Proton Manager's own (launched in-house through umu-run). */
+/** pm: Proton Manager's own (started by Proton Manager through umu-run). */
 export type Src = "steam" | "heroic" | "pm";
 
 export function launcherName(src: Src): string {
@@ -140,6 +136,13 @@ export interface RemovalInfo {
   game_inside: boolean;
   backups: number;
   backups_size: number;
+  /** The game's own folder, when it can be deleted. */
+  files_dir: string;
+  files_size: number;
+  /** Why its folder can't be deleted ("" when it can, or there is none). */
+  files_blocked: string;
+  /** Its shader caches, bytes. */
+  shaders_size: number;
 }
 
 /** What backing up every game did. */
@@ -219,7 +222,7 @@ export interface ScsWindow {
   queue: { running: boolean; items: { id: string; stage: string; done: number; total: number; failed: number }[] } | null;
 }
 export interface StorageItem {
-  kind: "game" | "leftover" | "build" | "installers" | "backups" | "shared";
+  kind: "game" | "leftover" | "build" | "installers" | "backups" | "shared" | "steamtools";
   name: string;
   /** Games: their launcher. */
   launcher: Src | "";
@@ -229,6 +232,8 @@ export interface StorageItem {
   /** Shaders compiled for an older graphics driver. */
   old_shaders: number;
   backups: number;
+  /** The game's own folder (0 when the prefix or another row counts it). */
+  install: number;
   /** All of it, each byte counted once. */
   bytes: number;
   /** The game whose row counts the prefix this one shares. */
@@ -339,7 +344,6 @@ export interface Overview {
   heroic_running: boolean;
   settings: Settings;
   xvfb: boolean;
-  sync_running: boolean;
   installing: boolean;
   /** MangoHud is on for every game (~/.config/environment.d, Goverlay's Global Enable). */
   mangohud_global: boolean;
@@ -349,6 +353,8 @@ export interface Overview {
   heroic_default: string | null;
   /** Launchers installed here (steam, heroic, lutris, faugus): only these are mentioned. */
   installed: string[];
+  /** Damaged files of Proton Manager's own, shown at the top of the window. */
+  problems: string[];
 }
 
 export interface LaunchChange {
@@ -397,6 +403,8 @@ export const api = {
   syncNow: (only: Target[] | null) => invoke<void>("sync_now", { only }),
   onSyncEvent: (f: (e: SyncEvent) => void): Promise<UnlistenFn> => listen<SyncEvent>("sync-event", (e) => f(e.payload)),
   onSyncDone: (f: (r: SyncResult | null) => void): Promise<UnlistenFn> => listen<SyncResult | null>("sync-done", (e) => f(e.payload)),
+  /** Something the screens show changed on disk (see watch.rs). */
+  onDiskChanged: (f: () => void): Promise<UnlistenFn> => listen("disk-changed", () => f()),
   setSteamDefault: (buildDir: string) => invoke<void>("set_steam_default", { buildDir }),
   setHeroicDefault: (buildDir: string) => invoke<void>("set_heroic_default", { buildDir }),
   setGlobalOption: (key: string, value: string | null, any: boolean) => invoke<number>("set_global_option", { key, value, any }),
@@ -414,7 +422,7 @@ export const api = {
   setLibraryPrefs: (prefs: LibPrefs) => invoke<void>("set_library_prefs", { prefs }),
   play: (src: Src, id: string) => invoke<void>("play", { src, id }),
   editLibraryGame: (id: string, edit: { name?: string; exe?: string; args?: string; cover?: string }) => invoke<void>("edit_library_game", { id, edit }),
-  removeLibraryGame: (id: string, deletePrefix: boolean, deleteBackups: boolean) => invoke<string[]>("remove_library_game", { id, deletePrefix, deleteBackups }),
+  removeLibraryGame: (id: string, del: { prefix: boolean; backups: boolean; files: boolean; shaders: boolean }) => invoke<string[]>("remove_library_game", { id, delete: del }),
   removalInfo: (id: string) => invoke<RemovalInfo>("removal_info", { id }),
   changesStamp: () => invoke<number>("changes_stamp"),
   createGamePrefix: (id: string) => invoke<void>("create_game_prefix", { id }),
@@ -471,7 +479,7 @@ export const api = {
   addToLauncher: (dir: string, launcher: string) => invoke<string>("add_to_launcher", { dir, launcher }),
   uninstallBuild: (dir: string) => invoke<void>("uninstall_build", { dir }),
   serviceStatus: () => invoke<ServiceStatus>("service_status"),
-  setupServices: (disableProtonplus: boolean) => invoke<string[]>("setup_services", { disableProtonplus }),
+  setupServices: () => invoke<string[]>("setup_services"),
   setUnit: (unit: string, on: boolean) => invoke<void>("set_unit", { unit, on }),
 };
 
@@ -524,15 +532,10 @@ export interface InstallEvent {
 export interface UpdateInfo { dir: string; source: string; current: string; newest: string; newest_name: string; rollback: boolean; variant: string; variant_change: boolean }
 
 export interface ServiceStatus {
-  installed: boolean;
-  packaged: boolean;
-  service_uses_app: boolean;
-  menu_entry: boolean;
-  units: { name: string; enabled: string; active: string }[];
-  protonplus_timer: boolean;
+  set_up: boolean;
+  units: { name: string; enabled: string; active: string; every: string }[];
 }
 
-export const mib = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
 
 /** Well-known variables offered as suggestions, besides every variable already used in your games and builds. */
 export const KNOWN_VARS = [
@@ -554,7 +557,6 @@ export interface AppUpdate {
   latest: string | null;
   /** Version pacman has installed (when installed from the package) */
   installed: string | null;
-  packaged: boolean;
   url: string;
 }
 

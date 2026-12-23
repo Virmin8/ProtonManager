@@ -125,7 +125,7 @@
     </ul>
   {/if}
   {#if builds.some((b) => b.installed.latest)}
-    <p>This is an automatically updated Latest build. Removing it also stops its updates.</p>
+    <p>This is a Latest build. Removing it stops its updates.</p>
   {/if}
 
   {#if mustMove}
@@ -141,7 +141,7 @@
           {#each choices as c (c.key)}<option value={c.key}>{c.label}</option>{/each}
         </select>
       </label>
-      <p class="small muted">Their prefixes are then updated for the new build.</p>
+      <p class="small muted">Their prefixes are updated automatically.</p>
     {:else}
       <p class="err">No other build is installed for {needSteam && needHeroic ? "both Steam and Heroic" : needHeroic ? "Heroic" : "Steam"}. Install one first.</p>
     {/if}

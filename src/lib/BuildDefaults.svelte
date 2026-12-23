@@ -70,7 +70,7 @@
     if (!gs.length) return;
     const ok = await app.confirm(
       `Clear ${k} from ${gs.length} game${gs.length === 1 ? "" : "s"}?`,
-      `They will use this build's default instead. Games: ${gs.map((g) => g.name).join(", ")}.`,
+      `They will use the build default. Games: ${gs.map((g) => g.name).join(", ")}.`,
       "Clear",
     );
     if (!ok) return;
@@ -89,7 +89,7 @@
 </script>
 
 {#if !b}
-  <div class="page"><div class="card pad muted">This Proton build is no longer installed. <button class="btn sm" onclick={() => (app.view = { name: "builds" })}>Back</button></div></div>
+  <div class="page"><div class="card pad muted">This Proton build is not installed. <button class="btn sm" onclick={() => (app.view = { name: "builds" })}>Back</button></div></div>
 {:else}
   <div class="page">
     <div class="row">
@@ -109,7 +109,7 @@
           <div class="card-head">
             <div>
               <h2 id="mine-h">Defaults for this build</h2>
-              <div class="small muted">Every game using this build receives these unless the game sets its own. They are stored in user_settings.py and restored after each update.</div>
+              <div class="small muted">Apply to every game on this build unless a game sets its own. Kept across updates.</div>
             </div>
           </div>
           {#if fromFileOnly}
@@ -141,7 +141,7 @@
                     <td><button class="btn sm" onclick={() => setDraft(k, null)}>Remove</button></td>
                   </tr>
                 {:else}
-                  <tr><td colspan="4" class="muted" style="height:56px">No defaults set. Add one below or override a built-in default.</td></tr>
+                  <tr><td colspan="4" class="muted" style="height:56px">No defaults set.</td></tr>
                 {/each}
               </tbody>
             </table>
@@ -158,7 +158,7 @@
           <div class="card-head">
             <div>
               <h2 id="bi-h">Built into this build</h2>
-              <div class="small muted">Read from its Proton scripts. A game or the defaults above can override any of these.</div>
+              <div class="small muted">Defined by the build. Games and the defaults above can override them.</div>
             </div>
           </div>
           <div class="scroll-x">
@@ -206,7 +206,7 @@
         {#if twins.length > 1}
           <section class="card pad col">
             <h2>Shared name</h2>
-            <div class="small muted">Steam's and Heroic's folders both have a “{b.name}”. Defaults are saved to both, and the game counts include both.</div>
+            <div class="small muted">Installed for both Steam and Heroic. Defaults apply to both copies.</div>
           </section>
         {/if}
       </aside>

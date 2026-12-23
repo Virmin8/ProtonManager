@@ -28,7 +28,7 @@
           <div><div class="atext">{l.text}</div><div class="small muted">{time(l.at)}</div></div>
         </div>
       {:else}
-        <div class="small muted">Changes and prefix updates appear here.</div>
+        <div class="small muted">Changes and prefix updates are listed here.</div>
       {/each}
     </div>
   </aside>

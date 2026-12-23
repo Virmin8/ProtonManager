@@ -1,6 +1,6 @@
 {
   "name": "proton-manager",
-  "version": "1.8.9",
+  "version": "1.9.0",
   "description": "",
   "type": "module",
   "scripts": {
@@ -10,6 +10,8 @@
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+    "test": "vitest run",
+    "version:set": "node scripts/version.mjs",
     "tauri": "tauri"
   },
   "license": "MIT",
@@ -28,6 +30,7 @@
     "svelte": "^5.56.3",
     "svelte-check": "^4.6.0",
     "typescript": "~6.0.3",
-    "vite": "^8.0.16"
+    "vite": "^8.0.16",
+    "vitest": "^5.1.2"
   }
 }

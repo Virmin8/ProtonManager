@@ -179,7 +179,7 @@ pub fn running() -> bool {
 
 fn refuse_if_running(ctx: &Ctx) -> Result<()> {
     if ctx.check_running && running() {
-        bail!("Steam is running. Close it first: Steam writes its own copy of its settings back when it exits.");
+        bail!("Steam is running. Close it first, or it will overwrite the change.");
     }
     Ok(())
 }

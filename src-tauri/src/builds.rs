@@ -1,14 +1,14 @@
-//! Installed Proton builds: where they are, their version, the defaults built into them, your own
-//! defaults (user_settings.py), and the Proton-Wineland fix for SCSKiller.
+//! Installed Proton builds: where they are, their version, the defaults built into them, the options
+//! their scripts read, and your own defaults (user_settings.py).
 
 use crate::ctx::{Ctx, Settings, read_lossy, subdirs, write_atomic};
 use anyhow::{Result, bail};
 use regex::Regex;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Build {
@@ -84,21 +84,53 @@ pub fn list(ctx: &Ctx) -> Vec<Build> {
 static SETDEFAULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"setdefault\(\s*"([A-Z][A-Z0-9_]*)"\s*,\s*"([^"]*)"\s*\)"#).unwrap());
 static DEBUGISH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"LOG|DEBUG|TRACE|^WINEDEBUG$|^GST_").unwrap());
 
+/// Scans by build folder, with a stamp of the files they read.
+type ScanCache<T> = Mutex<HashMap<PathBuf, (u64, T)>>;
+
+/// A scan of a build's scripts, kept until one of the files changes: every refresh reads every
+/// build, and the scripts only change when the build is updated.
+fn cached<T: Clone>(cache: &ScanCache<T>, dir: &Path, files: &[PathBuf], scan: impl FnOnce() -> T) -> T {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for f in files {
+        let m = fs::metadata(f).ok();
+        f.hash(&mut h);
+        m.as_ref().and_then(|m| m.modified().ok()).hash(&mut h);
+        m.map(|m| m.len()).hash(&mut h);
+    }
+    let stamp = h.finish();
+    if let Some((s, v)) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(dir)
+        && *s == stamp
+    {
+        return v.clone();
+    }
+    let v = scan();
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf(), (stamp, v.clone()));
+    v
+}
+
+static DEFAULTS: LazyLock<ScanCache<Vec<BuiltinDefault>>> = LazyLock::new(Default::default);
+static OPTIONS: LazyLock<ScanCache<Vec<BuildOption>>> = LazyLock::new(Default::default);
+
 /// Variables the build sets itself unless something else has (a static scan of its Python files).
 pub fn builtin_defaults(dir: &Path) -> Vec<BuiltinDefault> {
-    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut files = vec![dir.join("proton")];
     if let Ok(rd) = fs::read_dir(dir) {
         let mut py: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x == "py").unwrap_or(false)).collect();
         py.sort();
         files.extend(py.into_iter().filter(|p| !p.ends_with("user_settings.py")));
     }
+    cached(&DEFAULTS, dir, &files, || scan_defaults(&files))
+}
+
+fn scan_defaults(files: &[PathBuf]) -> Vec<BuiltinDefault> {
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for f in files {
-        let Some(text) = read_lossy(&f) else { continue };
+        let Some(text) = read_lossy(f) else { continue };
         for c in SETDEFAULT.captures_iter(&text) {
             let (k, v) = (c[1].to_string(), c[2].to_string());
             if k == "STEAM_COMPAT_CLIENT_INSTALL_PATH" {
-                continue; // our own Wineland patch
+                continue; // set empty for Steam's own use, not an option
             }
             let vals = found.entry(k).or_default();
             if !vals.contains(&v) {
@@ -200,9 +232,14 @@ pub(crate) fn script_files(dir: &Path) -> Vec<PathBuf> {
 
 /// Every environment variable the build's scripts look at that you could set yourself.
 pub fn options(dir: &Path) -> Vec<BuildOption> {
+    let files = script_files(dir);
+    cached(&OPTIONS, dir, &files, || scan_options(&files))
+}
+
+fn scan_options(files: &[PathBuf]) -> Vec<BuildOption> {
     let mut found: BTreeMap<String, (bool, bool, bool)> = BTreeMap::new(); // read, toggle, assigned
-    for f in script_files(dir) {
-        let Some(text) = read_lossy(&f) else { continue };
+    for f in files {
+        let Some(text) = read_lossy(f) else { continue };
         for c in READS.captures_iter(&text) {
             let (key, toggle, assign) = if let Some(m) = c.name("t") {
                 (m.as_str(), true, false)
@@ -387,7 +424,7 @@ pub fn sync_proton_ini(ctx: &Ctx, settings: &mut Settings) -> Result<bool> {
     }
     for v in want.values() {
         if v.contains(['\n', '\r', '\0']) {
-            bail!("a value containing a line break cannot be written to Proton's config.ini");
+            bail!("values cannot contain line breaks");
         }
     }
     let have = proton_ini_global(&text);
@@ -465,9 +502,19 @@ pub fn sync_proton_ini(ctx: &Ctx, settings: &mut Settings) -> Result<bool> {
     Ok(changed)
 }
 
-/// Put back every build's user_settings.py (after updates, installs and option changes).
-pub fn reapply_defaults(ctx: &Ctx, settings: &Settings) -> Vec<String> {
-    let mut s = settings.clone();
+/// Put back every build's user_settings.py and Proton's config.ini (after updates, installs and
+/// option changes). Nothing is written when the settings cannot be read, or are missing while builds
+/// still hold options Proton Manager wrote: acting on the defaults would remove them from every build.
+pub fn reapply_defaults(ctx: &Ctx) -> Vec<String> {
+    let _l = crate::ctx::settings_lock();
+    let mut s = match Settings::try_load(ctx) {
+        Ok(s) => s,
+        Err(e) => return vec![format!("Build options left unchanged: {e:#}")],
+    };
+    let ours = |b: &Build| read_lossy(&b.dir.join("user_settings.py")).is_some_and(|t| t.starts_with(OURS));
+    if !Settings::exists(ctx) && list(ctx).iter().any(ours) {
+        return vec![format!("Build options left unchanged: {} is missing", ctx.settings_path().display())];
+    }
     let mut log = Vec::new();
     match sync_proton_ini(ctx, &mut s) {
         Ok(true) => log.push(format!("wrote the All games options to {}", proton_ini_path(ctx).display())),

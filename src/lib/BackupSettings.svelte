@@ -2,21 +2,23 @@
   // Settings: back up every game's prefix on a schedule (a systemd user timer, so it runs with
   // Proton Manager closed too), into a folder you pick, keeping the newest few; or all at once now.
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
-  import { revealItemInDir } from "@tauri-apps/plugin-opener";
-  import { api, bytes, type BackupSettings } from "./api";
-  import { app } from "./state.svelte";
+  import { api, type BackupSettings } from "./api";
+  import { bytes, dateTime as when } from "./format";
+  import { app, same } from "./state.svelte";
 
   let s = $state<BackupSettings | null>(null);
   let saving = $state(false);
 
   async function load() {
     try {
-      s = await api.backupSettings();
+      const next = await api.backupSettings();
+      if (!same(s, next)) s = next;
     } catch (e) {
       app.fail(e);
     }
   }
-  // Loaded when shown, and again after any backups were made (here, from a game, or a scheduled run).
+  // Loaded when shown, and read again after backups were made (here, from a game) and when files
+  // change on disk (a scheduled run); the screen only redraws when something is different.
   $effect(() => {
     void app.backupsChanged;
     void app.stamp;
@@ -34,7 +36,7 @@
     try {
       await api.setBackupSettings(next.schedule, next.keep, next.location);
       if (ch.schedule !== undefined) app.note(next.schedule === "off" ? "Scheduled prefix backups are disabled" : `Prefix backups scheduled: ${SCHEDULES[next.schedule].toLowerCase()}`, "ok");
-      if (ch.location !== undefined) app.note(next.location ? `Scheduled backups are now saved to ${next.location}` : "Scheduled backups are now saved alongside the prefixes", "ok");
+      if (ch.location !== undefined) app.note(next.location ? `Scheduled backups are saved to ${next.location}` : "Scheduled backups are saved next to the prefixes", "ok");
     } catch (e) {
       app.fail(e);
     } finally {
@@ -48,7 +50,6 @@
     if (typeof dir === "string") await save({ location: dir });
   }
 
-  const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   const lastRun = $derived.by(() => {
     const r = s?.last_run;
     if (!r) return "";
@@ -67,20 +68,20 @@
     <header class="sec-head">
       <div class="col" style="gap:4px">
         <h2 id="bk-h">Prefix backups</h2>
-        <p class="small muted">Backs up the {games === 1 ? "game's prefix" : `prefixes of ${games} games`}, one file per game, so a prefix can be restored from the game's settings if an update or a mod breaks it. Games that have not changed since their last backup are skipped.</p>
+        <p class="small muted">Backs up the prefixes of Proton Manager games so they can be restored if an update or mod breaks a game. Unchanged prefixes are skipped.</p>
       </div>
     </header>
     <label class="sec-row">
       <span class="txt">
         <span class="lbl">Back up automatically</span>
-        <span class="small muted">{s.schedule === "off" ? "Runs in the background, even when Proton Manager is closed." : s.next_run && s.next_run !== "n/a" ? `Next: ${s.next_run}` : "Runs in the background, even when Proton Manager is closed."}</span>
+        <span class="small muted">{s.schedule !== "off" && s.next_run && s.next_run !== "n/a" ? `Next: ${s.next_run}` : "Runs even when Proton Manager is closed."}</span>
       </span>
       <select class="field" value={s.schedule} disabled={saving} onchange={(e) => save({ schedule: e.currentTarget.value })}>
         {#each Object.entries(SCHEDULES) as [v, l] (v)}<option value={v}>{l}</option>{/each}
       </select>
     </label>
     <label class="sec-row">
-      <span class="txt"><span class="lbl">Backups to keep per game</span><span class="small muted">The newest are kept and older scheduled backups are deleted. Backups made manually from a game's settings are never deleted.</span></span>
+      <span class="txt"><span class="lbl">Backups to keep per game</span><span class="small muted">Older scheduled backups are deleted. Manual backups are always kept.</span></span>
       <select class="field" value={s.keep} disabled={saving} onchange={(e) => save({ keep: Number(e.currentTarget.value) })}>
         {#each KEEPS as k (k)}<option value={k}>{k}</option>{/each}
         {#if !KEEPS.includes(s.keep)}<option value={s.keep}>{s.keep}</option>{/if}
@@ -90,12 +91,12 @@
       <span class="txt">
         <span class="lbl">Backup location</span>
         <span class="small muted mono path">{s.folder}</span>
-        <span class="small muted">{s.location ? "Another drive can be used. If it is not connected when a backup is due, that backup is skipped." : "Alongside the prefixes. Choose a folder on another drive to protect backups against a drive failure."}</span>
+        <span class="small muted">{s.location ? "Backups are skipped while this drive is disconnected." : "Next to the prefixes. A folder on another drive protects against drive failure."}</span>
       </span>
       <span class="btns">
         <button class="btn sm" disabled={saving} onclick={pickLocation}>Choose…</button>
         {#if s.location}<button class="btn sm ghost" disabled={saving} onclick={() => save({ location: "" })}>Alongside prefixes</button>{/if}
-        <button class="btn sm ghost" onclick={() => revealItemInDir(s!.folder).catch(() => app.fail("No backups in this location"))}>Show</button>
+        <button class="btn sm ghost" onclick={() => app.showInFolder(s!.folder)}>Show</button>
       </span>
     </div>
     <div class="sec-row">
@@ -105,7 +106,7 @@
           <span class="small">{p.total ? `Backing up ${Math.min(p.done + 1, p.total)} of ${p.total}${p.name ? `: ${p.name}` : ""}…` : "Starting…"}</span>
           {#if p.total}<progress max={p.total} value={p.done}></progress>{/if}
         {:else}
-          <span class="small muted">{lastRun || "Saves to the backup location, as a scheduled run does. Running games are skipped."}</span>
+          <span class="small muted">{lastRun || "Backs up every game now. Running games are skipped."}</span>
         {/if}
       </span>
       {#if p}

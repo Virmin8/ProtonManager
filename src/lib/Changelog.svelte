@@ -2,6 +2,7 @@
   // A release's notes in a dialog in the app, rendered from GitHub's markdown.
   import type { ReleaseInfo } from "./api";
   import { markdown } from "./markdown";
+  import { date } from "./format";
 
   let { release, title, onclose }: { release: ReleaseInfo | null; title: string; onclose: () => void } = $props();
   let dialog = $state<HTMLDialogElement>();
@@ -12,7 +13,6 @@
     if (!release && dialog?.open) dialog.close();
   });
 
-  const date = (s: string) => (s ? new Date(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 </script>
 
 <dialog bind:this={dialog} oncancel={(e) => { e.preventDefault(); onclose(); }} onclose={onclose} aria-labelledby="cl-h">

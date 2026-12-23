@@ -4,7 +4,7 @@ mod common;
 use common::mock;
 use proton_manager_lib::ctx::Settings;
 use proton_manager_lib::games::{self, LaunchChange, Target};
-use proton_manager_lib::{builds, heroic, services, steam, sync, vdf};
+use proton_manager_lib::{builds, heroic, steam, sync, vdf};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
@@ -186,10 +186,10 @@ fn build_defaults() {
     s.build_defaults.insert(wl.name.clone(), vars.clone());
     s.save(&m.ctx).unwrap();
     fs::remove_file(wl.dir.join("user_settings.py")).unwrap();
-    let log = builds::reapply_defaults(&m.ctx, &s);
+    let log = builds::reapply_defaults(&m.ctx);
     assert_eq!(log.len(), 2, "Steam's and Heroic's Wineland folders share the name: {log:?}");
     assert_eq!(builds::user_settings(&wl.dir).unwrap(), vars);
-    assert!(builds::reapply_defaults(&m.ctx, &s).is_empty(), "no rewrite when already there");
+    assert!(builds::reapply_defaults(&m.ctx).is_empty(), "no rewrite when already there");
     builds::write_user_settings(&wl.dir, &BTreeMap::new()).unwrap();
     assert!(!wl.dir.join("user_settings.py").exists());
 }
@@ -282,38 +282,6 @@ fn global_mangohud_off() {
 }
 
 #[test]
-fn moves_to_the_package() {
-    let m = mock();
-    let units = m.home.join(".config/systemd/user");
-    fs::create_dir_all(&units).unwrap();
-    let old_svc = "[Service]\nExecStart=%h/.local/bin/proton-manager --sync\n";
-    fs::write(units.join("proton-prefix-sync.service"), old_svc).unwrap();
-    for p in [".local/bin/proton-manager", ".local/share/applications/proton-manager.desktop"] {
-        let p = m.home.join(p);
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::write(p, "old").unwrap();
-    }
-    // no package yet: nothing happens
-    assert!(services::adopt_package(&m.ctx).is_empty());
-    assert!(m.home.join(".local/bin/proton-manager").exists());
-
-    fs::create_dir_all(m.ctx.package_bin.parent().unwrap()).unwrap();
-    fs::write(&m.ctx.package_bin, "new").unwrap();
-    let log = services::adopt_package(&m.ctx);
-    assert!(!log.is_empty());
-    let pkg = m.ctx.package_bin.display().to_string();
-    let svc = fs::read_to_string(units.join("proton-prefix-sync.service")).unwrap();
-    assert!(svc.contains(&format!("ExecStart={pkg} --sync")), "{svc}");
-    let upd = fs::read_to_string(units.join("proton-manager-update.service")).unwrap();
-    assert!(upd.contains(&format!("ExecStart={pkg} --update-builds")));
-    assert!(!m.home.join(".local/bin/proton-manager").exists());
-    assert!(!m.home.join(".local/share/applications/proton-manager.desktop").exists());
-    // second run: nothing left to do
-    assert!(services::adopt_package(&m.ctx).is_empty());
-    assert!(!services::never_set_up(&m.ctx));
-}
-
-#[test]
 fn global_options() {
     let m = mock();
     let bl = builds::list(&m.ctx);
@@ -330,7 +298,7 @@ fn global_options() {
     // a hand-made file on the other build is kept, as that build's own defaults
     fs::write(other.dir.join("user_settings.py"), "user_settings = {\n    \"MY_OWN\": \"x\",\n}\n").unwrap();
     s.save(&m.ctx).unwrap();
-    builds::reapply_defaults(&m.ctx, &s);
+    builds::reapply_defaults(&m.ctx);
 
     let wl_vars = builds::user_settings(&wl.dir).unwrap();
     assert_eq!(wl_vars.get("PROTON_TEST_OPT").map(String::as_str), Some("1"));
@@ -344,13 +312,15 @@ fn global_options() {
     // a build's own default wins over the global value
     let mut s = Settings::load(&m.ctx);
     s.build_defaults.insert(wl.name.clone(), [("DXVK_TEST_ANY".to_string(), "9".to_string())].into());
-    builds::reapply_defaults(&m.ctx, &s);
+    s.save(&m.ctx).unwrap();
+    builds::reapply_defaults(&m.ctx);
     assert_eq!(builds::user_settings(&wl.dir).unwrap().get("DXVK_TEST_ANY").map(String::as_str), Some("9"));
 
     // turned off everywhere: files only Proton Manager wrote go away
     s.global_options.clear();
     s.build_defaults.clear();
-    builds::reapply_defaults(&m.ctx, &s);
+    s.save(&m.ctx).unwrap();
+    builds::reapply_defaults(&m.ctx);
     assert!(!wl.dir.join("user_settings.py").exists());
     assert!(!other.dir.join("user_settings.py").exists());
 }
@@ -382,22 +352,21 @@ fn proton_config_ini() {
     let ini = builds::proton_ini_path(&m.ctx);
 
     // none on, no file: nothing written
-    let s = Settings::load(&m.ctx);
-    builds::reapply_defaults(&m.ctx, &s);
+    builds::reapply_defaults(&m.ctx);
     assert!(!ini.exists());
 
     // on: a new file with just [global]
     let mut s = Settings::load(&m.ctx);
     s.global_options.insert("PROTON_RADV".into(), proton_manager_lib::ctx::GlobalOption { value: "1".into(), any: false });
     s.save(&m.ctx).unwrap();
-    builds::reapply_defaults(&m.ctx, &s);
+    builds::reapply_defaults(&m.ctx);
     assert_eq!(fs::read_to_string(&ini).unwrap(), "[global]\nPROTON_RADV = 1\n");
 
     // off: the file was only ours, so it goes
     let mut s = Settings::load(&m.ctx);
     s.global_options.clear();
     s.save(&m.ctx).unwrap();
-    builds::reapply_defaults(&m.ctx, &s);
+    builds::reapply_defaults(&m.ctx);
     assert!(!ini.exists());
 
     // a file of the user's: their values and sections are kept, ours added into [global]
@@ -406,7 +375,7 @@ fn proton_config_ini() {
     s.global_options.insert("PROTON_RADV".into(), proton_manager_lib::ctx::GlobalOption { value: "1".into(), any: false });
     s.global_options.insert("DXVK_TEST_ANY".into(), proton_manager_lib::ctx::GlobalOption { value: "2".into(), any: true });
     s.save(&m.ctx).unwrap();
-    builds::reapply_defaults(&m.ctx, &s);
+    builds::reapply_defaults(&m.ctx);
     let text = fs::read_to_string(&ini).unwrap();
     assert_eq!(text, "# mine\n[global]\nDXVK_HUD = fps\nDXVK_TEST_ANY = 2\nPROTON_RADV = 1\n\n[steam:123]\nPROTON_LOG = 1\n");
     let g = builds::proton_ini_global(&text);
@@ -418,7 +387,38 @@ fn proton_config_ini() {
     let mut s = Settings::load(&m.ctx);
     s.global_options.clear();
     s.save(&m.ctx).unwrap();
-    builds::reapply_defaults(&m.ctx, &s);
+    builds::reapply_defaults(&m.ctx);
     assert_eq!(fs::read_to_string(&ini).unwrap(), "# mine\n[global]\nDXVK_HUD = fps\nDXVK_TEST_ANY = 5\n\n[steam:123]\nPROTON_LOG = 1\n");
     assert!(Settings::load(&m.ctx).proton_ini.is_empty());
+}
+
+#[test]
+fn lost_or_damaged_settings_leave_the_builds_alone() {
+    let m = mock();
+    let wl = builds::list(&m.ctx).into_iter().find(|b| b.name == "Proton-Wineland Latest" && b.location == "steam").unwrap();
+    let mut s = Settings::load(&m.ctx);
+    s.build_defaults.insert(wl.name.clone(), [("MY_OWN".to_string(), "1".to_string())].into());
+    s.save(&m.ctx).unwrap();
+    builds::reapply_defaults(&m.ctx);
+    let has = || builds::user_settings(&wl.dir).is_some_and(|v| v.contains_key("MY_OWN"));
+    assert!(has());
+
+    // damaged: nothing is written into the builds, and saving keeps the damaged file beside
+    let path = m.ctx.settings_path();
+    fs::write(&path, "{ not json").unwrap();
+    assert!(Settings::try_load(&m.ctx).is_err());
+    let log = builds::reapply_defaults(&m.ctx);
+    assert!(log.len() == 1 && log[0].contains("left unchanged"), "{log:?}");
+    assert!(has());
+    Settings::default().save(&m.ctx).unwrap();
+    let kept: Vec<_> =
+        fs::read_dir(path.parent().unwrap()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("settings.json.damaged-")).collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(fs::read_to_string(kept[0].path()).unwrap(), "{ not json");
+
+    // missing while builds hold options Proton Manager wrote: left alone too
+    fs::remove_file(&path).unwrap();
+    let log = builds::reapply_defaults(&m.ctx);
+    assert!(log.len() == 1 && log[0].contains("is missing"), "{log:?}");
+    assert!(has());
 }

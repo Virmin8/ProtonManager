@@ -486,7 +486,7 @@ pub fn scskiller_status(ctx: &Ctx, games: &[crate::games::Game]) -> std::collect
         // update) still count as compiled there
         if status.state == "compiled" && crate::shadercache::has_current_set(ctx, g, &mesa) == Some(false) {
             status.state = "ready".into();
-            status.reason = "the compiled shaders were removed. SCSKiller doesn't notice: compile the game again there".into();
+            status.reason = "the compiled shaders were removed. Compile the game again".into();
         }
         if keys.iter().any(|k| busy.contains(&k.replace(':', "_"))) {
             status.state = "compiling".into();

@@ -20,7 +20,6 @@ pub struct AppUpdate {
     pub latest: Option<String>,
     /// The version pacman has installed, when installed from the package.
     pub installed: Option<String>,
-    pub packaged: bool,
     /// The release page.
     pub url: String,
 }
@@ -93,7 +92,6 @@ pub fn check(ctx: &Ctx, force: bool) -> AppUpdate {
         current: VERSION.into(),
         latest: latest(ctx, force),
         installed: installed_package_version(Path::new("/var/lib/pacman/local")),
-        packaged: crate::services::packaged(ctx),
         url: format!("https://github.com/{REPO}/releases/latest"),
     }
 }
@@ -114,7 +112,7 @@ mod tests {
     #[test]
     fn pacman_db() {
         let d = tempfile::tempdir().unwrap();
-        for n in ["proton-manager-git-r12.abc-1", "proton-manager-1.2.0-1", "protonplus-0.5-1"] {
+        for n in ["proton-manager-git-r12.abc-1", "proton-manager-1.2.0-1", "otherpkg-0.5-1"] {
             fs::create_dir(d.path().join(n)).unwrap();
         }
         assert_eq!(installed_package_version(d.path()).as_deref(), Some("1.2.0"));

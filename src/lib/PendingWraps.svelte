@@ -18,6 +18,4 @@
 {/if}
 
 <style>
-  .waitbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; background: var(--warn-soft); border-bottom: 1px solid var(--warn-edge); color: var(--warn); font-size: 13px; }
-  .waitbar.card { border: 1px solid var(--warn-edge); border-radius: 10px; margin-bottom: 12px; }
 </style>

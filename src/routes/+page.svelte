@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, newer, type AppUpdate, onChanged } from "$lib/api";
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { app } from "$lib/state.svelte";
   import Games from "$lib/Games.svelte";
   import Library from "$lib/Library.svelte";
@@ -42,6 +41,7 @@
     });
     app.checkUpdates(false);
     checkApp();
+    const idle = () => !app.busy && !app.syncing;
     const offs = [
       api.onInstall((e) => app.onInstall(e)),
       api.onGameStarted(() => void app.loadLibrary()),
@@ -53,6 +53,7 @@
       api.onTrayError((m) => app.fail(m)),
       api.onBackupProgress((p) => app.onBackupProgress(p)),
       api.onSyncEvent((e) => app.onSyncEvent(e)),
+      api.onDiskChanged(() => { if (idle()) void app.checkChanged(); }),
       api.onSyncDone((r) => {
         app.syncing = false;
         if (r) {
@@ -60,24 +61,29 @@
           if (r.done.length) parts.push(`${r.done.length} updated`);
           if (r.failed.length) parts.push(`${r.failed.length} failed`);
           if (r.skipped.length) parts.push(`${r.skipped.length} skipped`);
-          app.flash(parts.length ? `Prefix sync: ${parts.join(", ")}` : "All prefixes were already up to date", r.failed.length ? "bad" : "ok");
+          app.flash(parts.length ? `Prefix updates: ${parts.join(", ")}` : "All prefixes are up to date", r.failed.length ? "bad" : "ok");
         }
         app.refresh().then(() => (app.live = {}));
       }),
     ];
-    const onFocus = () => { if (!app.busy && !app.syncing) app.refresh(); };
+    // back in the window: refresh if anything changed on disk meanwhile
+    const onFocus = () => { if (idle()) void app.checkChanged(); };
     window.addEventListener("focus", onFocus);
-    // pick up changes made in the background (hourly build updates, prefix syncs from the service)
-    // the GitHub check is cached for 6 hours; this mostly notices pacman having installed a new version
-    const tick = setInterval(() => { if (!document.hidden) { onFocus(); checkApp(); } }, 60_000);
+    // what the change check can't see (Steam starting or closing, prefixes updated by the background
+    // service) every minute; nothing redraws when nothing changed. The app's own update check is cached.
+    const tick = setInterval(() => { if (!document.hidden) { if (idle()) void app.refresh(); checkApp(); } }, 60_000);
     // Whatever changes something brings every screen up to date straight away; changes made outside
-    // (in Steam or Heroic, by the background service, from the tray) are noticed within seconds.
+    // (in Steam or Heroic, by the background service, from the tray) arrive as disk-changed. The
+    // check every 30 seconds covers anything the file watcher could not see.
     onChanged(() => app.refreshSoon());
-    const watch = setInterval(() => { if (!document.hidden && !app.busy && !app.syncing) void app.checkChanged(); }, 3000);
+    const watch = setInterval(() => { if (!document.hidden && idle()) void app.checkChanged(); }, 30_000);
+    // SCSKiller's verdicts (a compile starting or finishing, a driver update) every 10 seconds
+    const scs = setInterval(() => { if (!document.hidden && app.scsOn) app.checkScs(); }, 10_000);
     return () => {
       window.removeEventListener("focus", onFocus);
       clearInterval(tick);
       clearInterval(watch);
+      clearInterval(scs);
       offs.forEach((p) => p.then((off) => off()));
     };
   });
@@ -145,9 +151,9 @@
 
     <div class="status">
       {#if installedNewer}
-        <button class="pill ok as-btn wide" title="A system update installed {installedNewer}. Restart to use it." onclick={() => api.restartApp().catch((e) => app.fail(e))}><span class="btxt">{installedNewer} installed · Restart</span><span class="cshort" aria-hidden="true">New</span></button>
+        <button class="pill ok as-btn wide" title="Version {installedNewer} is installed. Restart to use it." onclick={() => api.restartApp().catch((e) => app.fail(e))}><span class="btxt">{installedNewer} installed · Restart</span><span class="cshort" aria-hidden="true">New</span></button>
       {:else if releaseNewer && appUp}
-        <button class="pill info as-btn wide" title={`Proton Manager ${releaseNewer} is available. ` + (appUp.packaged ? "It will be installed with the next system update (sudo pacman -Syu). Click to view the release notes." : "Click to view the release notes and download")} onclick={() => appUp && openUrl(appUp.url)}><span class="btxt">Proton Manager {releaseNewer} available</span><span class="cshort" aria-hidden="true">New</span></button>
+        <button class="pill info as-btn wide" title={`Proton Manager ${releaseNewer} is available. It is installed with the next system update. Select for release notes.`} onclick={() => appUp && app.openLink(appUp.url)}><span class="btxt">Proton Manager {releaseNewer} available</span><span class="cshort" aria-hidden="true">New</span></button>
       {/if}
       {#if app.syncing}
         {@const t = `Updating prefixes${app.syncOf ? ` ${Math.min(app.syncDone + 1, app.syncOf)} of ${app.syncOf}` : "…"}`}
@@ -168,18 +174,18 @@
         {#if app.scsWin.connected && app.scsQueue}
           {@const q = app.scsQueue}
           {@const what = q.current ? `${q.current}: ${q.stage === "Warming" && q.percent !== null ? `${q.percent}%` : q.stage.toLowerCase()}` : q.running ? "starting" : "waiting (queue stopped)"}
-          <button class="btn wide prog" style={`--p: ${q.total ? ((q.finished + (q.percent ?? 0) / 100) / q.total) * 100 : 0}%`} title={`SCSKiller is compiling: game ${Math.min(q.finished + 1, q.total)} of ${q.total}. ${what}. Click to stop the queue (the game compiling finishes cleanly).`} onclick={() => app.stopScsQueue()}>
+          <button class="btn wide prog" style={`--p: ${q.total ? ((q.finished + (q.percent ?? 0) / 100) / q.total) * 100 : 0}%`} title={`Compiling game ${Math.min(q.finished + 1, q.total)} of ${q.total}: ${what}. Click to stop.`} onclick={() => app.stopScsQueue()}>
             <svg class="bico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5" /></svg>
             <span class="btxt">Compiling {Math.min(q.finished + 1, q.total)}/{q.total}{q.percent !== null ? ` · ${q.percent}%` : ""}</span>
           </button>
           {#if !compact}{@const name = q.current ?? (q.running ? "Starting" : "Queue stopped")}<span class="stline dim scsnow" title={name}>{name}</span>{/if}
         {:else if app.scsWin.connected}
-          <button class="btn wide" title={compact ? "Compile all shaders in SCSKiller" : "Send every game to SCSKiller's compile queue, already compiled ones too"} onclick={() => app.compileAll()}>
+          <button class="btn wide" title={compact ? "Compile all shaders in SCSKiller" : "Add all games to SCSKiller's compile queue"} onclick={() => app.compileAll()}>
             <svg class="bico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
             <span class="btxt">Compile all shaders</span>
           </button>
         {:else}
-          <button class="btn sm ghost wide" disabled={app.scsStarting || !app.scsWin.has_hook} title={!app.scsWin.has_hook ? "Proton Manager's add-on for SCSKiller is missing: reinstall Proton Manager" : app.scsWin.running ? "SCSKiller runs without Proton Manager's add-on, so Proton Manager can't send it games to compile. Restart it with the add-on (not while it compiles)." : "Start SCSKiller in the tray with Proton Manager's add-on"} onclick={() => app.startScskiller()}>
+          <button class="btn sm ghost wide" disabled={app.scsStarting || !app.scsWin.has_hook} title={!app.scsWin.has_hook ? "The SCSKiller add-on is missing. Reinstall Proton Manager." : app.scsWin.running ? "SCSKiller is running without the add-on required for compiling from Proton Manager." : "Start SCSKiller with the add-on"} onclick={() => app.startScskiller()}>
             <span class="btxt">{app.scsStarting ? "Starting SCSKiller…" : app.scsWin.running ? "Restart SCSKiller with add-on" : "Start SCSKiller"}</span>
           </button>
         {/if}
@@ -200,6 +206,7 @@
   </nav>
 
   <main>
+    {#each app.ov?.problems ?? [] as p (p)}<div class="waitbar card problem" role="alert">{p}</div>{/each}
     {#if app.view.name === "library"}
       <Library />
     {:else if app.view.name === "games"}
@@ -315,4 +322,5 @@
   .toast .btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
   .as-btn { border: 0; cursor: pointer; }
   .busy { position: fixed; top: 16px; right: 24px; padding: 6px 12px; border-radius: 8px; background: var(--toast); color: #fff; font-size: 12px; z-index: 20; }
+  .problem { margin: 16px 28px 0; }
 </style>

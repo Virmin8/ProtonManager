@@ -197,10 +197,10 @@ pub fn set_str(text: &str, path: &[&str], value: &str) -> Result<String> {
     // deepest existing prefix
     let mut depth = 0;
     let mut cur: Option<&Entry> = None;
-    for i in 0..path.len() {
+    for (i, part) in path.iter().enumerate() {
         let next = match cur {
-            None => top.iter().find(|e| e.key.eq_ignore_ascii_case(path[i])),
-            Some(e) => e.get(path[i]),
+            None => top.iter().find(|e| e.key.eq_ignore_ascii_case(part)),
+            Some(e) => e.get(part),
         };
         match next {
             Some(n) => {

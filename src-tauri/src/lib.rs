@@ -8,6 +8,7 @@ pub mod launch;
 pub mod launched;
 pub mod launchers;
 pub mod library;
+mod moved;
 pub mod notes;
 pub mod others;
 pub mod protondb;
@@ -22,6 +23,12 @@ pub mod system;
 pub mod upgrades;
 pub mod upscalers;
 pub mod vdf;
+mod watch;
+
+mod cli;
+mod tray;
+pub use cli::run_cli;
+use tray::{TRAY, refresh_tray, set_tray, show_window, tray_supported};
 
 use ctx::{Ctx, Settings};
 use games::{Game, LaunchChange, Target};
@@ -65,7 +72,6 @@ pub struct Overview {
     pub heroic_running: bool,
     pub settings: Settings,
     pub xvfb: bool,
-    pub sync_running: bool,
     pub installing: bool,
     /// MangoHud is turned on for every game in ~/.config/environment.d (Goverlay's Global Enable).
     pub mangohud_global: bool,
@@ -75,9 +81,30 @@ pub struct Overview {
     pub system: system::System,
     /// The Proton folder Heroic gives games it hasn't set up yet.
     pub heroic_default: Option<String>,
-    /// Launchers (steam, heroic, lutris, faugus) and tools (mangohud, gamemode) installed on this PC:
-    /// the page only mentions these.
+    /// Launchers (steam, heroic, lutris, faugus) and tools (mangohud, gamemode, umu, notify) installed
+    /// on this PC: the page only mentions these.
     pub installed: Vec<String>,
+    /// Files of Proton Manager's own that cannot be read, for a notice at the top of the window.
+    pub problems: Vec<String>,
+}
+
+/// Settings or library files that are there but cannot be read: defaults are shown, and the file
+/// is set aside at the next save rather than overwritten.
+fn problems(ctx: &Ctx) -> Vec<String> {
+    let mut out = Vec::new();
+    if Settings::try_load(ctx).is_err() {
+        out.push(format!(
+            "The settings file is damaged, so default settings are in use. It is kept as a copy beside it when settings are next saved ({}).",
+            ctx.settings_path().display()
+        ));
+    }
+    if library::Library::try_load(ctx).is_err() {
+        out.push(format!(
+            "The game library file is damaged, so no Proton Manager games are shown. It is kept as a copy beside it when the library next changes ({}).",
+            library::path(ctx).display()
+        ));
+    }
+    out
 }
 
 static SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -115,7 +142,6 @@ pub fn overview(ctx: &Ctx) -> Overview {
         heroic_running: heroic::running(),
         settings,
         xvfb: ctx::which("xvfb-run").is_some(),
-        sync_running: SYNC_RUNNING.load(Ordering::SeqCst),
         installing: INSTALLING.load(Ordering::SeqCst),
         mangohud_global: !games::global_mangohud_files(ctx).is_empty(),
         mangohud_fps_limit: games::mangohud_fps_limit(ctx),
@@ -126,8 +152,14 @@ pub fn overview(ctx: &Ctx) -> Overview {
             .filter(|l| ctx.installed(l))
             .map(String::from)
             // tools the game switches need: Steam and Heroic cannot start a game whose wrapper is missing
-            .chain([("mangohud", "mangohud"), ("gamemode", "gamemoderun")].into_iter().filter(|(_, bin)| ctx::which(bin).is_some()).map(|(n, _)| n.to_string()))
+            .chain(
+                [("mangohud", "mangohud"), ("gamemode", "gamemoderun"), ("umu", "umu-run"), ("notify", "notify-send")]
+                    .into_iter()
+                    .filter(|(_, bin)| ctx::which(bin).is_some())
+                    .map(|(n, _)| n.to_string()),
+            )
             .collect(),
+        problems: problems(ctx),
     }
 }
 
@@ -166,7 +198,8 @@ async fn audio_cards() -> Vec<audio::Card> {
 #[tauri::command]
 async fn set_game_audio(card: String, profile: String) -> CmdResult<Settings> {
     let ctx = Ctx::from_env();
-    let mut s = Settings::load(&ctx);
+    let _l = ctx::settings_lock();
+    let mut s = Settings::try_load(&ctx).map_err(err)?;
     s.game_audio = (!card.is_empty() && !profile.is_empty()).then_some(audio::GameAudio { card, profile });
     s.save(&ctx).map_err(err)?;
     Ok(s)
@@ -232,7 +265,8 @@ async fn start_heroic() -> CmdResult<()> {
 #[tauri::command]
 async fn set_build_defaults(name: String, dir: String, vars: BTreeMap<String, String>) -> CmdResult<()> {
     let ctx = Ctx::from_env();
-    let mut s = Settings::load(&ctx);
+    let _l = ctx::settings_lock();
+    let mut s = Settings::try_load(&ctx).map_err(err)?;
     if vars.is_empty() {
         s.build_defaults.remove(&name);
     } else {
@@ -249,7 +283,8 @@ async fn set_build_defaults(name: String, dir: String, vars: BTreeMap<String, St
 #[tauri::command]
 async fn set_global_option(key: String, value: Option<String>, any: bool) -> CmdResult<usize> {
     let ctx = Ctx::from_env();
-    let mut s = Settings::load(&ctx);
+    let _l = ctx::settings_lock();
+    let mut s = Settings::try_load(&ctx).map_err(err)?;
     if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err(format!("{key:?} is not a valid variable name"));
     }
@@ -335,7 +370,8 @@ struct SettingsPatch {
 #[tauri::command]
 async fn save_settings(patch: SettingsPatch) -> CmdResult<Settings> {
     let ctx = Ctx::from_env();
-    let mut s = Settings::load(&ctx);
+    let _l = ctx::settings_lock();
+    let mut s = Settings::try_load(&ctx).map_err(err)?;
     if let Some(v) = patch.hide_wineboot {
         s.hide_wineboot = v
     }
@@ -375,7 +411,8 @@ async fn save_settings(patch: SettingsPatch) -> CmdResult<Settings> {
 async fn set_default_variant(source: String, variant: Option<String>) -> CmdResult<()> {
     let ctx = Ctx::from_env();
     let src = installer::source(&source).map_err(err)?;
-    let mut s = Settings::load(&ctx);
+    let _l = ctx::settings_lock();
+    let mut s = Settings::try_load(&ctx).map_err(err)?;
     match variant {
         Some(v) if src.variants.iter().any(|x| x.id == v) => {
             s.variants.insert(source, v);
@@ -395,7 +432,8 @@ async fn save_preset(name: String, change: LaunchChange) -> CmdResult<()> {
     if name.is_empty() {
         return Err("Give the preset a name".into());
     }
-    let mut s = Settings::load(&ctx);
+    let _l = ctx::settings_lock();
+    let mut s = Settings::try_load(&ctx).map_err(err)?;
     s.presets.insert(name, change);
     s.save(&ctx).map_err(err)
 }
@@ -403,7 +441,8 @@ async fn save_preset(name: String, change: LaunchChange) -> CmdResult<()> {
 #[tauri::command]
 async fn delete_preset(name: String) -> CmdResult<()> {
     let ctx = Ctx::from_env();
-    let mut s = Settings::load(&ctx);
+    let _l = ctx::settings_lock();
+    let mut s = Settings::try_load(&ctx).map_err(err)?;
     s.presets.remove(&name);
     s.save(&ctx).map_err(err)
 }
@@ -509,8 +548,7 @@ struct InstallEvent {
 }
 
 fn after_builds_changed(ctx: &Ctx) {
-    let s = Settings::load(ctx);
-    builds::reapply_defaults(ctx, &s);
+    builds::reapply_defaults(ctx);
     services::refresh_path_unit(ctx);
 }
 
@@ -588,8 +626,8 @@ async fn service_status() -> services::Status {
 }
 
 #[tauri::command]
-async fn setup_services(disable_protonplus: bool) -> CmdResult<Vec<String>> {
-    services::setup(&Ctx::from_env(), disable_protonplus).map_err(err)
+async fn setup_services() -> CmdResult<Vec<String>> {
+    services::setup(&Ctx::from_env()).map_err(err)
 }
 
 #[tauri::command]
@@ -694,6 +732,8 @@ pub fn run_gui() {
             // The window starts hidden (tauri.conf.json): shown here unless it starts in the tray.
             let prefs = library::Library::load(&Ctx::from_env()).prefs;
             adopt_running(app.handle());
+            // changes made outside the window show at once
+            watch::start(app.handle().clone());
             // surround sound while a game runs (not from test copies, which share the real sound server)
             if std::env::var_os("PM_START").is_none() && std::env::var_os("PM_THEME").is_none() {
                 audio::watch();
@@ -716,7 +756,7 @@ pub fn run_gui() {
                     if freed > 0 && s.notify {
                         let gb = freed as f64 / 1e9;
                         let size = if gb >= 1.0 { format!("{gb:.1} GB") } else { format!("{:.0} MB", freed as f64 / 1e6) };
-                        sync::notify("Shader caches tidied", &format!("Removed {size} of shaders compiled for an older graphics driver."), false);
+                        sync::notify("Shader caches cleared", &format!("Removed {size} of outdated shaders."), false);
                     }
                     std::thread::sleep(std::time::Duration::from_secs(3600));
                 }
@@ -726,10 +766,10 @@ pub fn run_gui() {
                 library::prune(&ctx);
                 // SCSKiller may have been installed or removed since the library last changed
                 let _ = others::list_for_scskiller(&ctx, &library::Library::load(&ctx));
-                // an install from before the path unit watched the library
+                // builds may have been added or removed while the app was closed
                 services::refresh_path_unit(&ctx);
-                // All games options from before they were also written into Proton-Wineland's config.ini
-                let _ = builds::sync_proton_ini(&ctx, &mut Settings::load(&ctx));
+                // keep the builds and Proton's config.ini in step with the options
+                builds::reapply_defaults(&ctx);
             });
             let at_login = std::env::args().any(|a| a == "--autostart" || a == "--minimized");
             set_tray(app.handle(), prefs.tray);
@@ -770,114 +810,10 @@ pub fn run_gui() {
 /// Library games (and installers) running now: id -> (when they started, their process group).
 static RUNNING: std::sync::LazyLock<std::sync::Mutex<BTreeMap<String, (u64, i32)>>> = std::sync::LazyLock::new(Default::default);
 
-// --- the system tray -----------------------------------------------------------------------
-
-const TRAY: &str = "proton-manager";
-
-/// The tray needs an AppIndicator library (libayatana-appindicator); without one there's no tray.
-fn tray_supported() -> bool {
-    ["/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu"]
-        .iter()
-        .any(|d| ["libayatana-appindicator3.so.1", "libappindicator3.so.1"].iter().any(|f| Path::new(d).join(f).exists()))
-}
-
-fn show_window(app: &AppHandle) {
-    use tauri::Manager;
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
-}
-
-/// The tray's menu: open, stop what's running, play recent games, quit.
-fn tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-    let lib = library::Library::load(&Ctx::from_env());
-    let running: Vec<String> = RUNNING.lock().unwrap().keys().cloned().collect();
-    // "&" marks a keyboard shortcut in menu text: doubled, it shows as itself.
-    let name = |id: &str| lib.get(id).map(|g| g.name.clone()).unwrap_or_else(|| id.to_string()).replace('&', "&&");
-    let menu = Menu::new(app)?;
-    menu.append(&MenuItem::with_id(app, "show", "Open Proton Manager", true, None::<&str>)?)?;
-    if !running.is_empty() {
-        menu.append(&PredefinedMenuItem::separator(app)?)?;
-        for id in &running {
-            menu.append(&MenuItem::with_id(app, format!("stop:{id}"), format!("Stop {}", name(id)), true, None::<&str>)?)?;
-        }
-    }
-    let mut games: Vec<&library::LibGame> = lib.games.iter().filter(|g| !g.exe.is_empty() && !running.contains(&g.id)).collect();
-    games.sort_by(|a, b| b.last_played.cmp(&a.last_played).then_with(|| a.name.cmp(&b.name)));
-    if !games.is_empty() {
-        menu.append(&PredefinedMenuItem::separator(app)?)?;
-        for g in games.iter().take(8) {
-            menu.append(&MenuItem::with_id(app, format!("play:{}", g.id), format!("Play {}", g.name.replace('&', "&&")), true, None::<&str>)?)?;
-        }
-    }
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?)?;
-    Ok(menu)
-}
-
-/// Turn the tray icon on or off (no-op without tray support).
-fn set_tray(app: &AppHandle, on: bool) {
-    if !on || !tray_supported() {
-        let _ = app.remove_tray_by_id(TRAY);
-        return;
-    }
-    if app.tray_by_id(TRAY).is_some() {
-        refresh_tray(app);
-        return;
-    }
-    let (Ok(menu), Some(icon)) = (tray_menu(app), app.default_window_icon().cloned()) else { return };
-    let r = tauri::tray::TrayIconBuilder::with_id(TRAY)
-        .icon(icon)
-        .tooltip("Proton Manager")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, e| {
-            let id = e.id.as_ref();
-            if id == "show" {
-                show_window(app);
-            } else if id == "quit" {
-                app.exit(0);
-            } else if let Some(g) = id.strip_prefix("play:") {
-                if let Err(e) = start_game(app, g) {
-                    let _ = app.emit("tray-error", format!("{e:#}"));
-                    show_window(app);
-                }
-            } else if let Some(g) = id.strip_prefix("stop:") {
-                let (app, g) = (app.clone(), g.to_string());
-                std::thread::spawn(move || stop_running(&app, &g));
-            }
-        })
-        .on_tray_icon_event(|t, e| {
-            if let tauri::tray::TrayIconEvent::Click { button: tauri::tray::MouseButton::Left, button_state: tauri::tray::MouseButtonState::Up, .. } = e {
-                show_window(t.app_handle());
-            }
-        })
-        .build(app);
-    if let Err(e) = r {
-        eprintln!("proton-manager: no tray icon: {e}");
-    }
-}
-
-/// Bring the tray's menu up to date (what's running, recent games).
-fn refresh_tray(app: &AppHandle) {
-    if let Some(t) = app.tray_by_id(TRAY)
-        && let Ok(m) = tray_menu(app)
-    {
-        let _ = t.set_menu(Some(m));
-    }
-}
-
 fn stop_running(app: &AppHandle, id: &str) {
     let group = RUNNING.lock().unwrap().get(id).map(|r| r.1);
     library::stop(id, group);
     refresh_tray(app);
-}
-
-fn unix_now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 #[derive(Serialize)]
@@ -1016,7 +952,7 @@ async fn roll_back_build(app: AppHandle, dir: String, to: String) -> CmdResult<S
             let _ = app.emit("sync-done", r);
         }
         let text = if ok {
-            format!("Back on {back2}. It stays there until a newer release than the one set aside is out.")
+            format!("Rolled back to {back2}. Updates resume when a newer release is available.")
         } else {
             format!("Could not roll back to {back2}: {}", lines.last().cloned().unwrap_or_default())
         };
@@ -1050,7 +986,7 @@ async fn scs_compile(targets: Option<Vec<Target>>) -> CmdResult<usize> {
     };
     let keys = scskiller::pick(&ctx, &chosen, force);
     if keys.is_empty() {
-        return Err(if force { "SCSKiller has no games to compile".into() } else { "its shaders don't need compiling".into() });
+        return Err(if force { "SCSKiller has no games to compile".into() } else { "its shaders are already compiled".into() });
     }
     scskiller::compile(&ctx, &keys).map_err(err)?;
     Ok(keys.len())
@@ -1102,7 +1038,8 @@ async fn storage_remove(path: String) -> CmdResult<()> {
 #[tauri::command]
 async fn stop_skipping(source: String) -> CmdResult<()> {
     let ctx = Ctx::from_env();
-    let mut s = Settings::load(&ctx);
+    let _l = ctx::settings_lock();
+    let mut s = Settings::try_load(&ctx).map_err(err)?;
     s.skipped.retain(|k| !k.starts_with(&format!("{source}:")));
     s.save(&ctx).map_err(err)
 }
@@ -1149,9 +1086,9 @@ fn start_game(app: &AppHandle, id: &str) -> anyhow::Result<()> {
     let lib = library::Library::load(&ctx);
     let g = lib.get(id).ok_or_else(|| anyhow::anyhow!("{id} is not in the library"))?;
     // Held until the game is running, so a backup or restore can't start under it.
-    let _hold = library::Busy::claim(id).map_err(|_| anyhow::anyhow!("{}'s prefix is being backed up or restored: wait for it to finish", g.name))?;
+    let _hold = library::Busy::claim(id).map_err(|_| anyhow::anyhow!("{}'s prefix is being backed up or restored. Try again when it finishes", g.name))?;
     let mut child = library::command(&ctx, g)?.spawn().map_err(|e| anyhow::anyhow!("starting umu-run: {e}"))?;
-    let start = unix_now();
+    let start = ctx::now();
     running.insert(id.to_string(), (start, child.id() as i32));
     drop(running);
     let _ = app.emit("game-started", id.to_string());
@@ -1195,7 +1132,7 @@ async fn launch_seen(key: String) -> Option<launched::Seen> {
 
 /// A game ended: note its play time.
 fn finished(app: &AppHandle, id: String, start: u64, code: Option<i32>) {
-    let end = unix_now();
+    let end = ctx::now();
     RUNNING.lock().unwrap().remove(&id);
     let ctx = Ctx::from_env();
     let played_before = library::Library::load(&ctx).get(&id).map(|g| g.last_played).unwrap_or(0);
@@ -1203,7 +1140,7 @@ fn finished(app: &AppHandle, id: String, start: u64, code: Option<i32>) {
     let _ = library::record_play(&ctx, &id, start, end);
     if let Some((dir, tag, back_to)) = suspect {
         let name = library::Library::load(&ctx).get(&id).map(|g| g.name.clone()).unwrap_or_default();
-        sync::notify(&format!("{name} closed right after starting"), &format!("Its Proton was updated to {tag}. Open Proton Manager to go back."), false);
+        sync::notify(&format!("{name} closed right after starting"), &format!("Proton was updated to {tag}. Open Proton Manager to roll back."), false);
         let _ = app.emit("proton-suspect", ProtonSuspect { id: id.clone(), name, dir, tag, back_to });
     }
     let _ = app.emit("game-exit", GameExit { id: id.clone(), seconds: end.saturating_sub(start), code });
@@ -1361,7 +1298,10 @@ async fn shader_caches(target: Target) -> CmdResult<Vec<shadercache::ShaderCache
 async fn remove_shader_cache(target: Target, paths: Vec<String>) -> CmdResult<u64> {
     tauri::async_runtime::spawn_blocking(move || {
         let ctx = Ctx::from_env();
-        let g = games::all(&ctx).into_iter().find(|g| g.src == target.src && g.id == target.id).ok_or_else(|| anyhow::anyhow!("the game is gone"))?;
+        let g = games::all(&ctx)
+            .into_iter()
+            .find(|g| g.src == target.src && g.id == target.id)
+            .ok_or_else(|| anyhow::anyhow!("the game is no longer in the library"))?;
         shadercache::remove(&ctx, &g, &paths)
     })
     .await
@@ -1379,7 +1319,7 @@ async fn backup_prefix(id: String) -> CmdResult<library::Backup> {
 #[tauri::command]
 async fn restore_prefix(id: String, file: String, settings: bool) -> CmdResult<()> {
     if RUNNING.lock().unwrap().contains_key(&id) {
-        return Err(err(anyhow::anyhow!("the game is running; close it first")));
+        return Err(err(anyhow::anyhow!("the game is running. Close it first")));
     }
     tauri::async_runtime::spawn_blocking(move || {
         let ctx = Ctx::from_env();
@@ -1608,14 +1548,14 @@ async fn set_cover(id: String, src: String) -> CmdResult<String> {
     library::set_cover(&Ctx::from_env(), &id, &src).map(|p| p.to_string_lossy().into_owned()).map_err(err)
 }
 
-/// Take a game out of the library, and its prefix and backups too if asked. Returns what
+/// Take a game out of the library, and its prefix, backups, folder and shader caches too if asked. Returns what
 /// couldn't be deleted.
 #[tauri::command]
-async fn remove_library_game(app: AppHandle, id: String, delete_prefix: bool, delete_backups: bool) -> CmdResult<Vec<String>> {
-    if (delete_prefix || delete_backups) && RUNNING.lock().unwrap().contains_key(&id) {
-        return Err(err(anyhow::anyhow!("the game is running; close it first")));
+async fn remove_library_game(app: AppHandle, id: String, delete: library::Delete) -> CmdResult<Vec<String>> {
+    if (delete.prefix || delete.backups || delete.files || delete.shaders) && RUNNING.lock().unwrap().contains_key(&id) {
+        return Err(err(anyhow::anyhow!("the game is running. Close it first")));
     }
-    let r = tauri::async_runtime::spawn_blocking(move || library::remove(&Ctx::from_env(), &id, delete_prefix, delete_backups))
+    let r = tauri::async_runtime::spawn_blocking(move || library::remove_with(&Ctx::from_env(), &id, &delete))
         .await
         .map_err(|e| err(anyhow::anyhow!("{e}")))?
         .map_err(err);
@@ -1623,39 +1563,11 @@ async fn remove_library_game(app: AppHandle, id: String, delete_prefix: bool, de
     r
 }
 
-/// When what the screens show last changed on disk (the library, settings, Steam's and Heroic's
-/// game settings, installed builds and games, other launchers' games, the last backup run), as one
-/// number. The page polls it and reloads when it moves, so a change made anywhere shows at once:
-/// in Steam or Heroic, by the background service, from the tray or a terminal.
+/// One number for the state of everything the screens show from disk: the page compares it to
+/// decide whether to reload (see watch.rs).
 #[tauri::command]
 async fn changes_stamp() -> CmdResult<u64> {
-    use std::hash::{Hash, Hasher};
-    let ctx = Ctx::from_env();
-    let mut files = vec![
-        library::path(&ctx),
-        ctx.settings_path(),
-        steam::config_path(&ctx),
-        ctx.state_dir().join("backup-run.json"),
-        ctx.home.join(".local/share/lutris/pga.db"),
-        ctx.home.join(".config/faugus-launcher/games.json"),
-        ctx.heroic.join("config.json"),
-        ctx.heroic.join("sideload_apps/library.json"),
-    ];
-    files.extend(steam::localconfig_path(&ctx));
-    // folders whose entries come and go (builds installed, games installed), and Heroic's per-game files
-    let mut dirs = vec![ctx.steam.join("compatibilitytools.d"), ctx.heroic.join("tools/proton"), ctx.heroic.join("GamesConfig")];
-    dirs.extend(steam::libraries(&ctx).into_iter().map(|l| l.join("steamapps")));
-    files.extend(dirs.iter().cloned());
-    files.extend(std::fs::read_dir(ctx.heroic.join("GamesConfig")).into_iter().flatten().filter_map(|e| e.ok()).map(|e| e.path()));
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    for f in &files {
-        let m = std::fs::metadata(f).ok();
-        f.hash(&mut h);
-        m.as_ref().and_then(|m| m.modified().ok()).hash(&mut h);
-        m.map(|m| m.len()).hash(&mut h);
-    }
-    // 52 bits: a JavaScript number holds it exactly
-    Ok(h.finish() >> 12)
+    Ok(watch::stamp(&Ctx::from_env()))
 }
 
 /// What removing a game could also delete (its prefix, if no one else uses it; its backups).
@@ -1705,330 +1617,16 @@ fn restart_app(app: tauri::AppHandle) -> CmdResult<()> {
     Ok(())
 }
 
-/// Before the window opens: move over to the pacman package if it's installed, and on a fresh
-/// install set up the background services (prefix sync, hourly Proton updates) for this user.
+/// Before the window opens: on a fresh install, set up the background services for this user.
 fn prepare_gui() {
     let ctx = Ctx::from_env();
-    for line in services::adopt_package(&ctx) {
+    for line in moved::units(&ctx) {
         eprintln!("proton-manager: {line}");
     }
-    if services::packaged(&ctx) {
-        // The old ~/.local/bin copy (just removed above) was started: run the package's instead.
-        // Only that copy: a development build elsewhere keeps running itself.
-        let me = std::env::current_exe().unwrap_or_default();
-        let me = me.to_string_lossy();
-        if me.trim_end_matches(" (deleted)") == services::bin_path(&ctx).to_string_lossy() {
-            use std::os::unix::process::CommandExt;
-            let e = std::process::Command::new(&ctx.package_bin).args(std::env::args_os().skip(1)).exec();
-            eprintln!("proton-manager: could not start {}: {e}", ctx.package_bin.display());
-        }
-        if services::never_set_up(&ctx) {
-            match services::setup(&ctx, false) {
-                Ok(log) => log.iter().for_each(|l| eprintln!("proton-manager: {l}")),
-                Err(e) => eprintln!("proton-manager: setting up the services failed: {e:#}"),
-            }
+    if services::packaged(&ctx) && services::never_set_up(&ctx) {
+        match services::setup(&ctx) {
+            Ok(log) => log.iter().for_each(|l| eprintln!("proton-manager: {l}")),
+            Err(e) => eprintln!("proton-manager: setting up the services failed: {e:#}"),
         }
     }
-}
-
-const HELP: &str = "Proton Manager
-
-  proton-manager                 open the app
-  proton-manager --list          list games and Proton builds (changes nothing)
-  proton-manager --options DIR   list the variables a build's scripts read (changes nothing)
-  proton-manager --describe KEY  what an option does, from release notes or build scripts
-  proton-manager --import HOW    take over every game other launchers have (HOW: keep, move, copy or fresh)
-  proton-manager --upscalers     list the DLSS, FSR and XeSS each game ships (rescans; changes nothing)
-  proton-manager --dry-run       show which prefixes a sync would update
-  proton-manager --sync [--settle N]
-                                 update out-of-date prefixes (what the systemd service runs)
-  proton-manager --check-updates show which auto-updated builds would change (changes nothing)
-  proton-manager --update-builds [--force]
-                                 update auto-updated (\"Latest\") builds, then sync prefixes
-  proton-manager --install SOURCE [TAG|latest] [--variant V] [--pinned] [--for steam,heroic]
-                                 install a build for every launcher found, or the ones given
-                                 (sources: ge cachyos wineland dwproton em rtsp sarek)
-  proton-manager --uninstall DIR remove a build folder
-  proton-manager --scheduled-backup
-                                 back up every game's prefix to the backup location (what the
-                                 backup timer runs; does nothing while backups are off)
-  proton-manager --setup         install to ~/.local/bin, add the menu entry and systemd units,
-                                 and turn off ProtonPlus's update timer
-";
-
-fn print_sync(ctx: &Ctx, dry_run: bool, settle: Option<u64>) -> i32 {
-    let mut on_event = |e: sync::Event| {
-        if let sync::Event::Log { line } = e {
-            println!("{line}");
-        }
-    };
-    match sync::sync(ctx, sync::Options { dry_run, settle, only: None, on_event: &mut on_event }) {
-        Some(r) if !r.failed.is_empty() => 1,
-        _ => 0,
-    }
-}
-
-/// Command-line mode (for the systemd units and for checks). Returns the exit code, or None to open the app.
-pub fn run_cli(args: &[String]) -> Option<i32> {
-    let has = |f: &str| args.iter().any(|a| a == f);
-    let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
-    let ctx = Ctx::from_env();
-    // The services may still point at an old ~/.local/bin copy: move them to the package's.
-    if !has("--help") && !has("-h") {
-        for line in services::adopt_package(&ctx) {
-            eprintln!("proton-manager: {line}");
-        }
-    }
-    if has("--help") || has("-h") {
-        print!("{HELP}");
-        return Some(0);
-    }
-    if has("--scheduled-backup") {
-        if library::Library::load(&ctx).prefs.backup_schedule == "off" {
-            println!("scheduled backups are off");
-            return Some(0);
-        }
-        let r = library::backup_all(&ctx, &|done, total, name| {
-            if !name.is_empty() {
-                println!("[{}/{total}] {name}", done + 1);
-            }
-        });
-        if !r.error.is_empty() {
-            eprintln!("{}", r.error);
-            return Some(1);
-        }
-        println!("backed up {} ({} MB), {} unchanged", r.made, r.size >> 20, r.unchanged);
-        for s in &r.skipped {
-            println!("skipped {s}");
-        }
-        for f in &r.failed {
-            eprintln!("failed: {f}");
-        }
-        return Some(if r.failed.is_empty() { 0 } else { 1 });
-    }
-    if let Some(how) = value("--import") {
-        let reqs: Vec<library::ImportRequest> = library::candidates(&ctx)
-            .into_iter()
-            .filter(|c| !c.imported)
-            .map(|c| library::ImportRequest { launcher: c.launcher, id: c.id, prefix: how.clone() })
-            .collect();
-        match library::import(&ctx, &reqs) {
-            Ok(done) => {
-                for d in done {
-                    println!("{}: {} {}", d.name, d.prefix, d.note);
-                }
-                return Some(0);
-            }
-            Err(e) => {
-                eprintln!("proton-manager: {e:#}");
-                return Some(1);
-            }
-        }
-    }
-    if let Some(key) = value("--describe") {
-        let dirs: Vec<std::path::PathBuf> = builds::list(&ctx).into_iter().map(|b| b.dir).collect();
-        let refs: Vec<&Path> = dirs.iter().map(|d| d.as_path()).collect();
-        match notes::describe(&ctx, &refs, std::slice::from_ref(&key)).remove(&key) {
-            Some(n) => println!("{}\n(from {})", n.text, n.from),
-            None => println!("Nothing found for {key}"),
-        }
-        return Some(0);
-    }
-    if let Some(dir) = value("--options") {
-        for o in builds::options(Path::new(&dir)) {
-            println!("{}{}{}", o.key, if o.toggle { " (switch)" } else { "" }, if o.assigned { " (also set by the build)" } else { "" });
-        }
-        return Some(0);
-    }
-    if has("--upscalers") {
-        let games = games::all(&ctx);
-        let found = upscalers_of(&ctx, &games, true);
-        for g in &games {
-            let f = found.get(&games::key(g));
-            let mut parts = Vec::new();
-            if let Some(f) = f {
-                if let Some(v) = &f.dlss {
-                    parts.push(format!("DLSS {v}{}{}", if f.dlss_fg { " +FG" } else { "" }, if f.dlss_rr { " +RR" } else { "" }));
-                }
-                if let Some(x) = &f.fsr {
-                    parts.push(format!(
-                        "{} {}{}{}",
-                        x.label,
-                        x.version.clone().unwrap_or_default(),
-                        if x.upgradable { " (FSR 4 upgradable)" } else { "" },
-                        if f.fsr_fg { " +FG" } else { "" }
-                    ));
-                }
-                if let Some(v) = &f.xess {
-                    parts.push(format!("XeSS {v}{}", if f.xess_fg { " +FG" } else { "" }));
-                }
-                if f.optiscaler_files {
-                    parts.push("OptiScaler files".into());
-                }
-            }
-            println!(
-                "{:6} {:36} {}",
-                g.src,
-                g.name,
-                if f.is_none() {
-                    "(folder not found)".to_string()
-                } else if parts.is_empty() {
-                    "none found".to_string()
-                } else {
-                    parts.join(" | ")
-                }
-            );
-        }
-        return Some(0);
-    }
-    if has("--list") {
-        let ov = overview(&ctx);
-        for g in &ov.games {
-            let env: Vec<String> = g.env.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            let wr: Vec<&str> =
-                [(g.mangohud, "mangohud"), (g.gamemode, "gamemode"), (g.gamescope, "gamescope")].iter().filter(|(on, _)| *on).map(|(_, n)| *n).collect();
-            println!("{:6} {:40} {:26} {:10} {} [{}] {}", g.src, g.name, g.tool_label, g.state, env.join(" "), wr.join(","), g.extra);
-        }
-        for b in &ov.builds {
-            println!(
-                "build {:7} {:30} {:32} used_by={} source={} latest={}{}",
-                b.build.location,
-                b.build.name,
-                b.build.version,
-                b.used_by,
-                b.installed.source.as_deref().unwrap_or("?"),
-                b.installed.latest,
-                if b.steam_default { " (Steam default)" } else { "" }
-            );
-        }
-        return Some(0);
-    }
-    if has("--setup") {
-        return Some(match services::setup(&ctx, true) {
-            Ok(log) => {
-                log.iter().for_each(|l| println!("{l}"));
-                0
-            }
-            Err(e) => {
-                eprintln!("setup failed: {e:#}");
-                1
-            }
-        });
-    }
-    if has("--check-updates") {
-        let (ups, errors) = installer::updates(&ctx, has("--force"));
-        errors.iter().for_each(|e| eprintln!("could not check {e}"));
-        for u in &ups {
-            println!(
-                "{} {}: {} -> {}{}",
-                if u.rollback {
-                    "rollback"
-                } else if u.variant_change {
-                    "variant"
-                } else {
-                    "update"
-                },
-                u.dir.display(),
-                u.current,
-                u.newest,
-                if u.rollback {
-                    " (installed release is marked broken)".to_string()
-                } else if u.variant_change {
-                    format!(" (switch to the default variant {})", u.variant)
-                } else {
-                    String::new()
-                }
-            );
-        }
-        if ups.is_empty() {
-            println!("all auto-updated builds are current");
-        }
-        return Some(0);
-    }
-    if has("--update-builds") {
-        let n = installer::update_all(&ctx, has("--force"), &mut |l| println!("{l}"));
-        if n == 0 {
-            println!("all auto-updated builds are current");
-            return Some(0);
-        }
-        after_builds_changed(&ctx);
-        return Some(print_sync(&ctx, false, Some(0)));
-    }
-    if let Some(src_id) = value("--install") {
-        let src = match installer::source(&src_id) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("{e}");
-                return Some(2);
-            }
-        };
-        let rels = match installer::releases(&ctx, src, false) {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("{e:#}");
-                return Some(1);
-            }
-        };
-        let want = args.iter().skip_while(|a| *a != "--install").nth(2).filter(|a| !a.starts_with("--")).cloned();
-        let rel = match want.as_deref() {
-            None | Some("latest") => installer::newest(&rels),
-            Some(t) => rels.iter().find(|r| r.tag_name == t),
-        };
-        let Some(rel) = rel else {
-            eprintln!("no such release");
-            return Some(1);
-        };
-        let req = installer::InstallRequest {
-            source: src.id.into(),
-            tag: rel.tag_name.clone(),
-            variant: value("--variant").unwrap_or_else(|| "x86_64".into()),
-            launchers: value("--for").map(|v| v.split(',').map(str::to_string).collect()).unwrap_or_default(),
-            latest: !has("--pinned"),
-            dest: None,
-            folder: None,
-        };
-        println!("installing {} {}", src.title, rel.tag_name);
-        let mut last = String::new();
-        return Some(
-            match installer::install(&ctx, &req, &mut |p| {
-                let line = format!("{} {}%", p.phase, (p.done * 100).checked_div(p.total).unwrap_or(0));
-                if line != last && (p.done == p.total || p.done % (64 << 20) < (4 << 20)) {
-                    println!("{line}");
-                    last = line;
-                }
-            }) {
-                Ok(dir) => {
-                    after_builds_changed(&ctx);
-                    dir.iter().for_each(|d| println!("installed {}", d.display()));
-                    0
-                }
-                Err(e) => {
-                    eprintln!("install failed: {e:#}");
-                    1
-                }
-            },
-        );
-    }
-    if let Some(dir) = value("--uninstall") {
-        return Some(match installer::uninstall(&ctx, Path::new(&dir)) {
-            Ok(()) => {
-                services::refresh_path_unit(&ctx);
-                println!("removed {dir}");
-                0
-            }
-            Err(e) => {
-                eprintln!("{e:#}");
-                1
-            }
-        });
-    }
-    if has("--sync") || has("--dry-run") {
-        let settle = value("--settle").and_then(|v| v.parse().ok());
-        if !has("--dry-run") {
-            // keep SCSKiller's list of our games current when the app isn't opened
-            let _ = others::list_for_scskiller(&ctx, &library::Library::load(&ctx));
-        }
-        return Some(print_sync(&ctx, has("--dry-run"), settle));
-    }
-    None
 }

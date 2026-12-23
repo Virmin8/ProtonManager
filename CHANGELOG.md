@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.9.0] - 2026-12-23 — Remove options, instant updates, safer settings
+
+- **Removing a game** can also delete its game files and its shader cache. Folders that hold other
+  games or launcher libraries are never deleted.
+- **Disk space** has a Game files column.
+- **Screens update straight away** when something changes in Steam, Heroic, the tray or the background
+  service, and stay still when nothing changed.
+- **Safer settings:** the app, the tray and the background service no longer overwrite each other's
+  changes. A damaged settings or library file is kept beside the new one and reported, and Proton build
+  options are left unchanged while settings cannot be read.
+- Settings are kept in `~/.config/proton-manager`, and the background services are named
+  `proton-manager-sync`, `proton-manager-update` and `proton-manager-backup`. Existing settings and
+  services move over on first start.
+- **Missing programs are reported:** Games says when umu-launcher is not installed, and Settings when
+  notifications need libnotify. The package now requires `tar` and `python`, and suggests `zstd` and
+  `libpulse`.
+- Settings: Background services is one section with a single Repair button.
+- Sizes, dates and play times read the same on every screen; a play time never shows "60 min".
+- Wording across the app is shorter and clearer. The game panel no longer scrolls the page behind it.
+
 ## [1.8.9] - 2026-12-23 — Compile shaders through SCSKiller
 
 - **Compile shaders through SCSKiller** (Settings, off by default, shown when SCSKiller is installed).

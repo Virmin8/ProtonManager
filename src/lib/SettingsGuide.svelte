@@ -186,7 +186,7 @@
     const ok = await app.confirm(
       `${k}=${globals[k].value} for all games?`,
       (overriding(k).length ? `Removes the per-game override for ${overriding(k).map((g) => g.name).join(", ")}.` : "") +
-        (copies(k).length ? ` Removes the duplicate value set on ${copies(k).map((g) => g.name).join(", ")}, which already receive it from All games.` : ""),
+        (copies(k).length ? ` Removes the redundant value from ${copies(k).map((g) => g.name).join(", ")}.` : ""),
       "Apply to all",
     );
     if (!ok) return;
@@ -225,7 +225,7 @@
     app.busy = true;
     try {
       await api.applyLaunch(tg(drop), { set: [], remove: [k], mangohud: null, gamemode: null });
-      app.note(on ? `Removed ${k} set on ${n(drop)} themselves: they get it from All games now` : `Removed ${k} from ${n(drop)}`, "ok");
+      app.note(on ? `Removed ${k} from ${n(drop)}. The All games value applies` : `Removed ${k} from ${n(drop)}`, "ok");
     } catch (e) {
       app.fail(e);
     } finally {
@@ -240,7 +240,7 @@
   <div class="row">
     <div>
       <h1 class="title">Proton options</h1>
-      <div class="small muted">Every option supported by the installed Proton builds, as read from their scripts, with a description of each. Enabling an option under <em>All games</em> applies it to every game whose Proton build supports it, including games added later. A game’s own value always takes precedence. To change specific games only, select them on the Game settings page and use Launch settings.</div>
+      <div class="small muted">Options supported by the installed Proton builds. <em>All games</em> applies an option to every supported game, including future ones. A game's own value takes precedence.</div>
     </div>
   </div>
 
@@ -290,7 +290,7 @@
           <th scope="col">Setting</th>
           <th scope="col">What it does</th>
           {#each cols as c (c.name)}<th scope="col" class="c" class:hl={c.name === only} title={c.copy.display_name}>{c.short}</th>{/each}
-          <th scope="col" class="c" title="Enabled for every game whose Proton build supports it, including games added later">All games</th>
+          <th scope="col" class="c" title="Applies to every supported game, including future ones">All games</th>
           <th scope="col" class="c">Games</th>
           <th scope="col"><span class="sr">Actions</span></th>
         </tr></thead>
@@ -301,11 +301,11 @@
               <tr>
                 <th scope="row" class="k">
                   <span class="mono kname">{r.key}</span>
-                  {#if r.isNew}<span class="pill info newb" title="An installed build added support for this option since your last visit">New</span>{/if}
+                  {#if r.isNew}<span class="pill info newb" title="Newly supported by an installed build">New</span>{/if}
                   {#if r.v}<span class="small muted">= <span class="mono">{r.v}</span></span>{/if}
                 </th>
                 <td class="d">
-                  {#if r.d}{r.d}{#if r.from}<span class="small muted"> (From {r.from}.)</span>{/if}{:else}<span class="muted">No description available. The build's scripts use this option.</span>{/if}
+                  {#if r.d}{r.d}{#if r.from}<span class="small muted"> (From {r.from}.)</span>{/if}{:else}<span class="muted">No description available.</span>{/if}
                   {#if r.any}<span class="small muted"> Supported by every build.</span>{/if}
                   {#if recs.has(r.key)}<div class="why"><span class="pill ok">For this PC</span> {recs.get(r.key)}</div>{/if}
                 </td>
@@ -323,8 +323,8 @@
                     <input class="switch sm" type="checkbox" checked={!!globals[r.key]} disabled={app.busy}
                       aria-label={`${r.key} enabled for all games`}
                       title={globals[r.key]
-                        ? `Enabled for all games as ${r.key}=${globals[r.key].value}. Applies to ${c.yes} games${c.no ? `; ${c.no} use a Proton build that does not support it` : ""}. A game’s own value takes precedence.`
-                        : `Enable for every game whose Proton build supports it (${c.yes} games now) and for games added later`}
+                        ? `Enabled for all games: ${r.key}=${globals[r.key].value}. Applies to ${c.yes} games${c.no ? `, not supported by ${c.no}` : ""}.`
+                        : `Enable for all supported games (${c.yes} now) and future ones`}
                       onchange={(e) => setGlobal(r, e.currentTarget.checked)} />
                     {#if globals[r.key]}
                       {@const miss = copies(r.key)}
@@ -332,10 +332,10 @@
                       <div class="tiny muted">{c.yes} game{c.yes === 1 ? "" : "s"}</div>
                       {#if ovr.length}<div class="tiny warnt" title={ovr.map((g) => `${g.name}: ${r.key}=${g.env.find(([k]) => k === r.key)?.[1] || '""'}`).join("\n")}>{ovr.length} set differently</div>{/if}
                       {#if miss.length || ovr.length}<button class="btn sm soft addsteam" disabled={app.busy}
-                        title={[miss.length ? `Also set on the game, although it already receives it: ${miss.map((g) => g.name).join(", ")}` : "", ovr.length ? `Set to a different value: ${ovr.map((g) => g.name).join(", ")}` : ""].filter(Boolean).join("\n")}
+                        title={[miss.length ? `Redundantly set on: ${miss.map((g) => g.name).join(", ")}` : "", ovr.length ? `Set to a different value: ${ovr.map((g) => g.name).join(", ")}` : ""].filter(Boolean).join("\n")}
                         onclick={() => applyToAll(r.key)}>Apply to {miss.length + ovr.length} game{miss.length + ovr.length === 1 ? "" : "s"}</button>{/if}
                     {/if}
-                  {:else}<span class="no" title="Requires a specific value. Set it per game.">—</span>{/if}
+                  {:else}<span class="no" title="Requires a value. Set it per game.">—</span>{/if}
                 </td>
                 <td class="c">{#if r.games}<span class="pill info" title={`${r.own} set on the game${r.inh ? `, ${r.inh} from All games (*)` : ""}`}>{r.games}{#if r.inh}<span class="star">*</span>{/if}</span>{:else}<span class="no">—</span>{/if}</td>
                 <td><button class="btn sm" disabled={!app.selected.size} title={app.selected.size ? `Add to the ${app.selected.size} selected game${app.selected.size === 1 ? "" : "s"}` : "Select games on the Game settings page first"} onclick={() => useOnSelected(r)}>Use</button></td>

@@ -105,7 +105,8 @@ pub fn build(home: &Path) {
     );
 
     // (library, appid, name, own Proton mapping, prefix stamped by: own / old / none)
-    let games: [(&Path, &str, &str, Option<&str>, Option<&str>); 7] = [
+    type Fake<'a> = (&'a Path, &'a str, &'a str, Option<&'a str>, Option<&'a str>);
+    let games: [Fake; 7] = [
         (&steam, "1070560", "Steam Linux Runtime 1.0 (scout)", None, None),
         (&lib2, "431240", "Golf With Your Friends", Some("Proton-Wineland Latest"), Some("old")),
         (&lib2, "1066890", "Hunt: Showdown 1896", Some("Proton-Wineland Latest"), Some("own")),
@@ -190,6 +191,7 @@ pub fn mock() -> Mock {
     ctx.check_running = false;
     ctx.check_installed = false;
     ctx.package_bin = home.join("usr/bin/proton-manager");
+    ctx.network = false;
     ctx.runtime_dir = home.clone();
     let s = Settings { notify: false, hide_wineboot: false, settle: 0, ..Default::default() };
     s.save(&ctx).unwrap();

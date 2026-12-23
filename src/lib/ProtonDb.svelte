@@ -8,7 +8,7 @@
   const name = (t: string) => NAMES[t] ?? t.charAt(0).toUpperCase() + t.slice(1);
   const tip = $derived.by(() => {
     if (!rating) return "";
-    if (!rating.tier) return rating.appid ? "No ProtonDB reports for this game yet" : "Not listed on ProtonDB, which covers only games sold on Steam";
+    if (!rating.tier) return rating.appid ? "No ProtonDB reports yet" : "Not on ProtonDB (Steam games only)";
     let s = `ProtonDB: ${name(rating.tier)}`;
     if (rating.trending && rating.trending !== rating.tier) s += `, trending ${name(rating.trending)}`;
     if (rating.total) s += ` (${rating.total} report${rating.total === 1 ? "" : "s"}${rating.confidence ? `, ${rating.confidence} confidence` : ""})`;

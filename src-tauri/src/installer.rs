@@ -1,5 +1,5 @@
 //! Installing, updating and removing Proton builds, straight from each project's releases
-//! (no ProtonPlus / ProtonUp-Qt). Builds go to Steam's compatibilitytools.d, which Heroic reads too.
+//! Builds go to Steam's compatibilitytools.d, which Heroic reads too.
 
 use crate::ctx::{Ctx, read_lossy, subdirs, write_atomic};
 use anyhow::{Context, Result, anyhow, bail};
@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 pub(crate) const UA: &str = "proton-manager (+https://github.com/Virmin8/ProtonManager)";
 
@@ -195,9 +195,7 @@ struct Cached {
     releases: Vec<Release>,
 }
 
-pub(crate) fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
+pub(crate) use crate::ctx::now;
 
 pub(crate) fn cache_dir(ctx: &Ctx) -> PathBuf {
     ctx.home.join(".cache/proton-manager")
@@ -216,6 +214,9 @@ pub fn releases(ctx: &Ctx, src: &Source, force: bool) -> Result<Vec<Release>> {
         && now().saturating_sub(c.fetched) < 20 * 60
     {
         return Ok(c.releases.clone());
+    }
+    if !ctx.network {
+        return cached.map(|c| c.releases).ok_or_else(|| anyhow::anyhow!("no saved release list for {}", src.title));
     }
     let url = format!("https://api.github.com/repos/{}/releases?per_page=40", src.repo);
     let fetched: Result<Vec<Release>> = (|| {
@@ -393,7 +394,7 @@ pub fn verify(h: &Hashes, checksum_text: &str) -> Result<()> {
         _ => bail!("the published checksum is in an unrecognised format"),
     };
     if *got != want {
-        bail!("the download does not match its published checksum (it may be corrupted); nothing was installed");
+        bail!("the download is corrupted (checksum mismatch). Nothing was installed");
     }
     Ok(())
 }
@@ -428,7 +429,7 @@ pub fn unpack(archive: &Path, into: &Path, progress: &mut dyn FnMut(Progress)) -
     } else if name.ends_with(".tar.xz") {
         Box::new(xz2::read::XzDecoder::new_multi_decoder(f))
     } else {
-        bail!("don't know how to unpack {}", archive.display());
+        bail!("cannot unpack {}: unknown archive format", archive.display());
     };
     let mut ar = tar::Archive::new(dec);
     ar.set_preserve_permissions(true);
@@ -459,7 +460,7 @@ pub fn put_in_place(new: &Path, target: &Path, latest: bool, meta: &Meta) -> Res
     fs::write(new.join(META), serde_json::to_string_pretty(meta)?)?;
     if target.exists() {
         if in_use(target) {
-            bail!("{name} is in use by a running game; try again after it closes");
+            bail!("{name} is in use by a running game. Try again after it closes");
         }
         // keep a user_settings.py made by hand
         let us = target.join("user_settings.py");
@@ -603,13 +604,13 @@ pub fn uninstall(ctx: &Ctx, dir: &Path) -> Result<()> {
     let allowed = [ctx.steam.join("compatibilitytools.d"), ctx.heroic.join("tools/proton")];
     let parent = dir.parent().ok_or_else(|| anyhow!("bad folder"))?;
     if !allowed.iter().any(|a| a == parent) {
-        bail!("Proton Manager only removes builds from Steam's or Heroic's folders; system builds come from packages");
+        bail!("system builds are managed by the package manager");
     }
     if !dir.join("proton").is_file() {
         bail!("{} is not a Proton build", dir.display());
     }
     if in_use(dir) {
-        bail!("it is in use by a running game; try again after the game closes");
+        bail!("it is in use by a running game. Try again after it closes");
     }
     // move aside first so a half-deleted build never looks installed
     let gone = parent.join(format!(".pm-del-{}-{}", dir.file_name().unwrap().to_string_lossy(), now()));
@@ -718,7 +719,8 @@ pub fn set_aside(ctx: &Ctx, dir: &Path, to: &str) -> Result<String> {
     let Some(cur) = rels.iter().position(|r| r.tag_name == id.tag) else { bail!("{} is not one of {}'s releases", id.tag, src.title) };
     // newest first: the current release and every one after `to`
     let end = rels.iter().position(|r| r.tag_name == to).filter(|&j| j > cur).unwrap_or(cur + 1);
-    let mut s = crate::ctx::Settings::load(ctx);
+    let _l = crate::ctx::settings_lock();
+    let mut s = crate::ctx::Settings::try_load(ctx)?;
     for r in &rels[cur..end] {
         let k = format!("{sid}:{}", r.tag_name);
         if !s.skipped.contains(&k) {
