@@ -290,7 +290,11 @@ pub struct FileLock {
 pub(crate) fn file_lock(m: &'static std::sync::Mutex<()>, name: &str) -> FileLock {
     use std::os::unix::io::AsRawFd;
     let guard = m.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("proton-manager");
+    // SAFETY: getuid cannot fail. Without a runtime folder, one per user in the temp folder.
+    let dir = match std::env::var_os("XDG_RUNTIME_DIR") {
+        Some(d) => PathBuf::from(d).join("proton-manager"),
+        None => std::env::temp_dir().join(format!("proton-manager-{}", unsafe { libc::getuid() })),
+    };
     let _ = fs::create_dir_all(&dir);
     let file = fs::OpenOptions::new().create(true).write(true).truncate(false).open(dir.join(name)).ok();
     if let Some(f) = &file {
