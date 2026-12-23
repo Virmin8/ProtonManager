@@ -413,6 +413,8 @@ pub struct ScsStatus {
     pub reason: String,
     /// When its shaders were last compiled (as SCSKiller wrote it).
     pub compiled_at: String,
+    /// SCSKiller's id for the game (steam:1234, faugus:proton-manager.<id>, …).
+    pub key: String,
 }
 
 /// SCSKiller's verdicts, by our "src:id" key; empty when SCSKiller isn't installed. Its files are
@@ -450,7 +452,7 @@ pub fn scskiller_status(ctx: &Ctx, games: &[crate::games::Game]) -> std::collect
             };
             // "warmed for driver …" says nothing new: keep the check's reason for a compiled game
             let reason = if s == "compiled" { text(check(key).and_then(|c| c.get("Reason"))) } else { text(v.get("StatusReason")) };
-            ScsStatus { state: s.into(), reason, compiled_at: text(v.get("WarmedAt")) }
+            ScsStatus { state: s.into(), reason, compiled_at: text(v.get("WarmedAt")), key: key.clone() }
         } else {
             let Some((key, check)) = keys.iter().find_map(|k| check(k).map(|c| (k, c))) else { continue };
             let state = json(data.join("games").join(key.replace(':', "_")).join("state.json"));
@@ -477,7 +479,7 @@ pub fn scskiller_status(ctx: &Ctx, games: &[crate::games::Game]) -> std::collect
                 "Unsupported" => "unsupported",
                 _ => continue,
             };
-            ScsStatus { state: s.into(), reason, compiled_at }
+            ScsStatus { state: s.into(), reason, compiled_at, key: key.clone() }
         };
         let mut status = status;
         // SCSKiller only reads its own records: shaders removed since (by hand, or after a driver
@@ -497,7 +499,7 @@ pub fn scskiller_status(ctx: &Ctx, games: &[crate::games::Game]) -> std::collect
 
 /// The games SCSKiller is compiling now, by its folder name (games/<name>): each compile runs
 /// scskiller_warm.exe with the game's work folder, X:\.local\share\SCSKiller\games\<name>\work.
-fn scskiller_compiling() -> std::collections::HashSet<String> {
+pub fn scskiller_compiling() -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
     for e in fs::read_dir("/proc").into_iter().flatten().flatten() {
         let Ok(cmd) = fs::read(e.path().join("cmdline")) else { continue };

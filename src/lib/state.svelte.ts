@@ -1,5 +1,5 @@
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import { type BackupProgress, bytes, type InstallerExit, api, key, type LibraryInfo, type Rating, type GameExit, type ProtonSuspect, type RolledBack, type ScsStatus, type StorageItem, type PrefixEvent, type Build, type Found, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
+import { type BackupProgress, bytes, type InstallerExit, api, key, type LibraryInfo, type Rating, type GameExit, type ProtonSuspect, type RolledBack, type ScsStatus, type ScsWindow, type StorageItem, type PrefixEvent, type Build, type Found, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
 import { capLabel, FPS_VAR, withCap } from "./fpscap";
 
 /** One Proton build, with each launcher's own copy of it (same folder name). */
@@ -156,6 +156,107 @@ class AppState {
   ratings = $state<Record<string, Rating>>({});
   /** SCSKiller's verdict per game ("src:id"); empty when it isn't installed. */
   scs = $state<Record<string, ScsStatus>>({});
+  /** SCSKiller's window: running, and with Proton Manager's add-on (then compiles can be asked for). */
+  scsWin = $state<ScsWindow | null>(null);
+  scsStarting = $state(false);
+  /** Compiling through SCSKiller is switched on in Settings and SCSKiller is installed. */
+  get scsOn() {
+    return !!this.ov?.settings.scskiller_compile && !!this.scsWin?.installed;
+  }
+
+  async loadScsWindow() {
+    try {
+      this.scsWin = await api.scskillerWindow();
+    } catch {
+      // only a check
+    }
+    // while SCSKiller compiles, follow its queue every 2 seconds
+    if (this.scsOn && this.scsQueue && !this.#scsPoll) {
+      this.#scsPoll = setInterval(() => void this.loadScsWindow(), 2000);
+    } else if ((!this.scsOn || !this.scsQueue) && this.#scsPoll) {
+      clearInterval(this.#scsPoll);
+      this.#scsPoll = null;
+      api.scskillerStatus().then((s) => (this.scs = s)).catch(() => {});
+    }
+  }
+  #scsPoll: ReturnType<typeof setInterval> | null = null;
+
+  /** SCSKiller's queue while it has games left: how far it is, and the game compiling now. */
+  get scsQueue() {
+    const items = this.scsWin?.queue?.items ?? [];
+    const finished = (s: string) => s === "Done" || s === "Failed" || s === "Stopped";
+    if (!items.some((i) => !finished(i.stage))) return null;
+    const now = items.find((i) => !finished(i.stage) && i.stage !== "Waiting") ?? null;
+    const name = (id: string) => {
+      const k = Object.entries(this.scs).find(([, s]) => s.key === id)?.[0];
+      return this.games.find((g) => key(g) === k)?.name ?? id;
+    };
+    return {
+      running: !!this.scsWin?.queue?.running,
+      total: items.length,
+      finished: items.filter((i) => finished(i.stage)).length,
+      current: now ? name(now.id) : "",
+      stage: now?.stage ?? "Waiting",
+      percent: now && now.total > 0 ? Math.floor((now.done / now.total) * 100) : null,
+    };
+  }
+
+  async stopScsQueue() {
+    try {
+      await api.scskillerStop();
+      this.note("Asked SCSKiller to stop its compile queue", "info");
+      void this.loadScsWindow();
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  /** Start SCSKiller with the add-on, or restart it when it runs without; then wait for it to answer. */
+  async startScskiller() {
+    this.scsStarting = true;
+    try {
+      await api.scskillerStart();
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        await this.loadScsWindow();
+        if (this.scsWin?.connected) break;
+      }
+      if (!this.scsWin?.connected) this.fail("SCSKiller started, but Proton Manager's add-on doesn't answer. See ~/.cache/proton-manager/scskiller-hook.log");
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.scsStarting = false;
+    }
+  }
+
+  /** Have SCSKiller compile one game's shaders (only offered when it needs it). */
+  async compile(g: Game) {
+    try {
+      await api.scsCompile([{ src: g.src, id: g.id }]);
+      this.note(`Sent ${g.name} to SCSKiller's compile queue`, "ok");
+      void this.loadScsWindow();
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  /** Have SCSKiller compile every game's shaders, already compiled ones too. */
+  async compileAll() {
+    const n = Object.values(this.scs).filter((s) => s.state !== "unsupported").length;
+    const ok = await this.confirm(
+      `Compile shaders for all ${n} games?`,
+      `They go into SCSKiller's compile queue, including games it already compiled, which are compiled again. This can take a long time, and the PC stays busy meanwhile.\n\nGames SCSKiller can't compile are left out. Follow and stop the compiles in SCSKiller's Queue page.`,
+      "Compile all",
+    );
+    if (!ok) return;
+    try {
+      const sent = await api.scsCompile();
+      this.note(`Sent ${sent} games to SCSKiller's compile queue`, "ok");
+      void this.loadScsWindow();
+    } catch (e) {
+      this.fail(e);
+    }
+  }
   /** A build is being put back on an earlier release. */
   rollingBack = $state("");
   /** Settings › Disk space: the last measurement (kept while the app runs) and when it was taken. */
@@ -308,6 +409,7 @@ class AppState {
       } else if (Date.now() - this.#scsAt >= 10_000) {
         this.#scsAt = Date.now();
         this.scs = await api.scskillerStatus();
+        void this.loadScsWindow();
       }
     } catch {
       // only a check
@@ -331,6 +433,7 @@ class AppState {
       this.ov = ov;
       void this.loadRatings();
       api.scskillerStatus().then((s) => (this.scs = s)).catch(() => {});
+      void this.loadScsWindow();
       // builds may have changed (installed, copied, removed, switched variant): re-check which need updating,
       // from the cached release lists (GitHub is asked at most every 20 minutes)
       void this.checkUpdates(false, true);

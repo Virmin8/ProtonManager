@@ -14,3 +14,6 @@ __pycache__/
 # local only
 /src-tauri/.cargo/
 /.vscode/
+/scskiller-hook/bin/
+/scskiller-hook/obj/
+/scskiller-hook/out/

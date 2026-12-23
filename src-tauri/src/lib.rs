@@ -11,6 +11,7 @@ pub mod library;
 pub mod notes;
 pub mod others;
 pub mod protondb;
+pub mod scskiller;
 pub mod selfupdate;
 pub mod services;
 pub mod shadercache;
@@ -327,6 +328,8 @@ struct SettingsPatch {
     settle: Option<u64>,
     own_shader_cache: Option<bool>,
     tidy_shader_caches: Option<bool>,
+    scskiller_compile: Option<bool>,
+    start_scskiller: Option<bool>,
 }
 
 #[tauri::command]
@@ -349,6 +352,12 @@ async fn save_settings(patch: SettingsPatch) -> CmdResult<Settings> {
     let tidy_now = patch.tidy_shader_caches == Some(true) && !s.tidy_shader_caches;
     if let Some(v) = patch.tidy_shader_caches {
         s.tidy_shader_caches = v
+    }
+    if let Some(v) = patch.scskiller_compile {
+        s.scskiller_compile = v
+    }
+    if let Some(v) = patch.start_scskiller {
+        s.start_scskiller = v
     }
     s.save(&ctx).map_err(err)?;
     if tidy_now {
@@ -611,6 +620,10 @@ pub fn run_gui() {
             storage_scan,
             storage_remove,
             storage_clear,
+            scs_compile,
+            scskiller_window,
+            scskiller_start,
+            scskiller_stop,
             get_overview,
             start_view,
             start_theme,
@@ -684,6 +697,14 @@ pub fn run_gui() {
             // surround sound while a game runs (not from test copies, which share the real sound server)
             if std::env::var_os("PM_START").is_none() && std::env::var_os("PM_THEME").is_none() {
                 audio::watch();
+                // SCSKiller with Proton Manager's add-on, so its window takes compiles from here
+                std::thread::spawn(|| {
+                    let ctx = Ctx::from_env();
+                    let s = Settings::load(&ctx);
+                    if s.scskiller_compile && s.start_scskiller && scskiller::program(&ctx).is_some() && !scskiller::window(&ctx).running {
+                        let _ = scskiller::start(&ctx);
+                    }
+                });
             }
             // shaders of an older graphics driver, when switched on: at start, then hourly (a driver
             // update needs no restart)
@@ -1015,6 +1036,49 @@ async fn scskiller_status() -> CmdResult<std::collections::HashMap<String, other
 #[tauri::command]
 async fn storage_scan() -> CmdResult<Vec<storage::Item>> {
     tauri::async_runtime::spawn_blocking(|| storage::scan(&Ctx::from_env())).await.map_err(|e| e.to_string())
+}
+
+/// Ask SCSKiller's window (running with Proton Manager's add-on) to compile: the games named, only
+/// those that need it; with none named, every game it knows, compiled or not. They go into its queue.
+#[tauri::command]
+async fn scs_compile(targets: Option<Vec<Target>>) -> CmdResult<usize> {
+    let ctx = Ctx::from_env();
+    let all = games::all(&ctx);
+    let (chosen, force): (Vec<games::Game>, bool) = match &targets {
+        Some(t) => (all.into_iter().filter(|g| t.iter().any(|x| x.src == g.src && x.id == g.id)).collect(), false),
+        None => (all, true),
+    };
+    let keys = scskiller::pick(&ctx, &chosen, force);
+    if keys.is_empty() {
+        return Err(if force { "SCSKiller has no games to compile".into() } else { "its shaders don't need compiling".into() });
+    }
+    scskiller::compile(&ctx, &keys).map_err(err)?;
+    Ok(keys.len())
+}
+
+/// SCSKiller's window: installed, running, running with Proton Manager's add-on.
+#[tauri::command]
+async fn scskiller_window() -> CmdResult<scskiller::Window> {
+    Ok(scskiller::window(&Ctx::from_env()))
+}
+
+/// Stop SCSKiller's compile queue.
+#[tauri::command]
+async fn scskiller_stop() -> CmdResult<()> {
+    scskiller::stop(&Ctx::from_env()).map_err(err)
+}
+
+/// Start SCSKiller with Proton Manager's add-on; if it runs without it, restart it.
+#[tauri::command]
+async fn scskiller_start() -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let ctx = Ctx::from_env();
+        let w = scskiller::window(&ctx);
+        if w.running { scskiller::restart(&ctx) } else { scskiller::start(&ctx) }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(err)
 }
 
 /// Clear one column of the disk space table for every game ("prefix", "shaders" or "backups").

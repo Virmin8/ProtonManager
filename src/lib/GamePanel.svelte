@@ -14,6 +14,7 @@
   let { game: g, lib, onclose }: { game: Game; lib: LibGame | undefined; onclose: () => void } = $props();
 
   const t = $derived<Target>({ src: g.src, id: g.id });
+  const scs = $derived(app.scs[key(g)]);
   const pm = $derived(g.src === "pm");
   /** Its launch settings as Game settings counts them (variables with a switch of their own left out). */
   const items = $derived(app.launchSettings(g));
@@ -456,7 +457,12 @@
     {:else}
       <button class="btn primary wide" disabled={app.creating.has(g.id) || busyHere} onclick={() => app.play(g)}>{app.creating.has(g.id) ? "Setting up its prefix…" : busyHere ? (app.prefixJob?.file ? "Restoring its prefix…" : "Backing up its prefix…") : "Play"}</button>
     {/if}
-    <Scs status={app.scs[key(g)]} full />
+    <div class="scsrow">
+      <Scs status={scs} full />
+      {#if scs?.state === "ready" && app.scsOn && app.scsWin?.connected}
+        <button class="btn sm" title="Send this game to SCSKiller's compile queue" onclick={() => app.compile(g)}>Compile</button>
+      {/if}
+    </div>
 
     <section>
       <h3>Proton</h3>
@@ -680,6 +686,8 @@
 </aside>
 
 <style>
+  .scsrow { display: flex; align-items: center; gap: 10px; }
+  .scsrow :global(p) { flex: 1; margin: 0; }
   .scrim { position: fixed; inset: 0; background: var(--scrim-soft); z-index: 40; }
   .panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 92vw); background: var(--panel); border-left: 1px solid var(--line); box-shadow: var(--elev-side); z-index: 41; display: flex; flex-direction: column; }
   header { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line-soft); }

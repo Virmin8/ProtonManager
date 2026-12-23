@@ -3,7 +3,7 @@
 # Packages the binary built by the release workflow (it sits next to this file there):
 # nothing is compiled here.
 pkgname=proton-manager
-pkgver=1.8.8
+pkgver=1.8.9
 pkgrel=1
 pkgdesc='Install Proton builds, run and manage your games (Steam, Heroic, Lutris, Faugus and your own), and keep their prefixes updated'
 arch=(x86_64)
@@ -21,12 +21,14 @@ install=proton-manager.install
 source=(proton-manager
         proton-manager.desktop
         proton-manager.png
+        scskiller-hook.dll
         LICENSE)
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm755 proton-manager "$pkgdir/usr/bin/proton-manager"
   install -Dm644 proton-manager.desktop "$pkgdir/usr/share/applications/proton-manager.desktop"
   install -Dm644 proton-manager.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/proton-manager.png"
+  install -Dm644 scskiller-hook.dll "$pkgdir/usr/lib/proton-manager/scskiller-hook.dll"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

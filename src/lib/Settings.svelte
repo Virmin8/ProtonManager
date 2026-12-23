@@ -138,10 +138,12 @@
   const total = $derived(Math.max(app.syncTotal, Object.keys(app.live).length));
   const position = $derived(Math.min(doneNow + 1, total));
 
-  async function setOption(k: "hide_wineboot" | "notify" | "own_shader_cache" | "tidy_shader_caches", v: boolean) {
+  async function setOption(k: "hide_wineboot" | "notify" | "own_shader_cache" | "tidy_shader_caches" | "scskiller_compile" | "start_scskiller", v: boolean) {
     try {
       await api.saveSettings({ [k]: v });
       await app.refresh();
+      // switched on: start SCSKiller with the add-on, unless it is open already (the sidebar restarts it)
+      if (k === "scskiller_compile" && v && app.ov?.settings.start_scskiller && app.scsWin && !app.scsWin.running) await app.startScskiller();
     } catch (e) {
       app.fail(e);
     }
@@ -337,6 +339,24 @@
         </span>
         <input class="switch" type="checkbox" checked={app.ov.settings.tidy_shader_caches} onchange={(e) => setOption("tidy_shader_caches", e.currentTarget.checked)} />
       </label>
+      {#if app.scsWin?.installed}
+        <label class="sec-row">
+          <span class="txt">
+            <span class="lbl">Compile shaders through SCSKiller</span>
+            <span class="small muted">Adds a Compile button to games that need their shaders compiled, and "Compile all shaders" to the sidebar, which compiles every game again whatever its state. The games go into SCSKiller's own compile queue, and the sidebar shows its progress. Needs SCSKiller running with Proton Manager's add-on: the sidebar shows whether it is and can restart it that way.</span>
+          </span>
+          <input class="switch" type="checkbox" checked={app.ov.settings.scskiller_compile} onchange={(e) => setOption("scskiller_compile", e.currentTarget.checked)} />
+        </label>
+      {/if}
+      {#if app.scsOn && app.scsWin}
+        <label class="sec-row">
+          <span class="txt">
+            <span class="lbl">Start SCSKiller with Proton Manager</span>
+            <span class="small muted">Starts SCSKiller in the tray with Proton Manager's add-on, so the Compile buttons can put games in its compile queue. Without it running that way, the buttons are hidden.{#if app.scsWin.autostarts} SCSKiller also starts by itself at sign-in, without the add-on: turn off its "Start at sign-in" setting so Proton Manager starts it instead.{/if}</span>
+          </span>
+          <input class="switch" type="checkbox" checked={app.ov.settings.start_scskiller} onchange={(e) => setOption("start_scskiller", e.currentTarget.checked)} />
+        </label>
+      {/if}
     {/if}
   </section>
 

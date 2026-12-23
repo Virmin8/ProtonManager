@@ -157,13 +157,33 @@
         <span class="stline {needUpdate ? 'warn' : 'ok'}" title={t}><span class="dot"></span><span class="btxt">{t}</span></span>
       {/if}
       {#if app.ov}
-        {@const st = [app.has("steam") ? `Steam ${app.ov.steam_running ? "running" : "closed"}` : "", app.has("heroic") ? `Heroic ${app.ov.heroic_running ? "running" : "closed"}` : ""].filter(Boolean)}
+        {@const st = [app.has("steam") ? `Steam ${app.ov.steam_running ? "running" : "closed"}` : "", app.has("heroic") ? `Heroic ${app.ov.heroic_running ? "running" : "closed"}` : "", app.scsOn && app.scsWin ? `SCSKiller ${app.scsWin.connected ? "running" : app.scsWin.running ? "running without add-on" : "closed"}` : ""].filter(Boolean)}
         {#if st.length}<span class="stline dim launchers">{st.join(" · ")}</span>{/if}
       {/if}
       <button class="btn primary wide" title={compact ? (app.syncing ? "Updating prefixes…" : "Update prefixes") : undefined} onclick={() => app.sync(null)} disabled={app.syncing}>
         <svg class="bico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4" /></svg>
         <span class="btxt">{app.syncing ? "Updating prefixes…" : "Update prefixes"}</span>
       </button>
+      {#if app.scsOn && app.scsWin}
+        {#if app.scsWin.connected && app.scsQueue}
+          {@const q = app.scsQueue}
+          {@const what = q.current ? `${q.current}: ${q.stage === "Warming" && q.percent !== null ? `${q.percent}%` : q.stage.toLowerCase()}` : q.running ? "starting" : "waiting (queue stopped)"}
+          <button class="btn wide prog" style={`--p: ${q.total ? ((q.finished + (q.percent ?? 0) / 100) / q.total) * 100 : 0}%`} title={`SCSKiller is compiling: game ${Math.min(q.finished + 1, q.total)} of ${q.total}. ${what}. Click to stop the queue (the game compiling finishes cleanly).`} onclick={() => app.stopScsQueue()}>
+            <svg class="bico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5" /></svg>
+            <span class="btxt">Compiling {Math.min(q.finished + 1, q.total)}/{q.total}{q.percent !== null ? ` · ${q.percent}%` : ""}</span>
+          </button>
+          {#if !compact}{@const name = q.current ?? (q.running ? "Starting" : "Queue stopped")}<span class="stline dim scsnow" title={name}>{name}</span>{/if}
+        {:else if app.scsWin.connected}
+          <button class="btn wide" title={compact ? "Compile all shaders in SCSKiller" : "Send every game to SCSKiller's compile queue, already compiled ones too"} onclick={() => app.compileAll()}>
+            <svg class="bico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
+            <span class="btxt">Compile all shaders</span>
+          </button>
+        {:else}
+          <button class="btn sm ghost wide" disabled={app.scsStarting || !app.scsWin.has_hook} title={!app.scsWin.has_hook ? "Proton Manager's add-on for SCSKiller is missing: reinstall Proton Manager" : app.scsWin.running ? "SCSKiller runs without Proton Manager's add-on, so Proton Manager can't send it games to compile. Restart it with the add-on (not while it compiles)." : "Start SCSKiller in the tray with Proton Manager's add-on"} onclick={() => app.startScskiller()}>
+            <span class="btxt">{app.scsStarting ? "Starting SCSKiller…" : app.scsWin.running ? "Restart SCSKiller with add-on" : "Start SCSKiller"}</span>
+          </button>
+        {/if}
+      {/if}
       <div class="row tools">
         <button class="btn sm ghost" title={compact ? `Activity${app.log.length ? ` · ${app.log.length}` : ""}` : undefined} onclick={() => (app.activityOpen = true)}>
           <svg class="bico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /></svg>
@@ -253,6 +273,8 @@
   .status { display: flex; flex-direction: column; gap: 8px; padding: 12px 6px 0; border-top: 1px solid var(--line-soft); }
   .stline { display: flex; align-items: center; gap: 7px; font-size: 12px; }
   .stline.ok { color: var(--ok); }
+  .stline.scsnow { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .btn.prog, .btn.prog:hover:not(:disabled) { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 30%, transparent) var(--p), transparent var(--p)), var(--panel); transition: background 0.4s; }
   .stline.warn { color: var(--warn); }
   .stline.info { color: var(--accent-ink); }
   .stline.dim { color: var(--muted); }

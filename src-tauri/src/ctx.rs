@@ -196,6 +196,10 @@ pub struct Settings {
     pub own_shader_cache: bool,
     /// Remove shaders compiled for an older graphics driver from Proton Manager's games (shadercache::tidy).
     pub tidy_shader_caches: bool,
+    /// Compile buttons that put games in SCSKiller's queue through Proton Manager's add-on (scskiller.rs).
+    pub scskiller_compile: bool,
+    /// Start SCSKiller in the tray with Proton Manager's add-on when Proton Manager starts (scskiller.rs).
+    pub start_scskiller: bool,
     /// Sound card profile while a game runs (e.g. HDMI 5.1); None: off (audio::watch).
     pub game_audio: Option<crate::audio::GameAudio>,
     /// Anything else in the file (kept as is).
@@ -217,6 +221,8 @@ impl Default for Settings {
             proton_ini: BTreeMap::new(),
             own_shader_cache: false,
             tidy_shader_caches: false,
+            scskiller_compile: false,
+            start_scskiller: true,
             game_audio: None,
             other: BTreeMap::new(),
         }

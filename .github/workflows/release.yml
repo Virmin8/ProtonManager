@@ -21,7 +21,7 @@ jobs:
     steps:
       - name: deps
         run: |
-          pacman -Syu --noconfirm --needed git rust nodejs npm github-cli \
+          pacman -Syu --noconfirm --needed git rust nodejs npm github-cli dotnet-sdk \
             webkit2gtk-4.1 gtk3 libsoup3 openssl librsvg xz
 
       - uses: actions/checkout@v5
@@ -53,11 +53,16 @@ jobs:
       - name: build
         run: npm run tauri build -- --no-bundle -- --locked
 
+      # Proton Manager's add-on for SCSKiller's window (a .NET startup hook, see src-tauri/src/scskiller.rs)
+      - name: build SCSKiller add-on
+        run: dotnet build scskiller-hook -c Release -o scskiller-hook/out
+
       - name: build package
         run: |
           work=/tmp/proton-manager
           cp -r packaging/arch "$work"
           cp src-tauri/target/release/proton-manager "$work/"
+          cp scskiller-hook/out/scskiller-hook.dll "$work/"
           cp src-tauri/icons/icon.png "$work/proton-manager.png"
           cp LICENSE "$work/"
           sed -i "s/^pkgver=.*/pkgver=${VERSION}/; s/^pkgrel=.*/pkgrel=1/" "$work/PKGBUILD"

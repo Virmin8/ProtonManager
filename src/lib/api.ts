@@ -205,7 +205,19 @@ export interface ShaderCache {
   paths: string[];
 }
 
-export interface ScsStatus { state: "compiled" | "ready" | "compiling" | "recording" | "unsupported"; reason: string; compiled_at: string }
+export interface ScsStatus { state: "compiled" | "ready" | "compiling" | "recording" | "unsupported"; reason: string; compiled_at: string; key: string }
+/** SCSKiller's window, and whether it runs with Proton Manager's add-on (which lets compiles be asked for). */
+export interface ScsWindow {
+  installed: boolean;
+  running: boolean;
+  connected: boolean;
+  version: string;
+  /** SCSKiller starts by itself at sign-in, so without the add-on. */
+  autostarts: boolean;
+  has_hook: boolean;
+  /** SCSKiller's compile queue (its Queue page), read through the add-on. */
+  queue: { running: boolean; items: { id: string; stage: string; done: number; total: number; failed: number }[] } | null;
+}
 export interface StorageItem {
   kind: "game" | "leftover" | "build" | "installers" | "backups" | "shared";
   name: string;
@@ -298,6 +310,8 @@ export interface Settings {
   own_shader_cache: boolean;
   /** Remove shaders compiled for an older graphics driver from Proton Manager's games */
   tidy_shader_caches: boolean;
+  scskiller_compile: boolean;
+  start_scskiller: boolean;
   /** Sound device and profile while a game runs; null: off */
   game_audio: { card: string; profile: string } | null;
   build_defaults: Record<string, Record<string, string>>;
@@ -440,6 +454,13 @@ export const api = {
   stopSkipping: (source: string) => invoke<void>("stop_skipping", { source }),
   scskillerStatus: () => invoke<Record<string, ScsStatus>>("scskiller_status"),
   launchSeen: (key: string) => invoke<LaunchSeen | null>("launch_seen", { key }),
+  /** Ask SCSKiller's window to compile: these games if they need it; with none given, every game, compiled or not. */
+  scsCompile: (targets?: Target[]) => invoke<number>("scs_compile", { targets: targets ?? null }),
+  scskillerWindow: () => invoke<ScsWindow>("scskiller_window"),
+  /** Start SCSKiller with the add-on (restarting it if it runs without). */
+  scskillerStart: () => invoke<void>("scskiller_start"),
+  /** Stop SCSKiller's compile queue, as its Stop button does. */
+  scskillerStop: () => invoke<void>("scskiller_stop"),
   onLaunchSeen: (f: (key: string) => void): Promise<UnlistenFn> => listen<string>("launch-seen", (e) => f(e.payload)),
   storageScan: () => invoke<StorageItem[]>("storage_scan"),
   storageRemove: (path: string) => invoke<void>("storage_remove", { path }),

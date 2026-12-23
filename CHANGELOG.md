@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.8.9] - 2026-12-23 — Compile shaders through SCSKiller
+
+- **Compile shaders through SCSKiller** (Settings, off by default, shown when SCSKiller is installed).
+  Adds a Compile button to games whose shaders need compiling, and "Compile all shaders" to the
+  sidebar, which compiles every game again whatever its state. The games go into SCSKiller's own
+  compile queue, shown in its window.
+- While SCSKiller compiles, the sidebar button shows the progress ("Compiling 3/12 · 45%") with the
+  game being compiled under it; clicking it stops the queue after the current game's step.
+- This works through a small add-on (a .NET startup hook) that Proton Manager loads into SCSKiller
+  when it starts it. The sidebar shows whether SCSKiller is running with it, and "Restart SCSKiller
+  with add-on" starts it that way. "Start SCSKiller with Proton Manager" starts it in the tray.
+
 ## [1.8.8] - 2026-12-23 — Clear all, Wineland patch removed
 
 - **Disk space:** "Clear all" above the Prefix, Shader cache and Backups columns clears that column for
