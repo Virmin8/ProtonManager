@@ -62,7 +62,8 @@ jobs:
 
       - name: build package
         run: |
-          work="$(mktemp -d)/proton-manager"
+          work=/tmp/proton-manager-package
+          rm -rf "$work"
           cp -r packaging/arch "$work"
           cp src-tauri/target/release/proton-manager "$work/"
           cp scskiller-hook/out/scskiller-hook.dll "$work/"
