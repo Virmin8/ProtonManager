@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.9.1] - 2026-12-25 — Sound switches only for games
+
+- **Sound while playing** switches only for your games: the ones in Proton Manager's library, installed
+  Steam and Heroic games, and games in Lutris and Faugus. Installers, updates, Steam's install scripts
+  and other Windows programs leave the sound unchanged.
+
 ## [1.9.0] - 2026-12-23 — Remove options, instant updates, safer settings
 
 - **Removing a game** can also delete its game files and its shader cache. Folders that hold other

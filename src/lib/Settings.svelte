@@ -260,7 +260,7 @@
 
   {#if cards.length}
     <section class="card" aria-labelledby="snd-h">
-      <header class="sec-head"><div class="col" style="gap:4px"><h2 id="snd-h">Sound while playing</h2><p class="small muted">Switches the sound output while a game is running, from any launcher, and restores it afterwards. Requires Proton Manager to be running.</p></div></header>
+      <header class="sec-head"><div class="col" style="gap:4px"><h2 id="snd-h">Sound while playing</h2><p class="small muted">Switches the sound output while a game from the library, Steam, Heroic, Lutris or Faugus is running, and restores it afterwards. Installers, updates and other programs leave it unchanged. Requires Proton Manager to be running.</p></div></header>
       <label class="sec-row">
         <span class="txt"><span class="lbl">Device</span><span class="small muted">Off leaves the sound unchanged</span></span>
         <select class="field sndsel" value={audioCard} onchange={(e) => pickCard(e.currentTarget.value)}>

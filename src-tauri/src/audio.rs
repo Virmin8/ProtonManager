@@ -1,4 +1,4 @@
-//! Surround sound while playing: while any game runs, the sound card is switched to a chosen profile
+//! Surround sound while playing: while a game Proton Manager knows runs (not installers or other programs), the sound card is switched to a chosen profile
 //! (e.g. HDMI 5.1), and when the last game has closed it goes back to the profile and output it had.
 //! Through `pactl` (PipeWire's PulseAudio interface). Only while Proton Manager runs (it watches from
 //! the tray); a switch left behind by a crash is undone at the next start.
@@ -6,10 +6,11 @@
 use crate::ctx::{Ctx, Settings, read_lossy, which, write_atomic};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The profile games get: a card and one of its profiles, as pactl names them.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
@@ -176,38 +177,128 @@ pub fn restore(ctx: &Ctx) {
     let _ = fs::remove_file(state_file(ctx));
 }
 
-/// One process's environment and command line, for telling a running game.
-fn is_game(pid: &str) -> bool {
-    let cmd = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-    let args: Vec<&[u8]> = cmd.split(|b| *b == 0).collect();
-    // Steam starts every game (and non-Steam shortcut) under its reaper: "reaper SteamLaunch AppId=…"
-    if args.iter().any(|a| *a == b"SteamLaunch") {
-        return true;
-    }
-    let Ok(env) = fs::read(format!("/proc/{pid}/environ")) else { return false };
-    let var = |k: &str| {
-        let key = format!("{k}=");
-        env.split(|b| *b == 0).find_map(|v| v.strip_prefix(key.as_bytes())).map(|v| String::from_utf8_lossy(v).into_owned())
-    };
-    // Proton Manager's own games (installers are marked with '@')
-    if var(crate::library::GAME_VAR).is_some_and(|v| !v.is_empty() && !v.starts_with('@')) {
-        return true;
-    }
-    // Heroic, Lutris and Faugus run games through umu: a Windows program with a store set
-    // (Proton Manager's own prefix set-up uses STORE=none)
-    let windows_program = args.first().is_some_and(|a| a.to_ascii_lowercase().ends_with(b".exe"));
-    windows_program && var("GAMEID").is_some() && var("STORE").is_none_or(|s| s != "none")
+/// The games Proton Manager knows, for telling a game from any other program being run.
+#[derive(Default)]
+struct Known {
+    /// The programs of its own games, and of Lutris's and Faugus's.
+    exes: HashSet<PathBuf>,
+    /// The folders of installed Steam and Heroic games (what those launchers start from there).
+    dirs: Vec<PathBuf>,
 }
 
-pub fn game_running() -> bool {
-    let me = std::process::id().to_string();
-    fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|p| p.bytes().all(|b| b.is_ascii_digit()) && *p != me)
-        .any(|p| is_game(&p))
+/// A path for comparing: links followed, case ignored (as Windows does).
+fn plain(p: &Path) -> PathBuf {
+    let p = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    PathBuf::from(p.to_string_lossy().to_lowercase())
+}
+
+/// Setup programs and redistributables, which are never the game even when they sit in its folder.
+fn is_setup(p: &Path) -> bool {
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    ["setup", "install", "unins"].iter().any(|s| stem.starts_with(s))
+        || p.components().any(|c| matches!(c.as_os_str().to_string_lossy().to_lowercase().as_str(), "_commonredist" | "__redist" | "_redist" | "redist"))
+}
+
+impl Known {
+    fn load(ctx: &Ctx) -> Known {
+        let mut exes: Vec<PathBuf> = Vec::new();
+        for g in crate::library::Library::load(ctx).games.iter().filter(|g| !g.exe.is_empty()) {
+            let exe = PathBuf::from(&g.exe);
+            exes.extend(crate::others::real_exe(&exe));
+            exes.push(exe);
+        }
+        let none = HashSet::new();
+        exes.extend(crate::others::lutris(ctx, &none).into_iter().chain(crate::others::faugus(ctx, &none)).map(|c| PathBuf::from(c.exe)));
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if ctx.installed("steam") {
+            dirs.extend(crate::steam::games(ctx).into_iter().map(|g| g.install_dir));
+        }
+        if ctx.installed("heroic") {
+            dirs.extend(crate::heroic::install_dirs(ctx).into_values());
+        }
+        Known {
+            exes: exes.iter().map(|p| plain(p)).collect(),
+            // never a whole drive
+            dirs: dirs.iter().filter(|d| d.is_absolute() && d.components().count() > 2).map(|d| plain(d)).collect(),
+        }
+    }
+
+    fn is_exe(&self, p: &Path) -> bool {
+        !is_setup(p) && self.exes.contains(&plain(p))
+    }
+
+    /// Something a launcher starts: a known program, or a file in an installed game's folder.
+    fn is_launched(&self, p: &Path) -> bool {
+        // a folder is an argument, not a program (SCSKiller names the game's when it compiles shaders)
+        if is_setup(p) || p.is_dir() {
+            return false;
+        }
+        let p = plain(p);
+        self.exes.contains(&p) || self.dirs.iter().any(|d| p != *d && p.starts_with(d))
+    }
+}
+
+/// A Windows path as a Linux one, by the prefix's drive letters. Linux paths come back as they are.
+fn linux_path(arg: &str, prefix: Option<&Path>) -> Option<PathBuf> {
+    if arg.starts_with('/') {
+        return Some(PathBuf::from(arg));
+    }
+    let (drive, rest) = arg.split_once(':').filter(|(d, _)| d.len() == 1 && d.as_bytes()[0].is_ascii_alphabetic())?;
+    let rest = rest.replace('\\', "/");
+    let drive = drive.to_lowercase();
+    let root = if drive == "z" { PathBuf::from("/") } else { prefix?.join("dosdevices").join(format!("{drive}:")) };
+    Some(root.join(rest.trim_start_matches('/')))
+}
+
+/// Is this process a known game, or what starts one? Launch commands (Steam's reaper, umu-run,
+/// proton, wine) name the game's program, and run from before it opens the sound device until it has
+/// closed. Installers, updates and Steam's install scripts go through the same commands with
+/// programs that aren't a game's.
+fn runs_game(args: &[String], prefix: Option<&Path>, known: &Known) -> bool {
+    let name = |a: &str| a.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+    // "python3 /usr/bin/umu-run <exe>", "reaper SteamLaunch AppId=… -- <command>"
+    let launcher = args.iter().take(3).any(|a| a == "SteamLaunch" || matches!(name(a).as_str(), "umu-run" | "umu.exe" | "proton" | "wine" | "wine64"));
+    if launcher {
+        return args.iter().filter_map(|a| linux_path(a, prefix)).any(|p| known.is_launched(&p));
+    }
+    // the game itself, started some other way (from a store's own launcher, say)
+    args.first().filter(|a| a.to_lowercase().ends_with(".exe")).and_then(|a| linux_path(a, prefix)).is_some_and(|p| known.is_exe(&p))
+}
+
+/// The Wine prefix a process runs in.
+fn prefix_of(pid: u32) -> Option<PathBuf> {
+    let env = fs::read(format!("/proc/{pid}/environ")).ok()?;
+    env.split(|b| *b == 0).find_map(|v| v.strip_prefix(b"WINEPREFIX=")).map(|v| PathBuf::from(String::from_utf8_lossy(v).into_owned()))
+}
+
+/// Looks for running games, reading the list of games again now and then while Windows programs run.
+#[derive(Default)]
+struct Finder {
+    known: Option<(Instant, Known)>,
+}
+
+impl Finder {
+    fn game_running(&mut self, ctx: &Ctx) -> bool {
+        let me = std::process::id();
+        let procs: Vec<(u32, Vec<String>)> = fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+            .filter(|p| *p != me)
+            .map(|p| (p, crate::ctx::cmdline(p)))
+            // Steam's reaper, or anything to do with a Windows program
+            .filter(|(_, a)| a.iter().any(|a| a == "SteamLaunch" || a.to_lowercase().ends_with(".exe")))
+            .collect();
+        if procs.is_empty() {
+            return false;
+        }
+        if self.known.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(15)) {
+            self.known = Some((Instant::now(), Known::load(ctx)));
+        }
+        let Some((_, known)) = &self.known else { return false };
+        procs.iter().any(|(pid, args)| runs_game(args, prefix_of(*pid).as_deref(), known))
+    }
 }
 
 /// Watch for games in the background, switching while one runs (when set in Settings).
@@ -217,14 +308,15 @@ pub fn watch() {
     }
     std::thread::spawn(|| {
         let ctx = Ctx::from_env();
-        if !game_running() {
+        let mut games = Finder::default();
+        if !games.game_running(&ctx) {
             restore(&ctx);
         }
         let mut idle = 0;
         loop {
             std::thread::sleep(Duration::from_secs(3));
             let switched = load_switched(&ctx).is_some();
-            if game_running() {
+            if games.game_running(&ctx) {
                 idle = 0;
                 if !switched && let Some(want) = Settings::load(&ctx).game_audio.filter(|g| !g.card.is_empty()) {
                     switch(&ctx, &want);
@@ -245,23 +337,67 @@ pub fn watch() {
 mod tests {
     use super::*;
 
+    fn runs(args: &[&str]) -> bool {
+        let known = Known {
+            exes: [PathBuf::from("/games/control/control.exe"), PathBuf::from("/games/odd/setup.exe")].into(),
+            dirs: vec![PathBuf::from("/steam/steamapps/common/some game")],
+        };
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        runs_game(&args, None, &known)
+    }
+
     #[test]
-    fn tells_a_running_game() {
-        // Proton Manager's own game: marked, and not an installer ('@')
-        let mut game = Command::new("sleep").arg("30").env(crate::library::GAME_VAR, "audio-test").spawn().unwrap();
-        let mut setup = Command::new("sleep").arg("30").env(crate::library::GAME_VAR, "@installer").spawn().unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        assert!(is_game(&game.id().to_string()));
-        assert!(!is_game(&setup.id().to_string()));
-        // Steam's reaper
-        let mut reaper = Command::new("sh").args(["-c", "sleep 30; :", "SteamLaunch", "AppId=1"]).spawn().unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        assert!(is_game(&reaper.id().to_string()));
-        let _ = reaper.kill();
-        let _ = reaper.wait();
-        for c in [&mut game, &mut setup] {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
+    fn known_games_count() {
+        assert!(runs(&["/usr/bin/python3", "/usr/bin/umu-run", "/games/Control/Control.exe", "-dx12"]));
+        assert!(runs(&["python3", "/x/Proton Latest/proton", "waitforexitandrun", "/games/Control/Control.exe"]));
+        assert!(runs(&[r"Z:\games\Control\Control.exe"]));
+        // Steam: Windows and native games
+        assert!(runs(&["/s/reaper", "SteamLaunch", "AppId=1", "--", "/x/proton", "waitforexitandrun", "/steam/steamapps/common/Some Game/bin/game.exe"]));
+        assert!(runs(&["/s/reaper", "SteamLaunch", "AppId=1", "--", "/steam/steamapps/common/Some Game/game.sh"]));
+    }
+
+    #[test]
+    fn other_programs_do_not() {
+        // installers and updates, through umu, Proton or Steam (also as a non-Steam shortcut)
+        assert!(!runs(&["/usr/bin/python3", "/usr/bin/umu-run", "/downloads/setup.exe"]));
+        assert!(!runs(&["/usr/bin/python3", "/usr/bin/umu-run", "/downloads/Control Update 2.exe"]));
+        assert!(!runs(&["/s/reaper", "SteamLaunch", "AppId=99", "--", "/x/proton", "waitforexitandrun", "/downloads/update.exe"]));
+        assert!(!runs(&[r"Z:\downloads\update.exe"]));
+        // Steam's install script and redistributables
+        assert!(!runs(&["/s/reaper", "SteamLaunch", "AppId=1", "--", "/x/proton", "run", "/steam/legacycompat/iscriptevaluator.exe"]));
+        assert!(!runs(&["/s/reaper", "SteamLaunch", "AppId=1", "--", "/x/proton", "run", "/steam/steamapps/common/Some Game/_CommonRedist/vc.exe"]));
+        // a setup program set as a game's program for a while
+        assert!(!runs(&["/usr/bin/python3", "/usr/bin/umu-run", "/games/odd/setup.exe"]));
+        // something only reading the game's file, and Wine's own programs
+        assert!(!runs(&["sha256sum", "/games/Control/Control.exe"]));
+        assert!(!runs(&[r"C:\windows\system32\services.exe"]));
+    }
+
+    #[test]
+    fn drive_letters() {
+        let prefix = std::env::temp_dir().join(format!("pm-audio-{}", std::process::id()));
+        fs::create_dir_all(prefix.join("dosdevices")).unwrap();
+        fs::create_dir_all(prefix.join("disk/Games")).unwrap();
+        fs::write(prefix.join("disk/Games/Fake.exe"), "").unwrap();
+        std::os::unix::fs::symlink(prefix.join("disk"), prefix.join("dosdevices/s:")).unwrap();
+        let known = Known { exes: [plain(&prefix.join("disk/Games/Fake.exe"))].into(), dirs: vec![] };
+        let args = [r"S:\Games\Fake.exe".to_string()];
+        assert!(runs_game(&args, Some(&prefix), &known));
+        assert!(!runs_game(&args, None, &known));
+        // a folder inside a game's folder, as SCSKiller's shader compiler is given
+        let known = Known { exes: HashSet::new(), dirs: vec![plain(&prefix.join("disk"))] };
+        let run = |last: &str| runs_game(&["/x/proton".to_string(), "run".into(), last.into()], Some(&prefix), &known);
+        assert!(run(r"S:\Games\Fake.exe"));
+        assert!(!run(r"S:\Games"));
+        let _ = fs::remove_dir_all(&prefix);
+    }
+
+    /// Against this PC's real games and processes: cargo test --lib live_look -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn live_look() {
+        let ctx = Ctx::from_env();
+        let k = Known::load(&ctx);
+        println!("{} programs, {} folders; game running: {}", k.exes.len(), k.dirs.len(), Finder::default().game_running(&ctx));
     }
 }

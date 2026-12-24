@@ -287,7 +287,7 @@ pub fn list_for_scskiller(ctx: &Ctx, lib: &crate::library::Library) -> Result<()
 /// The real game behind an Unreal Engine launcher stub: for `<game>/Stub.exe`, the exe in
 /// `<game>/<Project>/Binaries/Win64` named `Stub_.exe`, `Stub-Win64-Shipping.exe` or
 /// `Stub<anything>-Shipping.exe` (case ignored). None when the exe is not such a stub.
-fn real_exe(exe: &Path) -> Option<PathBuf> {
+pub(crate) fn real_exe(exe: &Path) -> Option<PathBuf> {
     let stem = exe.file_stem()?.to_str()?.to_lowercase();
     let root = exe.parent()?;
     let matches = |name: &str| {
