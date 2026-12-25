@@ -583,7 +583,7 @@ export function ownDefaults(b: Build): Record<string, string> {
   return Object.fromEntries(Object.entries(b.user ?? {}).filter(([k]) => !(k in b.global)));
 }
 
-/** Upscalers a game ships, from the DLLs in its folder. */
+/** Upscalers a game ships, from the DLLs in its folder (fsr.file is empty when FSR 2 is built into the game). */
 export interface Found {
   dlss: string | null;
   dlss_fg: boolean;

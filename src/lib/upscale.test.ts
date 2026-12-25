@@ -65,6 +65,11 @@ describe("upgradePlan", () => {
 });
 
 describe("optiscalerReason", () => {
+  it("shows FSR 2 built into the game", () => {
+    const c = chips(found({ fsr: { label: "FSR 2", version: null, file: "", upgradable: false } }));
+    expect(c[0].text).toBe("FSR 2");
+    expect(c[0].title).toContain("Ships: built into the game");
+  });
   it("suggests OptiScaler only when the GPU's own upscaler is missing", () => {
     expect(optiscalerReason(found({ dlss: "3.7" }), sys("nvidia"))).toBeNull();
     expect(optiscalerReason(found({ fsr: fsr31 }), sys("nvidia"))).toContain("No DLSS");

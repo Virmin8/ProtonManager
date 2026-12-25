@@ -338,7 +338,7 @@
                 {#if groupBy !== "launcher"}<th scope="col" class="c">Launcher</th>{/if}
                 {#if groupBy !== "proton"}<th scope="col">Proton</th>{/if}
                 <th scope="col" class="c">Launch settings</th>
-                <th scope="col" title="Detected from the game's files. FSR 1 and 2 are often built in and cannot be detected.">Upscalers{#if !app.upscalersLoaded}<span class="small muted"> …</span>{/if}</th>
+                <th scope="col" title="Detected from the game's files. FSR 1 is built into games and cannot be detected.">Upscalers{#if !app.upscalersLoaded}<span class="small muted"> …</span>{/if}</th>
                 <th scope="col" title="Detected from the game's files">Frame Generation</th>
                 <th scope="col" title="ML denoising for ray tracing, detected from the game's files">Ray Reconstruction</th>
                 {#if hasHud}<th scope="col" class="c" title="Performance overlay, configured in Goverlay">MangoHud</th>{/if}
@@ -400,7 +400,7 @@
                       <td>
                         <div class="tags uptags">
                           {#each ups as u (u.kind)}<span class={`up ${u.kind}`} class:upg={!!u.up} title={u.title}>{u.text}{#if u.up}<span class="arrow" aria-label=", upgraded">↑</span>{/if}</span>{/each}
-                          {#if up && !ups.length}<span class="small muted" title="No DLSS, FSR or XeSS files found. FSR 1 or 2 may be built in.">Not supported</span>{/if}
+                          {#if up && !ups.length}<span class="small muted" title="No DLSS, FSR or XeSS files found. FSR 1 may be built in.">Not supported</span>{/if}
                           {#if !up && app.upscalersLoaded}<span class="small muted" title={g.dir ? `Could not read ${g.dir}` : "Game folder unknown"}>—</span>{/if}
                         </div>
                       </td>

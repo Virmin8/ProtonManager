@@ -137,7 +137,7 @@ export function chips(f: Found | undefined, plan: Plan = {}): Chip[] {
     out.push(
       withUp(
         { kind: "fsr", text: f.fsr.label.replace(" Vulkan", ""), title: `AMD ${f.fsr.label}` },
-        `${f.fsr.version ? `FidelityFX ${shortVer(f.fsr.version)}` : "version unknown"}${f.fsr.file ? ` (${f.fsr.file})` : ""}`,
+        f.fsr.file ? `${f.fsr.version ? `FidelityFX ${shortVer(f.fsr.version)}` : "version unknown"} (${f.fsr.file})` : "built into the game",
         f.fsr.upgradable ? "" : "Too old for the FSR 4 upgrade to replace.",
         plan.fsr,
       ),

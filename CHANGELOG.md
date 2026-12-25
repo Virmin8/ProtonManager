@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.9.2] - 2026-12-25 — FSR 2 built into games
+
+- **FSR 2 built into a game** is now detected, such as in Alan Wake 2. Before, only games with separate
+  FSR files showed it.
+
 ## [1.9.1] - 2026-12-25 — Sound switches only for games
 
 - **Sound while playing** switches only for your games: the ones in Proton Manager's library, installed

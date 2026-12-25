@@ -1,11 +1,13 @@
 //! Which upscalers a game ships (DLSS, FSR, XeSS), found from the DLLs in its folder, with their
-//! versions from the DLLs' version resources. FSR 1 and 2 are often built into the game's own
-//! executable, so a game without FSR files can still have it: "not found" isn't "none".
+//! versions from the DLLs' version resources. FSR 2 is often built into the game's own executable:
+//! found by the names of its shader passes and functions. FSR 1 leaves no such trace, so "not
+//! found" isn't "none".
 
 use crate::ctx::Ctx;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -42,7 +44,7 @@ pub struct Fsr {
     /// "FSR 3.1", "FSR 3.0", "FSR 2"…
     pub label: String,
     pub version: Option<String>,
-    /// The DLL it was found in (an updater swaps it by name).
+    /// The DLL it was found in (an updater swaps it by name). Empty: built into the executable.
     #[serde(default)]
     pub file: String,
     /// FSR 4 is there, or the FSR 4 upgrade (PROTON_FSR4_UPGRADE, or Wineland's upscaler upgrade)
@@ -97,9 +99,43 @@ fn keep_newest(slot: &mut Option<String>, v: Option<String>) {
     }
 }
 
+/// Smaller programs are launchers, crash reporters and the like, not the game.
+const GAME_EXE_MIN: u64 = 5 << 20;
+
+/// Is FSR 2 compiled into this program? Its SDK's shader pass ("ffx_fsr2_rcas_pass") and function
+/// ("ffxFsr2ContextCreate") names stay in it. A bare "FSR2" turns up in unrelated data, so it
+/// doesn't count.
+fn has_fsr2_inside(path: &Path) -> bool {
+    fsr2_in(|| fs::File::open(path), 1 << 20)
+}
+
+fn fsr2_in<R: Read>(open: impl FnOnce() -> std::io::Result<R>, chunk: usize) -> bool {
+    const OVERLAP: usize = 16; // longer than any of the names
+    let Ok(re) = regex::bytes::Regex::new("ffx_fsr2_|ffxFsr2|FFXFSR2") else { return false };
+    let Ok(mut r) = open() else { return false };
+    let mut buf = vec![0u8; OVERLAP + chunk];
+    let mut kept = 0;
+    loop {
+        let n = match r.read(&mut buf[kept..]) {
+            Ok(0) => return false,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return false,
+        };
+        let end = kept + n;
+        if re.is_match(&buf[..end]) {
+            return true;
+        }
+        // A name can be split between two reads.
+        kept = end.min(OVERLAP);
+        buf.copy_within(end - kept..end, 0);
+    }
+}
+
 /// Look through a game's folder (8 levels deep, without following links).
 pub fn scan(dir: &Path) -> Found {
     let mut f = Found::default();
+    let mut exes = Vec::new();
     let mut stack = vec![(dir.to_path_buf(), 0u8)];
     while let Some((d, depth)) = stack.pop() {
         let Ok(rd) = fs::read_dir(&d) else { continue };
@@ -147,6 +183,11 @@ pub fn scan(dir: &Path) -> Found {
                     f.fsr_fg_legacy = true;
                 }
                 "optiscaler.ini" | "optiscaler.log" => f.optiscaler_files = true,
+                n if n.ends_with(".exe") => {
+                    if e.metadata().map(|m| m.len() >= GAME_EXE_MIN).unwrap_or(false) {
+                        exes.push(path);
+                    }
+                }
                 n => {
                     if let Some((label, upgradable, rank)) = fsr_kind(n)
                         && f.fsr.as_ref().map(|x| rank > x.rank).unwrap_or(true)
@@ -161,6 +202,10 @@ pub fn scan(dir: &Path) -> Found {
             }
         }
     }
+    // Reading whole programs is slow: only when no file told.
+    if f.fsr.is_none() && exes.iter().any(|p| has_fsr2_inside(p)) {
+        f.fsr = Some(Fsr { label: "FSR 2".into(), version: None, file: String::new(), upgradable: false, rank: 1 });
+    }
     f
 }
 
@@ -171,7 +216,7 @@ struct Cached {
 }
 
 fn cache_path(ctx: &Ctx) -> PathBuf {
-    ctx.home.join(".cache/proton-manager/upscalers-4.json")
+    ctx.home.join(".cache/proton-manager/upscalers-5.json")
 }
 
 fn mtime(p: &Path) -> i64 {
@@ -234,6 +279,35 @@ mod tests {
         assert_eq!(version_in(b"no resource here"), None);
         assert!(newer("310.2.1.0", "3.7.20.0"));
         assert!(!newer("1.3.0", "1.3.0"));
+    }
+
+    #[test]
+    fn finds_fsr2_inside_the_game() {
+        let t = tempfile::tempdir().unwrap();
+        let exe = |name: &str, text: &[u8], len: usize| {
+            let mut d = vec![0u8; len];
+            let at = len / 2;
+            d[at..at + text.len()].copy_from_slice(text);
+            fs::write(t.path().join(name), d).unwrap();
+        };
+        let big = GAME_EXE_MIN as usize;
+        exe("Game.exe", b"xFSR2x", big);
+        exe("launcher.exe", b"ffx_fsr2_rcas_pass", 4096);
+        assert_eq!(scan(t.path()).fsr, None, "a chance FSR2, or a small program, is not enough");
+        exe("Game.exe", b"ffx_fsr2_rcas_pass", big);
+        let fsr = scan(t.path()).fsr.unwrap();
+        assert_eq!((fsr.label.as_str(), fsr.file.as_str(), fsr.upgradable), ("FSR 2", "", false));
+        fs::write(t.path().join("amd_fidelityfx_dx12.dll"), b"x").unwrap();
+        assert_eq!(scan(t.path()).fsr.unwrap().label, "FSR 3.1", "a DLL wins");
+    }
+
+    #[test]
+    fn finds_fsr2_split_between_reads() {
+        for chunk in 1..40 {
+            let data = [vec![b'.'; 37], b"ffxFsr2ContextCreate".to_vec()].concat();
+            assert!(fsr2_in(|| Ok(data.as_slice()), chunk), "chunk {chunk}");
+            assert!(!fsr2_in(|| Ok(&data[..43]), chunk), "chunk {chunk}");
+        }
     }
 
     #[test]
