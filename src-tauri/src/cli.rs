@@ -6,7 +6,7 @@ const HELP: &str = "Proton Manager
 
   proton-manager                 open the app
   proton-manager --list          list games and Proton builds (changes nothing)
-  proton-manager --options DIR   list the variables a build's scripts read (changes nothing)
+  proton-manager --options DIR   list the variables a build reads (changes nothing)
   proton-manager --describe KEY  describe an option, from release notes or build scripts
   proton-manager --import HOW    import games from other launchers (HOW: keep, move, copy or fresh)
   proton-manager --upscalers     list each game's DLSS, FSR and XeSS files (rescans; changes nothing)
@@ -102,6 +102,13 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
     if let Some(dir) = value("--options") {
         for o in builds::options(Path::new(&dir)) {
             println!("{}{}{}", o.key, if o.toggle { " (switch)" } else { "" }, if o.assigned { " (also set by the build)" } else { "" });
+        }
+        let rest = builds::unlisted(Path::new(&dir));
+        if !rest.is_empty() {
+            println!("\nIn the compiled Wine files, not shown in the app (most are internal):");
+            for k in rest {
+                println!("  {k}");
+            }
         }
         return Some(0);
     }

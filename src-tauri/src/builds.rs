@@ -5,7 +5,7 @@ use crate::ctx::{Ctx, Settings, read_lossy, subdirs, write_atomic};
 use anyhow::{Result, bail};
 use regex::Regex;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -230,10 +230,77 @@ pub(crate) fn script_files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Every environment variable the build's scripts look at that you could set yourself.
+/// Settings only Wine's own compiled files read, and one file that reads each. The scripts never name
+/// them, and the files also hold many internal names, so useful ones are added here by hand
+/// (`proton-manager --options DIR` lists the names a build has; vars.ts describes these).
+const WINE_OPTIONS: &[(&str, &str)] = &[
+    ("PROTON_DUALSENSE_SPEAKER", "x86_64-unix/winepulse.so"),
+    ("PROTON_WAYLAND_CURSOR_SCALE", "x86_64-unix/winewayland.so"),
+    ("PROTON_XINPUT_ASYNC_POLL", "x86_64-windows/xinput1_4.dll"),
+    ("PROTON_XINPUT_PERSISTENT_PLAYER1", "x86_64-windows/xinput1_4.dll"),
+    ("WAYLANDDRV_COMPOSITE_OWNED_WINDOWS", "x86_64-unix/winewayland.so"),
+    ("WINE_AVOID_UNSYNCED_TSC_CPUS", "x86_64-unix/ntdll.so"),
+    ("WINE_PIPEWIRE_VIRTUAL_SURROUND", "x86_64-unix/winepipewire.so"),
+];
+
+/// The folder with the build's compiled Wine files.
+fn wine_dir(dir: &Path) -> Option<PathBuf> {
+    ["files/lib/wine", "files/lib64/wine", "dist/lib/wine", "dist/lib64/wine"].iter().map(|s| dir.join(s)).find(|p| p.join("x86_64-unix").is_dir())
+}
+
+/// Is this whole name in a compiled file: as plain text (Linux files) or UTF-16 (Windows files)?
+fn names(bytes: &[u8], key: &str) -> bool {
+    let wide = key.chars().map(String::from).collect::<Vec<_>>().join(r"\x00");
+    regex::bytes::Regex::new(&format!(r"(?-u)\b{key}\b|{wide}\x00(?:[^A-Za-z0-9_]|$)")).is_ok_and(|re| re.is_match(bytes))
+}
+
+/// The WINE_OPTIONS this build has.
+fn scan_wine_options(wine: &Path) -> Vec<BuildOption> {
+    let mut read: HashMap<&str, Vec<u8>> = HashMap::new();
+    WINE_OPTIONS
+        .iter()
+        .filter(|(key, file)| names(read.entry(file).or_insert_with(|| fs::read(wine.join(file)).unwrap_or_default()), key))
+        .map(|(key, _)| BuildOption { key: key.to_string(), toggle: false, assigned: false })
+        .collect()
+}
+
+/// Every PROTON_, WINE_ and WAYLANDDRV_ name in the build's compiled Wine files that `options` doesn't
+/// list, internal ones too: for finding new settings after a build update (`--options`).
+pub fn unlisted(dir: &Path) -> Vec<String> {
+    let Some(wine) = wine_dir(dir) else { return Vec::new() };
+    let plain = regex::bytes::Regex::new(r"(?-u)\b((?:PROTON|WINE|WAYLANDDRV)_[A-Z0-9_]*[A-Z0-9])\b").unwrap();
+    let wide = regex::bytes::Regex::new(r"(?-u)((?:P\x00R\x00O\x00T\x00O\x00N|W\x00I\x00N\x00E|W\x00A\x00Y\x00L\x00A\x00N\x00D\x00D\x00R\x00V)\x00_\x00(?:[A-Z0-9_]\x00)*[A-Z0-9]\x00)\x00\x00").unwrap();
+    let listed: BTreeSet<String> = options(dir).into_iter().map(|o| o.key).collect();
+    let mut found = BTreeSet::new();
+    for f in ["x86_64-unix", "x86_64-windows"].iter().filter_map(|d| fs::read_dir(wine.join(d)).ok()).flatten().flatten() {
+        let Ok(bytes) = fs::read(f.path()) else { continue };
+        for c in plain.captures_iter(&bytes).chain(wide.captures_iter(&bytes)) {
+            found.insert(c[1].iter().filter(|b| **b != 0).map(|b| *b as char).collect::<String>());
+        }
+    }
+    found.into_iter().filter(|k| !listed.contains(k) && !plumbing(k)).collect()
+}
+
+/// Every environment variable the build reads that you could set yourself: the ones its scripts look
+/// at, and the known ones in its compiled files.
 pub fn options(dir: &Path) -> Vec<BuildOption> {
-    let files = script_files(dir);
-    cached(&OPTIONS, dir, &files, || scan_options(&files))
+    let scripts = script_files(dir);
+    let wine = wine_dir(dir);
+    let mut files = scripts.clone();
+    if let Some(w) = &wine {
+        let compiled: BTreeSet<&str> = WINE_OPTIONS.iter().map(|(_, f)| *f).collect();
+        files.extend(compiled.into_iter().map(|f| w.join(f)));
+    }
+    cached(&OPTIONS, dir, &files, || {
+        let mut out = scan_options(&scripts);
+        for o in wine.as_deref().map(scan_wine_options).unwrap_or_default() {
+            if !out.iter().any(|x| x.key == o.key) {
+                out.push(o);
+            }
+        }
+        out.sort_by(|a, b| a.key.cmp(&b.key));
+        out
+    })
 }
 
 fn scan_options(files: &[PathBuf]) -> Vec<BuildOption> {
@@ -529,4 +596,57 @@ pub fn reapply_defaults(ctx: &Ctx) -> Vec<String> {
         }
     }
     log
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(v: &[BuildOption]) -> Vec<&str> {
+        v.iter().map(|o| o.key.as_str()).collect()
+    }
+
+    fn wide(s: &str) -> Vec<u8> {
+        s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn lists_settings_only_the_compiled_files_read() {
+        let t = tempfile::tempdir().unwrap();
+        let wine = t.path().join("files/lib/wine");
+        for d in ["x86_64-unix", "x86_64-windows"] {
+            fs::create_dir_all(wine.join(d)).unwrap();
+        }
+        fs::write(t.path().join("proton"), r#"self.check_environment("PROTON_USE_CNC_DDRAW", "cncddraw")"#).unwrap();
+        // a longer name that only starts the same is another setting
+        fs::write(wine.join("x86_64-unix/winepulse.so"), b"\x7fELF\0PROTON_DUALSENSE_SPEAKER\0PROTON_EAC_RUNTIME\0").unwrap();
+        fs::write(wine.join("x86_64-unix/winewayland.so"), b"\0PROTON_WAYLAND_CURSOR_SCALE_OLD\0").unwrap();
+        fs::write(wine.join("x86_64-windows/xinput1_4.dll"), [b"MZ\0\0".to_vec(), wide("PROTON_XINPUT_ASYNC_POLL")].concat()).unwrap();
+
+        let found = options(t.path());
+        assert_eq!(keys(&found), ["PROTON_DUALSENSE_SPEAKER", "PROTON_USE_CNC_DDRAW", "PROTON_XINPUT_ASYNC_POLL"]);
+        assert!(found[1].toggle && !found[0].toggle && !found[0].assigned);
+        assert_eq!(unlisted(t.path()), ["PROTON_EAC_RUNTIME", "PROTON_WAYLAND_CURSOR_SCALE_OLD"]);
+
+        // an updated build is read again, though its scripts are the same
+        fs::write(wine.join("x86_64-unix/winepipewire.so"), b"\0WINE_PIPEWIRE_VIRTUAL_SURROUND\0").unwrap();
+        assert!(keys(&options(t.path())).contains(&"WINE_PIPEWIRE_VIRTUAL_SURROUND"));
+    }
+
+    #[test]
+    fn a_build_without_wine_files_lists_its_scripts() {
+        let t = tempfile::tempdir().unwrap();
+        fs::write(t.path().join("proton"), r#"os.environ.get("PROTON_DOSBOX_WINDOWED", "0")"#).unwrap();
+        assert_eq!(keys(&options(t.path())), ["PROTON_DOSBOX_WINDOWED"]);
+        assert!(unlisted(t.path()).is_empty());
+    }
+
+    /// Each setting found in the compiled files needs a description, or it shows as "No description yet".
+    #[test]
+    fn compiled_settings_are_described() {
+        let vars = include_str!("../../src/lib/vars.ts");
+        for (key, _) in WINE_OPTIONS {
+            assert!(vars.contains(&format!("\n  {key}: {{")), "{key} is not in vars.ts");
+        }
+    }
 }

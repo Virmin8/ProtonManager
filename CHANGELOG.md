@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.9.3] - 2026-12-28 — New options in Proton-GE and Wineland
+
+- **Proton options** now lists settings that only a build's compiled Wine files read. Before, only
+  settings in the build's scripts were found. Each one shows only for the builds that have it.
+  - Proton-GE: `PROTON_DUALSENSE_SPEAKER`, `PROTON_XINPUT_ASYNC_POLL`,
+    `PROTON_XINPUT_PERSISTENT_PLAYER1`, `WAYLANDDRV_COMPOSITE_OWNED_WINDOWS` and
+    `WINE_AVOID_UNSYNCED_TSC_CPUS`.
+  - Proton-Wineland: `WINE_PIPEWIRE_VIRTUAL_SURROUND` and `PROTON_WAYLAND_CURSOR_SCALE`.
+- **Descriptions** for these, and for `PROTON_USE_CNC_DDRAW`, `PROTON_DOSBOX_WINDOWED` and `DXVK_CONFIG`.
+- `proton-manager --options DIR` also prints the other setting names in the compiled files.
+
 ## [1.9.2] - 2026-12-25 — FSR 2 built into games
 
 - **FSR 2 built into a game** is now detected, such as in Alan Wake 2. Before, only games with separate
