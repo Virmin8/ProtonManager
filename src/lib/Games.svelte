@@ -279,7 +279,7 @@
           {@const gs = app.stranded(w)}
           {#if gs.length}
             <div class="waitbar" role="alert">
-              <span><strong>{label} is not installed, but {gs.length} game{gs.length === 1 ? " still uses" : "s still use"} it</strong>: {gs.map((g) => g.name).join(", ")}. Steam and Heroic cannot start {gs.length === 1 ? "it" : "them"} until it is turned off or {label} is installed (sudo pacman -S {pkg}).</span>
+              <span><strong>{label} is not installed, but {gs.length} game{gs.length === 1 ? " still uses" : "s still use"} it</strong>: {gs.map((g) => g.name).join(", ")}. Steam and Heroic cannot start {gs.length === 1 ? "it" : "them"} until it is turned off or {label} is installed{app.howToInstall(pkg)}.</span>
               <span class="grow"></span>
               <button class="btn sm primary" disabled={app.busy} onclick={() => app.turnOffMissing(w)}>Turn off</button>
             </div>

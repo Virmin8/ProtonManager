@@ -321,7 +321,12 @@ class AppState {
     void this.loadLibrary();
   }
 
-  /** Is this launcher (steam, heroic, lutris, faugus) or tool (mangohud, gamemode, umu, notify) installed? */
+  /** " (sudo pacman -S …)" where that is how programs are installed */
+  howToInstall(pkg: string): string {
+    return this.has("pacman") ? ` (sudo pacman -S ${pkg})` : "";
+  }
+
+  /** Is this launcher (steam, heroic, lutris, faugus) or tool (mangohud, gamemode, umu, notify, pacman) installed? */
   has(launcher: string): boolean {
     return this.ov?.installed?.includes(launcher) ?? false;
   }

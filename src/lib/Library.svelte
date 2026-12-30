@@ -84,7 +84,7 @@
   <PendingWraps card />
 
   {#if app.ov && !app.has("umu")}
-    <div class="waitbar card" role="alert"><span><strong>umu-launcher is not installed.</strong> Proton Manager games and installers cannot start until it is installed (sudo pacman -S umu-launcher).</span></div>
+    <div class="waitbar card" role="alert"><span><strong>umu-launcher is not installed.</strong> Proton Manager games and installers cannot start until it is installed{app.howToInstall("umu-launcher")}.</span></div>
   {/if}
 
   {#if firstRun}

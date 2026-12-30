@@ -305,7 +305,7 @@ pub fn create_prefix(_ctx: &Ctx, g: &LibGame, hidden: bool) -> Result<()> {
     if g.proton.is_empty() || !Path::new(&g.proton).join("proton").is_file() {
         bail!("{} has no Proton build to create its prefix with", g.name);
     }
-    let umu = which("umu-run").ok_or_else(|| anyhow!("umu-run is not installed (pacman -S umu-launcher)"))?;
+    let umu = which("umu-run").ok_or_else(|| anyhow!("umu-run is not installed. Install umu-launcher"))?;
     fs::create_dir_all(&g.prefix)?;
     let xvfb = if hidden { which("xvfb-run") } else { None };
     let mut cmd = match &xvfb {

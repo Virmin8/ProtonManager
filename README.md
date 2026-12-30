@@ -141,7 +141,8 @@ Your Proton builds, prefixes, backups and settings (`~/.config/proton-manager`) 
 - **MangoHud**: set it up in Goverlay or `~/.config/MangoHud/MangoHud.conf`, and turn it on
   per game here. If it's on for everything (Goverlay's *Global Enable*), the app says so and can
   turn that off.
-- **Playing games here needs umu-launcher** (`sudo pacman -S umu-launcher`). Steam games
+- **Playing games here needs [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher)**
+  (on Arch `sudo pacman -S umu-launcher`). Steam games
   don't: they start through Steam.
 - **No window during prefix updates**: install `xorg-server-xvfb` and turn on *Hide wineboot*
   in Settings.

@@ -82,7 +82,7 @@ pub struct Overview {
     pub system: system::System,
     /// The Proton folder Heroic gives games it hasn't set up yet.
     pub heroic_default: Option<String>,
-    /// Launchers (steam, heroic, lutris, faugus) and tools (mangohud, gamemode, umu, notify) installed
+    /// Launchers (steam, heroic, lutris, faugus) and tools (mangohud, gamemode, umu, notify, pacman) installed
     /// on this PC: the page only mentions these.
     pub installed: Vec<String>,
     /// Files of Proton Manager's own that cannot be read, for a notice at the top of the window.
@@ -154,7 +154,7 @@ pub fn overview(ctx: &Ctx) -> Overview {
             .map(String::from)
             // tools the game switches need: Steam and Heroic cannot start a game whose wrapper is missing
             .chain(
-                [("mangohud", "mangohud"), ("gamemode", "gamemoderun"), ("umu", "umu-run"), ("notify", "notify-send")]
+                [("mangohud", "mangohud"), ("gamemode", "gamemoderun"), ("umu", "umu-run"), ("notify", "notify-send"), ("pacman", "pacman")]
                     .into_iter()
                     .filter(|(_, bin)| ctx::which(bin).is_some())
                     .map(|(n, _)| n.to_string()),

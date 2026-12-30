@@ -207,7 +207,7 @@
         </select>
       </label>
       <label class="sec-row" class:dim={!lib.tray_supported}>
-        <span class="txt"><span class="lbl">Show in the system tray</span><span class="small muted">{lib.tray_supported ? "Quick access to recent games and running games. GNOME requires the AppIndicator extension." : "Requires libayatana-appindicator (sudo pacman -S libayatana-appindicator)"}</span></span>
+        <span class="txt"><span class="lbl">Show in the system tray</span><span class="small muted">{lib.tray_supported ? "Quick access to recent games and running games. GNOME requires the AppIndicator extension." : `Requires libayatana-appindicator${app.howToInstall("libayatana-appindicator")}`}</span></span>
         <input class="switch" type="checkbox" checked={lib.prefs.tray && lib.tray_supported} disabled={!lib.tray_supported} onchange={(e) => setPrefs(e.currentTarget.checked ? { tray: true } : { tray: false, start_in_tray: false })} />
       </label>
       <label class="sec-row" class:dim={!lib.prefs.tray || !lib.tray_supported}>
@@ -313,7 +313,7 @@
         <span class="txt">
           <span class="lbl">Hide the wineboot window</span>
           <span class="small muted">Runs prefix updates without a visible window</span>
-          {#if app.ov.settings.hide_wineboot && !app.ov.xvfb}<span class="small warnt">Requires xvfb-run (sudo pacman -S xorg-server-xvfb)</span>{/if}
+          {#if app.ov.settings.hide_wineboot && !app.ov.xvfb}<span class="small warnt">Requires xvfb-run{app.howToInstall("xorg-server-xvfb")}</span>{/if}
         </span>
         <input class="switch" type="checkbox" checked={app.ov.settings.hide_wineboot} onchange={(e) => setOption("hide_wineboot", e.currentTarget.checked)} />
       </label>
@@ -321,7 +321,7 @@
         <span class="txt">
           <span class="lbl">Notify for each game</span>
           <span class="small muted">Shows a notification when a prefix is updated or fails</span>
-          {#if app.ov.settings.notify && !app.has("notify")}<span class="small warnt">Requires libnotify (sudo pacman -S libnotify)</span>{/if}
+          {#if app.ov.settings.notify && !app.has("notify")}<span class="small warnt">Requires libnotify{app.howToInstall("libnotify")}</span>{/if}
         </span>
         <input class="switch" type="checkbox" checked={app.ov.settings.notify} onchange={(e) => setOption("notify", e.currentTarget.checked)} />
       </label>
