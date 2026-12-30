@@ -131,7 +131,7 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     if let Some(p) = to.parent() {
         fs::create_dir_all(p)?;
     }
-    let out = Command::new("cp").arg("-a").arg("--reflink=auto").arg("--").arg(from).arg(to).output().context("running cp")?;
+    let out = crate::program::command("cp").arg("-a").arg("--reflink=auto").arg("--").arg(from).arg(to).output().context("running cp")?;
     if !out.status.success() {
         bail!("copying {} failed: {}", from.display(), String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -310,12 +310,12 @@ pub fn create_prefix(_ctx: &Ctx, g: &LibGame, hidden: bool) -> Result<()> {
     let xvfb = if hidden { which("xvfb-run") } else { None };
     let mut cmd = match &xvfb {
         Some(x) => {
-            let mut c = Command::new(x);
+            let mut c = crate::program::command(x);
             c.args(["-a", "-s", "-screen 0 1024x768x24"]).arg(&umu);
             c.env_remove("WAYLAND_DISPLAY").env("PROTON_ENABLE_WAYLAND", "0");
             c
         }
-        None => Command::new(&umu),
+        None => crate::program::command(&umu),
     };
     // wineboot -u: Proton sets the prefix up and Wine updates it, then it ends (0). An empty program
     // name sets it up too but ends 1 (ShellExecuteEx can't find ""). Without the game's variables and

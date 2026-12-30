@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.10.0] - 2026-12-30 — An AppImage for every distribution
+
+- **AppImage**: Proton Manager now also comes as one file that runs on most Linux distributions
+  (Ubuntu 22.04, Fedora 36, Debian 12 or newer), without installing anything. Keep it in a folder such as
+  `~/Applications`: its background services and *Start at login* run that file, and follow it
+  when you move or replace it and open it again.
+- The app tells you when a new version is out; for the AppImage, download it from the release page.
+- On Arch and CachyOS the pacman package stays the best choice, because it updates with the system.
+
 ## [1.9.3] - 2026-12-28 — New options in Proton-GE and Wineland
 
 - **Proton options** now lists settings that only a build's compiled Wine files read. Before, only

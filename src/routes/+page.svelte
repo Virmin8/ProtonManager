@@ -153,7 +153,7 @@
       {#if installedNewer}
         <button class="pill ok as-btn wide" title="Version {installedNewer} is installed. Restart to use it." onclick={() => api.restartApp().catch((e) => app.fail(e))}><span class="btxt">{installedNewer} installed · Restart</span><span class="cshort" aria-hidden="true">New</span></button>
       {:else if releaseNewer && appUp}
-        <button class="pill info as-btn wide" title={`Proton Manager ${releaseNewer} is available. It is installed with the next system update. Select for release notes.`} onclick={() => appUp && app.openLink(appUp.url)}><span class="btxt">Proton Manager {releaseNewer} available</span><span class="cshort" aria-hidden="true">New</span></button>
+        <button class="pill info as-btn wide" title={`Proton Manager ${releaseNewer} is available. ${appUp.app_image ? "Select to download the new AppImage." : "It is installed with the next system update. Select for release notes."}`} onclick={() => appUp && app.openLink(appUp.url)}><span class="btxt">Proton Manager {releaseNewer} available</span><span class="cshort" aria-hidden="true">New</span></button>
       {/if}
       {#if app.syncing}
         {@const t = `Updating prefixes${app.syncOf ? ` ${Math.min(app.syncDone + 1, app.syncOf)} of ${app.syncOf}` : "…"}`}

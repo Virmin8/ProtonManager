@@ -8,20 +8,17 @@ on:
   workflow_dispatch:
 
 jobs:
-  # Builds and tests on Arch, packages the binary with packaging/arch/PKGBUILD and, for a v* tag,
-  # publishes a release with the package and a one-package pacman repository ([proton-manager],
-  # Server = releases/latest/download), so `pacman -Syu` picks up new versions.
-  # Pushes and pull requests only check that it all builds.
+  # Builds and tests on Arch, and packages the binary with packaging/arch/PKGBUILD and a one-package
+  # pacman repository ([proton-manager], Server = releases/latest/download), so `pacman -Syu` picks
+  # up new versions. Pushes and pull requests only check that it all builds; a v* tag publishes it.
   arch:
     runs-on: ubuntu-latest
     # the official Arch image, from GitHub's registry: Docker Hub rate-limits GitHub's runners
     container: ghcr.io/archlinux/archlinux:base-devel
-    permissions:
-      contents: write
     steps:
       - name: deps
         run: |
-          pacman -Syu --noconfirm --needed git rust nodejs npm github-cli dotnet-sdk \
+          pacman -Syu --noconfirm --needed git rust nodejs npm dotnet-sdk \
             webkit2gtk-4.1 gtk3 libsoup3 openssl librsvg xz
 
       - uses: actions/checkout@v5
@@ -95,12 +92,61 @@ jobs:
             dist/proton-manager.db
             dist/proton-manager.files
 
+  # The AppImage. Built on the oldest Ubuntu with WebKitGTK 4.1, whose glibc is what users need.
+  appimage:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential file libayatana-appindicator3-dev libgtk-3-dev \
+            librsvg2-dev libsoup-3.0-dev libwebkit2gtk-4.1-dev patchelf xdg-utils xvfb imagemagick x11-utils dbus-x11
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-dotnet@v5
+        with: { dotnet-version: 8.0.x }
+
+      - name: build
+        run: |
+          npm ci
+          dotnet build scskiller-hook -c Release -o scskiller-hook/out
+          npm run tauri build -- --config src-tauri/tauri.appimage.json -- --locked
+          version="$(node -p "require('./package.json').version")"
+          mkdir dist
+          mv src-tauri/target/release/bundle/appimage/*.AppImage "dist/Proton-Manager-$version-x86_64.AppImage"
+          cd dist && for f in *.AppImage; do sha256sum "$f" > "$f.sha256"; done
+
+      - name: check that it runs
+        run: bash scripts/test-appimage.sh dist/*.AppImage
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: { name: appimage-screenshot, path: appimage.png, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v5
+        with:
+          name: proton-manager-appimage
+          path: dist
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [arch, appimage]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { path: dist, pattern: proton-manager-*, merge-multiple: true }
       - name: publish release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          VERSION="${GITHUB_REF_NAME#v}"
           # Notes come from the tag's "## [x.y.z]" section of CHANGELOG.md.
           awk -v v="${VERSION}" '
             /^## / {
@@ -119,4 +165,4 @@ jobs:
           case "${GITHUB_REF_NAME}" in *-*) prerelease="--prerelease" ;; esac
           gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
             --title "${title}" --target "${GITHUB_SHA}" "${notes[@]}" ${prerelease} \
-            dist/*.pkg.tar.zst dist/proton-manager.db dist/proton-manager.files
+            dist/*

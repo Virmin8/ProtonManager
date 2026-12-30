@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "targets": ["appimage"],
+    "category": "Game",
+    "shortDescription": "Game launcher and Proton manager",
+    "resources": { "../scskiller-hook/out/scskiller-hook.dll": "scskiller-hook.dll" }
+  }
+}

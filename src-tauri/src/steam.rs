@@ -191,7 +191,7 @@ static WAS_SILENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 pub fn close(timeout_secs: u64) -> bool {
     let silent = processes().iter().any(|(pid, comm, a0)| (comm == "steam" || a0 == "steam") && crate::ctx::cmdline(*pid).iter().any(|a| a == "-silent"));
     WAS_SILENT.store(silent, std::sync::atomic::Ordering::SeqCst);
-    let _ = std::process::Command::new("steam").arg("-shutdown").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+    let _ = crate::program::command("steam").arg("-shutdown").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
     let end = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
     while std::time::Instant::now() < end {
         if !running() {

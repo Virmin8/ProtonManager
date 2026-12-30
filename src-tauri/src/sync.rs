@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,7 +64,7 @@ pub fn take_lock(ctx: &Ctx) -> Option<File> {
 }
 
 pub fn notify(title: &str, body: &str, urgent: bool) {
-    let _ = Command::new("notify-send")
+    let _ = crate::program::command("notify-send")
         .args(["-a", "Proton Manager", "-i", "wine", "-u", if urgent { "critical" } else { "normal" }, title, body])
         .stderr(Stdio::null())
         .status();
@@ -106,7 +106,7 @@ pub fn update(ctx: &Ctx, g: &Game, want: i64, s: &Settings) -> (bool, String) {
         c.append(&mut cmd_line);
         cmd_line = c;
     }
-    let mut cmd = Command::new(&cmd_line[0]);
+    let mut cmd = crate::program::command(&cmd_line[0]);
     cmd.args(&cmd_line[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     for k in &remove {
         cmd.env_remove(k);
@@ -133,7 +133,7 @@ pub fn update(ctx: &Ctx, g: &Game, want: i64, s: &Settings) -> (bool, String) {
                     Ok(Some(_)) => break,
                     Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(250)),
                     _ => {
-                        let _ = Command::new(Path::new(&g.proton_dir).join("files/bin/wineserver")).arg("-k").env("WINEPREFIX", &g.pfx).status();
+                        let _ = crate::program::command(Path::new(&g.proton_dir).join("files/bin/wineserver")).arg("-k").env("WINEPREFIX", &g.pfx).status();
                         let _ = child.kill();
                         let _ = child.wait();
                         err = "timed out after 300s; stopped it".into();

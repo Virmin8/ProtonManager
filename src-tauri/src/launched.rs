@@ -150,7 +150,7 @@ fn read(expected: BTreeMap<String, String>, gamemode: Option<bool>, exe: String,
 
 fn gamemode_call(method: &str, pid: i32) -> Option<i32> {
     let me = std::process::id().to_string();
-    let out = std::process::Command::new("busctl")
+    let out = crate::program::command("busctl")
         .args([
             "--user",
             "call",

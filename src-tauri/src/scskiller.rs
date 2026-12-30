@@ -12,7 +12,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 /// SCSKiller's window, as the sidebar shows it.
@@ -71,10 +71,27 @@ pub fn program(ctx: &Ctx) -> Option<PathBuf> {
         })
 }
 
-/// The add-on: installed with the package; a development build's, next to the sources.
+/// Where an AppImage keeps its add-on (tauri.appimage.json).
+const IN_IMAGE: &str = "usr/lib/Proton Manager/scskiller-hook.dll";
+
+/// The add-on for SCSKiller to load. SCSKiller may outlive an AppImage's mounted files, so it gets
+/// a copy of theirs.
+fn hook_to_load(ctx: &Ctx) -> Result<PathBuf> {
+    let hook = hook().ok_or_else(|| anyhow!("the SCSKiller add-on (scskiller-hook.dll) is missing. Reinstall Proton Manager"))?;
+    if !crate::program::app_dir().is_some_and(|dir| hook.starts_with(dir)) {
+        return Ok(hook);
+    }
+    let copy = ctx.home.join(".local/share/proton-manager/scskiller-hook.dll");
+    crate::ctx::write_atomic(&copy, &std::fs::read(&hook)?).context("copying the SCSKiller add-on")?;
+    Ok(copy)
+}
+
+/// The add-on: in the AppImage, installed with the package, or a development build's, next to the
+/// sources.
 pub fn hook() -> Option<PathBuf> {
     [
         std::env::var_os("PM_SCSKILLER_HOOK").map(PathBuf::from),
+        crate::program::app_dir().map(|dir| dir.join(IN_IMAGE)),
         Some(PathBuf::from("/usr/lib/proton-manager/scskiller-hook.dll")),
         Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../scskiller-hook/bin/Release/net8.0/scskiller-hook.dll"))),
     ]
@@ -131,8 +148,8 @@ pub fn start(ctx: &Ctx) -> Result<()> {
         bail!("SCSKiller is running already");
     }
     let exe = program(ctx).ok_or_else(|| anyhow!("SCSKiller is not installed"))?;
-    let hook = hook().ok_or_else(|| anyhow!("the SCSKiller add-on (scskiller-hook.dll) is missing. Reinstall Proton Manager"))?;
-    let mut cmd = Command::new(&exe);
+    let hook = hook_to_load(ctx)?;
+    let mut cmd = crate::program::command(&exe);
     cmd.arg("--tray").env("DOTNET_STARTUP_HOOKS", &hook).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // its own session: it stays when Proton Manager quits
     unsafe {

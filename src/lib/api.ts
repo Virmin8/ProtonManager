@@ -3,7 +3,7 @@ import { invoke as rawInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 /** Commands that only read. Every other one changes something, and every screen is brought up to
  * date after it (see onChanged), wherever it was made from. */
 const READS = new Set([
-  "get_overview", "library_info", "start_view", "app_update", "catalog", "releases", "check_updates",
+  "get_overview", "library_info", "start_view", "app_update", "open_link", "catalog", "releases", "check_updates",
   "prefix_backups", "backups_for_new", "removal_info", "backup_settings", "changes_stamp", "cover_options", "steam_search", "launch_preview",
   "option_notes", "upscalers", "protondb_ratings", "service_status", "scskiller_status", "storage_scan", "launch_seen", "backup_snapshot",
 ]);
@@ -398,6 +398,7 @@ export const api = {
   setGameAudio: (card: string, profile: string) => invoke<Settings>("set_game_audio", { card, profile }),
   appUpdate: (force = false) => invoke<AppUpdate>("app_update", { force }),
   restartApp: () => invoke<void>("restart_app"),
+  openLink: (url: string) => invoke<void>("open_link", { url }),
   setBuildDefaults: (name: string, dir: string, vars: Record<string, string>) => invoke<void>("set_build_defaults", { name, dir, vars }),
   saveSettings: (patch: Partial<Omit<Settings, "build_defaults" | "presets" | "global_options">>) => invoke<Settings>("save_settings", { patch }),
   syncNow: (only: Target[] | null) => invoke<void>("sync_now", { only }),
@@ -557,6 +558,8 @@ export interface AppUpdate {
   latest: string | null;
   /** Version pacman has installed (when installed from the package) */
   installed: string | null;
+  /** Runs from an AppImage: a new version is downloaded by hand */
+  app_image: boolean;
   url: string;
 }
 

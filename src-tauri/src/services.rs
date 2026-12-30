@@ -1,13 +1,12 @@
 //! The background services: systemd user units that update prefixes after Proton changes, keep
 //! Latest builds updated and run scheduled backups. They run the package's binary (/usr/bin); a
-//! development build without the package runs itself.
+//! development build or an AppImage without the package runs itself.
 
 use crate::ctx::{Ctx, read_lossy, subdirs, write_atomic};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
 pub const SYNC_SERVICE: &str = "proton-manager-sync.service";
 pub const SYNC_PATH: &str = "proton-manager-sync.path";
@@ -20,12 +19,12 @@ pub fn packaged(ctx: &Ctx) -> bool {
     ctx.package_bin.is_file()
 }
 
-/// The binary the services run: the package's when it's installed, else this one.
+/// What the services run, for ExecStart=: the package's binary when it's installed, else this one.
 fn service_exe(ctx: &Ctx) -> String {
     if packaged(ctx) {
         return ctx.package_bin.to_string_lossy().into_owned();
     }
-    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| ctx.package_bin.to_string_lossy().into_owned())
+    crate::program::exec_start(&crate::program::this().unwrap_or_else(|_| ctx.package_bin.clone()))
 }
 
 pub fn unit_dir(ctx: &Ctx) -> PathBuf {
@@ -33,7 +32,7 @@ pub fn unit_dir(ctx: &Ctx) -> PathBuf {
 }
 
 pub(crate) fn systemctl(args: &[&str]) -> Result<String> {
-    let out = Command::new("systemctl").arg("--user").args(args).output().context("running systemctl")?;
+    let out = crate::program::command("systemctl").arg("--user").args(args).output().context("running systemctl")?;
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
@@ -172,13 +171,13 @@ pub fn set_backup_timer(ctx: &Ctx, schedule: &str) -> Result<()> {
             write_atomic(&dir.join(name), text.as_bytes())?;
         }
         systemctl(&["daemon-reload"])?;
-        let st = Command::new("systemctl").args(["--user", "enable", "--now", BACKUP_TIMER]).status().context("enabling the backup timer")?;
+        let st = crate::program::command("systemctl").args(["--user", "enable", "--now", BACKUP_TIMER]).status().context("enabling the backup timer")?;
         if !st.success() {
             bail!("systemctl could not enable {BACKUP_TIMER}");
         }
     } else {
         if dir.join(BACKUP_TIMER).is_file() {
-            let _ = Command::new("systemctl").args(["--user", "disable", "--now", BACKUP_TIMER]).status();
+            let _ = crate::program::command("systemctl").args(["--user", "disable", "--now", BACKUP_TIMER]).status();
         }
         for name in [BACKUP_TIMER, BACKUP_SERVICE] {
             let _ = fs::remove_file(dir.join(name));
@@ -232,7 +231,7 @@ pub fn setup(ctx: &Ctx) -> Result<Vec<String>> {
     let mut log = vec![format!("Services run {}", service_exe(ctx))];
     log.extend(write_units(ctx)?);
     systemctl(&["daemon-reload"])?;
-    let st = Command::new("systemctl").args(["--user", "enable", "--now"]).args(UNITS).status().context("enabling the units")?;
+    let st = crate::program::command("systemctl").args(["--user", "enable", "--now"]).args(UNITS).status().context("enabling the units")?;
     if !st.success() {
         bail!("systemctl could not enable the units");
     }
@@ -260,7 +259,7 @@ pub fn set_unit(unit: &str, on: bool) -> Result<()> {
     if !UNITS.contains(&unit) {
         bail!("unknown unit {unit}");
     }
-    let st = Command::new("systemctl").args(["--user", if on { "enable" } else { "disable" }, "--now", unit]).status()?;
+    let st = crate::program::command("systemctl").args(["--user", if on { "enable" } else { "disable" }, "--now", unit]).status()?;
     if !st.success() {
         bail!("systemctl could not {} {unit}", if on { "enable" } else { "disable" });
     }
@@ -279,6 +278,26 @@ pub(crate) fn write_units(ctx: &Ctx) -> Result<Vec<String>> {
         log.push(format!("Wrote {name}"));
     }
     Ok(log)
+}
+
+/// Point the units already set up at this program, when it moved.
+pub fn refresh_exe(ctx: &Ctx) -> Result<()> {
+    let mut wrote = !write_units(ctx)?.is_empty();
+    let backup = unit_dir(ctx).join(BACKUP_SERVICE);
+    if let Some(old) = read_lossy(&backup) {
+        let new: String = old
+            .lines()
+            .map(|l| if l.starts_with("ExecStart=") { format!("ExecStart={} --scheduled-backup\n", service_exe(ctx)) } else { format!("{l}\n") })
+            .collect();
+        if new != old {
+            write_atomic(&backup, new.as_bytes())?;
+            wrote = true;
+        }
+    }
+    if wrote {
+        systemctl(&["daemon-reload"])?;
+    }
+    Ok(())
 }
 
 /// The services were never set up for this user (a fresh install).

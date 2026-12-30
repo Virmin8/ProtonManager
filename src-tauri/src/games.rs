@@ -557,7 +557,7 @@ pub fn disable_global_mangohud(ctx: &Ctx) -> Result<usize> {
     }
     // The real session (not tests): have the user manager forget it too, for things it starts from now on.
     if !files.is_empty() && ctx.check_running {
-        let run = |args: &[&str]| std::process::Command::new("systemctl").arg("--user").args(args).status();
+        let run = |args: &[&str]| crate::program::command("systemctl").arg("--user").args(args).status();
         let _ = run(&["daemon-reload"]);
         let _ = run(&["unset-environment", "MANGOHUD"]);
     }
@@ -697,7 +697,9 @@ mod tests {
         let steam = t.path().join("Steam");
         fs::create_dir_all(steam.join("legacycompat")).unwrap();
         for f in ["steamclient.dll", "steamclient64.dll", "Steam.dll"] {
-            fs::write(steam.join("legacycompat").join(f), "").unwrap();
+            // one time for all three, however busy the computer is
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_794_000_000);
+            fs::File::create(steam.join("legacycompat").join(f)).unwrap().set_modified(time).unwrap();
         }
         let now = mtime_str(&steam.join("legacycompat/steamclient.dll"));
         set(config(&proton, &steam.to_string_lossy(), &now));

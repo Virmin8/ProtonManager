@@ -570,7 +570,7 @@ pub fn copy_into(from: &Path, target: &Path, latest: bool, meta: &Meta) -> Resul
     fs::create_dir_all(parent)?;
     let tmp = parent.join(format!(".pm-tmp-{}-{}", std::process::id(), now()));
     let result = (|| -> Result<()> {
-        let st = std::process::Command::new("cp").arg("-a").arg("--reflink=auto").arg(from).arg(&tmp).status().context("running cp")?;
+        let st = crate::program::command("cp").arg("-a").arg("--reflink=auto").arg(from).arg(&tmp).status().context("running cp")?;
         if !st.success() {
             bail!("copying {} failed", from.display());
         }

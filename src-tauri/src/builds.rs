@@ -269,7 +269,10 @@ fn scan_wine_options(wine: &Path) -> Vec<BuildOption> {
 pub fn unlisted(dir: &Path) -> Vec<String> {
     let Some(wine) = wine_dir(dir) else { return Vec::new() };
     let plain = regex::bytes::Regex::new(r"(?-u)\b((?:PROTON|WINE|WAYLANDDRV)_[A-Z0-9_]*[A-Z0-9])\b").unwrap();
-    let wide = regex::bytes::Regex::new(r"(?-u)((?:P\x00R\x00O\x00T\x00O\x00N|W\x00I\x00N\x00E|W\x00A\x00Y\x00L\x00A\x00N\x00D\x00D\x00R\x00V)\x00_\x00(?:[A-Z0-9_]\x00)*[A-Z0-9]\x00)\x00\x00").unwrap();
+    let wide = regex::bytes::Regex::new(
+        r"(?-u)((?:P\x00R\x00O\x00T\x00O\x00N|W\x00I\x00N\x00E|W\x00A\x00Y\x00L\x00A\x00N\x00D\x00D\x00R\x00V)\x00_\x00(?:[A-Z0-9_]\x00)*[A-Z0-9]\x00)\x00\x00",
+    )
+    .unwrap();
     let listed: BTreeSet<String> = options(dir).into_iter().map(|o| o.key).collect();
     let mut found = BTreeSet::new();
     for f in ["x86_64-unix", "x86_64-windows"].iter().filter_map(|d| fs::read_dir(wine.join(d)).ok()).flatten().flatten() {

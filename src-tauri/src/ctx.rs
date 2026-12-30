@@ -396,7 +396,7 @@ pub fn cmdline(pid: u32) -> Vec<String> {
 /// Start a program in its own session with no output, so it keeps running after Proton Manager quits.
 pub fn spawn_detached(prog: &Path, args: &[&str]) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt;
-    let mut cmd = std::process::Command::new(prog);
+    let mut cmd = crate::program::command(prog);
     cmd.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     // SAFETY: setsid is async-signal-safe and touches nothing else in the child before exec.
     unsafe {

@@ -2,7 +2,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/github/v/release/Virmin8/ProtonManager?label=release" alt="latest release">
-  <img src="https://img.shields.io/badge/install-pacman%20(Arch%20%C2%B7%20CachyOS)-blue" alt="install: pacman">
+  <img src="https://img.shields.io/badge/install-pacman%20%C2%B7%20AppImage-blue" alt="install: pacman, AppImage">
   <img src="https://img.shields.io/badge/launchers-Steam%20%C2%B7%20Heroic%20%C2%B7%20Lutris%20%C2%B7%20Faugus-success" alt="Steam, Heroic, Lutris, Faugus">
 </p>
 
@@ -87,7 +87,9 @@ prefix up to date after a Proton update.
 | **Install Proton**: releases with their changelogs, broken ones flagged ![Install](docs/screenshots/install.png) | **Settings**: startup, tray, prefixes and background services ![Settings](docs/screenshots/settings.png) |
 | **Launch settings**: one grid for many games ![Launch settings](docs/screenshots/launch.png) | **Proton options**: what every option does, and which suit your PC ![Proton options](docs/screenshots/guide.png) |
 
-## 📥 Install (Arch Linux, CachyOS)
+## 📥 Install
+
+### Arch Linux, CachyOS (pacman)
 
 1. Add the Proton Manager repository to the end of `/etc/pacman.conf`:
    ```ini
@@ -112,11 +114,22 @@ The repository is unsigned, so `TrustAll` is needed. That's the same trust as do
 package from [Releases](../../releases) and installing it with
 `sudo pacman -U ./proton-manager-x.y.z-1-x86_64.pkg.tar.zst`.
 
+### Any distribution (AppImage)
+
+1. Download `Proton-Manager-x.y.z-x86_64.AppImage` from [Releases](../../releases) into a folder
+   it can stay in, such as `~/Applications`, and make it executable.
+2. Run it. It sets up the same background services for your user, which run that file.
+
+It needs a distribution from 2022 or later (glibc 2.35: Ubuntu 22.04, Fedora 36, Debian 12) with
+systemd. The app tells you when a new version is out: download it, delete the old file and open the
+new one once, so that the services follow. The tools under [Good to know](#-good-to-know) come
+from your distribution.
+
 ### Uninstall
 
 ```bash
 systemctl --user disable --now proton-manager-sync.path proton-manager-sync.timer proton-manager-update.timer proton-manager-backup.timer
-sudo pacman -R proton-manager
+sudo pacman -R proton-manager   # or delete the AppImage
 ```
 
 Your Proton builds, prefixes, backups and settings (`~/.config/proton-manager`) are kept.
@@ -150,7 +163,7 @@ cargo fmt                              # the style is in src-tauri/rustfmt.toml
 
 Releases: bump the version in `package.json`, `src-tauri/Cargo.toml` and
 `src-tauri/tauri.conf.json`, add a `## [x.y.z]` section to `CHANGELOG.md`, then push a
-`vx.y.z` tag. The release workflow builds the package and the pacman repository.
+`vx.y.z` tag. The release workflow builds the package, the pacman repository and the AppImage.
 
 ## 📄 License
 

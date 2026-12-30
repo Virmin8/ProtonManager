@@ -6,9 +6,12 @@ pub(crate) const TRAY: &str = "proton-manager";
 
 /// The tray needs an AppIndicator library (libayatana-appindicator); without one there's no tray.
 pub(crate) fn tray_supported() -> bool {
+    let own = program::app_dir().map(|d| d.join("usr/lib"));
     ["/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu"]
         .iter()
-        .any(|d| ["libayatana-appindicator3.so.1", "libappindicator3.so.1"].iter().any(|f| Path::new(d).join(f).exists()))
+        .map(std::path::PathBuf::from)
+        .chain(own)
+        .any(|d| ["libayatana-appindicator3.so.1", "libappindicator3.so.1"].iter().any(|f| d.join(f).exists()))
 }
 
 pub(crate) fn show_window(app: &AppHandle) {

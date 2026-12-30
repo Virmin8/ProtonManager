@@ -314,7 +314,7 @@ fn backup_into(ctx: &Ctx, id: &str, dir: &Path, only_if_changed: bool) -> Result
     let stamp = crate::ctx::local_stamp(started);
     let file = (1..).map(|n| dir.join(if n == 1 { format!("{stamp}.{ext}") } else { format!("{stamp} ({n}).{ext}") })).find(|p| !p.exists()).unwrap();
     let part = dir.join(format!(".{}.part", file.file_name().unwrap().to_string_lossy()));
-    let child = Command::new("tar")
+    let child = crate::program::command("tar")
         .arg("-I")
         .arg(prog)
         .arg("-cf")
@@ -500,7 +500,8 @@ pub fn restore_prefix(ctx: &Ctx, id: &str, file: &str) -> Result<()> {
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir(&tmp).with_context(|| format!("making {}", tmp.display()))?;
     // tar recognises the compression itself.
-    let out = Command::new("tar").arg("-xpf").arg(&file).arg("--no-same-owner").arg("-C").arg(&tmp).stdin(Stdio::null()).stdout(Stdio::null()).output();
+    let out =
+        crate::program::command("tar").arg("-xpf").arg(&file).arg("--no-same-owner").arg("-C").arg(&tmp).stdin(Stdio::null()).stdout(Stdio::null()).output();
     let unpacked = match out {
         Ok(o) if o.status.success() => has_prefix(&tmp).then_some(()).ok_or_else(|| anyhow!("that backup has no prefix in it")),
         Ok(o) => Err(anyhow!("unpacking the backup failed: {}", tar_error(&o))),

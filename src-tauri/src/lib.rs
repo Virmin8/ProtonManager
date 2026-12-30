@@ -11,6 +11,7 @@ pub mod library;
 mod moved;
 pub mod notes;
 pub mod others;
+pub mod program;
 pub mod protondb;
 pub mod scskiller;
 pub mod selfupdate;
@@ -652,6 +653,7 @@ pub fn run_gui() {
             scskiller_status,
             shader_caches,
             open_steam_store,
+            open_link,
             remove_shader_cache,
             launch_seen,
             backup_snapshot,
@@ -1265,6 +1267,15 @@ async fn prefix_backups(id: String) -> CmdResult<Vec<library::Backup>> {
     Ok(library::backups(&Ctx::from_env(), &id))
 }
 
+/// Open a web page in the browser.
+#[tauri::command]
+fn open_link(url: String) -> CmdResult<()> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err(format!("{url:?} is not a web address"));
+    }
+    ctx::spawn_detached(Path::new("xdg-open"), &[&url]).map_err(|e| err(e.into()))
+}
+
 /// Open a game's page in the Steam store: in the Steam client, or the browser without Steam.
 #[tauri::command]
 async fn open_steam_store(appid: String) -> CmdResult<()> {
@@ -1275,7 +1286,7 @@ async fn open_steam_store(appid: String) -> CmdResult<()> {
         if appid.is_empty() || !appid.chars().all(|c| c.is_ascii_digit()) {
             return Err(format!("{appid:?} is not a Steam app ID"));
         }
-        let mut c = std::process::Command::new("xdg-open");
+        let mut c = crate::program::command("xdg-open");
         c.arg(format!("https://store.steampowered.com/app/{appid}"));
         c
     };
@@ -1576,6 +1587,14 @@ async fn removal_info(id: String) -> CmdResult<library::RemovalInfo> {
     tauri::async_runtime::spawn_blocking(move || library::removal_info(&Ctx::from_env(), &id)).await.map_err(|e| err(anyhow::anyhow!("{e}")))?.map_err(err)
 }
 
+fn autostart_text(ctx: &Ctx) -> std::io::Result<String> {
+    let exe = if services::packaged(ctx) { ctx.package_bin.clone() } else { program::this()? };
+    Ok(format!(
+        "[Desktop Entry]\nType=Application\nName=Proton Manager\nExec=\"{}\" --autostart\nIcon=proton-manager\nX-GNOME-Autostart-enabled=true\n",
+        exe.display()
+    ))
+}
+
 /// Start Proton Manager when you log in (an XDG autostart entry). How it opens then (window,
 /// minimized, tray only) is in the library's prefs.
 #[tauri::command]
@@ -1583,12 +1602,7 @@ async fn set_autostart(on: bool) -> CmdResult<()> {
     let ctx = Ctx::from_env();
     let f = autostart_file(&ctx);
     if on {
-        let exe = if services::packaged(&ctx) { ctx.package_bin.clone() } else { std::env::current_exe().map_err(|e| err(e.into()))? };
-        let text = format!(
-            "[Desktop Entry]\nType=Application\nName=Proton Manager\nExec=\"{}\" --autostart\nIcon=proton-manager\nX-GNOME-Autostart-enabled=true\n",
-            exe.display()
-        );
-        ctx::write_atomic(&f, text.as_bytes()).map_err(err)?;
+        ctx::write_atomic(&f, autostart_text(&ctx).map_err(|e| err(e.into()))?.as_bytes()).map_err(err)?;
     } else if f.is_file() {
         std::fs::remove_file(&f).map_err(|e| err(e.into()))?;
     }
@@ -1605,9 +1619,13 @@ async fn app_update(force: bool) -> selfupdate::AppUpdate {
 #[tauri::command]
 fn restart_app(app: tauri::AppHandle) -> CmdResult<()> {
     let ctx = Ctx::from_env();
-    let exe = if services::packaged(&ctx) { ctx.package_bin.clone() } else { std::env::current_exe().map_err(|e| err(e.into()))? };
+    let exe = match program::app_image() {
+        Some(image) => image,
+        None if services::packaged(&ctx) => ctx.package_bin.clone(),
+        None => program::this().map_err(|e| err(e.into()))?,
+    };
     // Started once this one has gone (only one may run at a time; a second would just show this window).
-    std::process::Command::new("sh")
+    crate::program::command("sh")
         .args(["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec \"$0\""])
         .arg(&exe)
         .arg(std::process::id().to_string())
@@ -1623,7 +1641,20 @@ fn prepare_gui() {
     for line in moved::units(&ctx) {
         eprintln!("proton-manager: {line}");
     }
-    if services::packaged(&ctx) && services::never_set_up(&ctx) {
+    let from_image = program::app_image().is_some() && !services::packaged(&ctx);
+    if from_image && !services::never_set_up(&ctx) {
+        // the AppImage may have been moved, or replaced by one with a newer version in its name
+        if let Err(e) = services::refresh_exe(&ctx) {
+            eprintln!("proton-manager: updating the services failed: {e:#}");
+        }
+        let entry = autostart_file(&ctx);
+        if let (Some(now), Ok(new)) = (ctx::read_lossy(&entry), autostart_text(&ctx))
+            && now != new
+        {
+            let _ = ctx::write_atomic(&entry, new.as_bytes());
+        }
+    }
+    if (services::packaged(&ctx) || from_image) && services::never_set_up(&ctx) {
         match services::setup(&ctx) {
             Ok(log) => log.iter().for_each(|l| eprintln!("proton-manager: {l}")),
             Err(e) => eprintln!("proton-manager: setting up the services failed: {e:#}"),

@@ -1,5 +1,5 @@
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { bytes } from "./format";
 import { type BackupProgress, type InstallerExit, api, key, type LibraryInfo, type Rating, type GameExit, type ProtonSuspect, type RolledBack, type ScsStatus, type ScsWindow, type StorageItem, type PrefixEvent, type Build, type Found, type Game, type InstallEvent, type LaunchChange, type Launcher, type Overview, type SyncEvent, type Target, type UpdateInfo } from "./api";
 import { capLabel, FPS_VAR, withCap } from "./fpscap";
@@ -474,7 +474,7 @@ class AppState {
 
   /** Open a web page in the browser. */
   openLink(url: string) {
-    openUrl(url).catch(() => this.fail(`Could not open ${url}. Check that a web browser is set as the default.`));
+    api.openLink(url).catch(() => this.fail(`Could not open ${url}. Check that a web browser is set as the default.`));
   }
 
   /** Show a file or folder in the file manager. */

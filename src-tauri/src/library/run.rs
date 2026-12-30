@@ -138,11 +138,11 @@ fn run_command(ctx: &Ctx, g: &LibGame, exe: &str, args: &[String], log_name: &st
     // GameMode: Proton Manager registers the game with gamemoded itself (launched.rs), as gamemoderun's
     // library can't reach it from inside the runtime container; gamemoderun only when that can't be done
     let mut cmd = if g.gamemode && !crate::launched::gamemode_available() && which("gamemoderun").is_some() {
-        let mut c = Command::new("gamemoderun");
+        let mut c = crate::program::command("gamemoderun");
         c.arg(&umu);
         c
     } else {
-        Command::new(&umu)
+        crate::program::command(&umu)
     };
     cmd.arg(exe).args(args);
     fs::create_dir_all(&g.prefix)?;
@@ -336,11 +336,11 @@ fn steam_url(appid: &str, what: &str) -> Result<Command> {
     }
     let url = format!("steam://{what}/{appid}");
     let mut cmd = if which("steam").is_some() {
-        let mut c = Command::new("steam");
+        let mut c = crate::program::command("steam");
         c.arg(url);
         c
     } else {
-        let mut c = Command::new("flatpak");
+        let mut c = crate::program::command("flatpak");
         c.args(["run", "com.valvesoftware.Steam", &url]);
         c
     };

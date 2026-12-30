@@ -20,6 +20,8 @@ pub struct AppUpdate {
     pub latest: Option<String>,
     /// The version pacman has installed, when installed from the package.
     pub installed: Option<String>,
+    /// Runs from an AppImage: a new version is downloaded by hand.
+    pub app_image: bool,
     /// The release page.
     pub url: String,
 }
@@ -88,10 +90,12 @@ fn latest(ctx: &Ctx, force: bool) -> Option<String> {
 }
 
 pub fn check(ctx: &Ctx, force: bool) -> AppUpdate {
+    let app_image = crate::program::app_image().is_some();
     AppUpdate {
         current: VERSION.into(),
         latest: latest(ctx, force),
-        installed: installed_package_version(Path::new("/var/lib/pacman/local")),
+        installed: if app_image { None } else { installed_package_version(Path::new("/var/lib/pacman/local")) },
+        app_image,
         url: format!("https://github.com/{REPO}/releases/latest"),
     }
 }
